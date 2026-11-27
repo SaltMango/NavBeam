@@ -27,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,7 +52,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -64,8 +62,6 @@ import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.R
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.*
-import java.util.Currency
-import java.util.Locale
 
 // ---- Card ----
 @Composable
@@ -858,32 +854,6 @@ fun NavBeamScreenHeader(
         )
         HorizontalDivider(thickness = 1.dp, color = colors.line)
     }
-}
-
-fun getCurrencySymbol(): String = try {
-    Currency.getInstance(Locale.getDefault()).symbol
-} catch (_: Exception) {
-    "₹"
-}
-
-@Composable
-fun NumField(
-    value: String,
-    onChange: (String) -> Unit,
-    label: String,
-    decimal: Boolean,
-    modifier: Modifier = Modifier,
-    isError: Boolean = false,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        isError = isError,
-        keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number),
-        modifier = modifier.fillMaxWidth().padding(top = 8.dp),
-    )
 }
 
 @Composable

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Capture NavBeam dash debug logs from the phone into dash.log
+# Capture NavBeam dash debug logs from the phone into captures/dash.log
 set -e
 
 # Find adb
@@ -39,7 +39,9 @@ else
   fi
 fi
 
-OUT="$(dirname "$0")/dash.log"
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$ROOT_DIR/captures"
+OUT="$ROOT_DIR/captures/dash.log"
 
 "${ADB_CMD[@]}" logcat -c          # clear old buffer
 echo "Capturing → $OUT   (Ctrl-C to stop)"

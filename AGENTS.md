@@ -71,9 +71,10 @@ link is isolated:
 
 ## Reference docs in this repo
 
-- `@docs/HLD-LLD.md` — full architecture (high- and low-level design).
-- `@docs/design/` — UI prototype and screen specs (from Claude Design).
+- `@docs/ARCHITECTURE.md` — architecture overview (navigation engine, camera, frame streaming).
 - `@docs/TESTING.md` — test pyramid, coverage tooling, and priority roadmap.
+- `@docs/REFACTORING_AUDIT.md` — target package layout, dependency DAG, and migration batches.
+- `@docs/TODO.md` — active roadmap and backlog.
 
 ## Production Engineering Rules (for AI Agents)
 

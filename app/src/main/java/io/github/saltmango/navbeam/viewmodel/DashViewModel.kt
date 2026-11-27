@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.saltmango.navbeam.dash.DashKeepAliveService
@@ -169,7 +168,6 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     private val mediaInfo   = io.github.saltmango.navbeam.media.MediaInfoProvider(app)
     private val callController = io.github.saltmango.navbeam.media.CallController(app)
     private var mediaObserveJob: Job? = null
-    private val powerManager = app.getSystemService(Application.POWER_SERVICE) as PowerManager
 
     internal val frameStreamerLazy = lazy {
         DefaultFrameStreamer().apply {
@@ -1561,30 +1559,6 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         val duration = System.currentTimeMillis() - startRenderTime
         renderTimeSum += duration
         renderTimeCount++
-    }
-
-    private fun updateThermal() {
-        val status = runCatching { powerManager.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
-        val label = when (status) {
-            PowerManager.THERMAL_STATUS_NONE, PowerManager.THERMAL_STATUS_LIGHT -> "OK"
-            PowerManager.THERMAL_STATUS_MODERATE -> "Warm"
-            PowerManager.THERMAL_STATUS_SEVERE, PowerManager.THERMAL_STATUS_CRITICAL -> "Hot"
-            else -> "Throttling"
-        }
-        if (label != _ui.value.thermal) _ui.update { it.copy(thermal = label) }
-
-        val throttled = when (status) {
-            PowerManager.THERMAL_STATUS_SEVERE, PowerManager.THERMAL_STATUS_CRITICAL -> true
-            PowerManager.THERMAL_STATUS_NONE, PowerManager.THERMAL_STATUS_LIGHT, PowerManager.THERMAL_STATUS_MODERATE -> false
-            else -> false
-        }
-        if (throttled != thermalThrottled) {
-            thermalThrottled = throttled
-            android.util.Log.i("DashViewModel", "Thermal throttling state changed: $throttled (status=$status)")
-            if (_ui.value.stage == ConnStage.STREAMING) {
-                evaluateMotionProfile(location.location.value)
-            }
-        }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

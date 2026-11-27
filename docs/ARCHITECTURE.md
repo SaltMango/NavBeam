@@ -86,7 +86,6 @@ interface NavigationEngine {
 All camera types are located in `io.github.saltmango.navbeam.dash.camera`:
 - `CameraTarget`: Wraps the raw `NavigationLocation` and matched snaps (`matchedLat`/`matchedLng`).
 - `CameraPosition`: Immutable output coordinates (`center: GeoPoint`), zoom, heading, pan, and follow mode.
-- `CameraSettings`: Persistent camera states like target zoom or heading alignment.
 
 ### Interface
 ```kotlin

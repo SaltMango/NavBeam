@@ -2,7 +2,7 @@ package io.github.saltmango.navbeam.dash.video
 
 import android.graphics.Bitmap
 import io.github.saltmango.navbeam.dash.DashSession
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -17,6 +17,7 @@ class FrameStreamerTest {
         var requestBitrateCount = 0
         var lastBitrate = 0
         var throwOnError = false
+        val releasedLatch = CountDownLatch(1)
 
         override fun prepare() {
             prepareCount++
@@ -40,6 +41,7 @@ class FrameStreamerTest {
 
         override fun release() {
             releaseCount++
+            releasedLatch.countDown()
         }
     }
 
@@ -51,7 +53,7 @@ class FrameStreamerTest {
     }
 
     @Test
-    fun testBasicStreamingAndPts() = runBlocking {
+    fun testBasicStreamingAndPts() = runTest {
         var lastForceSoftware = false
         val encoders = mutableListOf<FakeEncoder>()
         val factory = { _: (ByteArray, Boolean) -> Unit, forceSoftware: Boolean ->
@@ -62,8 +64,8 @@ class FrameStreamerTest {
         }
 
         val streamer = DefaultFrameStreamer(factory)
-        val session = DashSession(this)
-        
+        val session = DashSession(backgroundScope)
+
         val config = StreamerConfig(
             session = session,
             initialBitrate = 250_000,
@@ -88,20 +90,13 @@ class FrameStreamerTest {
         assertEquals(1, firstEnc.renderFrameCount)
 
         streamer.stop()
-        
-        var stopped = false
-        for (i in 1..50) {
-            if (firstEnc.releaseCount == 1) {
-                stopped = true
-                break
-            }
-            Thread.sleep(10)
-        }
-        assertTrue("Streamer stop timed out", stopped)
+
+        assertTrue("Streamer stop timed out", firstEnc.releasedLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, firstEnc.releaseCount)
     }
 
     @Test
-    fun testFailureRecoveryAndListener() = runBlocking {
+    fun testFailureRecoveryAndListener() = runTest {
         val encoders = mutableListOf<FakeEncoder>()
 
         val factory = { _: (ByteArray, Boolean) -> Unit, _: Boolean ->
@@ -111,7 +106,7 @@ class FrameStreamerTest {
         }
 
         val streamer = DefaultFrameStreamer(factory)
-        val session = DashSession(this)
+        val session = DashSession(backgroundScope)
 
         var failed = false
         streamer.setFailureListener(object : StreamFailureListener {
