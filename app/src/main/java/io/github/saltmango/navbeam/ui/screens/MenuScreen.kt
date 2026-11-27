@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.saltmango.navbeam.dash.nav.VoiceMode
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
 import io.github.saltmango.navbeam.data.DiagReporter
+import io.github.saltmango.navbeam.data.MapProviderMode
 import io.github.saltmango.navbeam.data.MapsKeyManager
 import io.github.saltmango.navbeam.data.RideDiagnostics
 import io.github.saltmango.navbeam.data.SettingsPrefs
@@ -74,16 +75,21 @@ fun MenuScreen(
 
     val activeProfile by DashProfileManager.activeProfile.collectAsState()
 
-    var lastClickTime by remember { mutableStateOf(0L) }
-    var clickCount by remember { mutableStateOf(0) }
-    var showApiKeyDialog by remember { mutableStateOf(false) }
-    var apiKeyValue by remember { mutableStateOf(TextFieldValue(SettingsPrefs.getMapsApiKey(ctx))) }
+    var mapProviderMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(ctx)) }
+    var directionsApiKey by remember { mutableStateOf(SettingsPrefs.getApiKey(ctx, MapProviderMode.DIRECTIONS)) }
+    var routesApiKey by remember { mutableStateOf(SettingsPrefs.getApiKey(ctx, MapProviderMode.ROUTES)) }
+    var editingKeyMode by remember { mutableStateOf<MapProviderMode?>(null) }
+    var apiKeyValue by remember { mutableStateOf(TextFieldValue("")) }
+    var showOsmInfoDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         autoConnect = SettingsPrefs.getAutoConnect(ctx)
         screenOff = SettingsPrefs.getScreenOff(ctx)
         keepAwake = SettingsPrefs.getKeepAwake(ctx)
         units = SettingsPrefs.getUnits(ctx)
+        mapProviderMode = SettingsPrefs.getMapProviderMode(ctx)
+        directionsApiKey = SettingsPrefs.getApiKey(ctx, MapProviderMode.DIRECTIONS)
+        routesApiKey = SettingsPrefs.getApiKey(ctx, MapProviderMode.ROUTES)
     }
 
     val voiceManager = remember { io.github.saltmango.navbeam.dash.nav.VoiceManager.get(ctx) }
@@ -222,6 +228,95 @@ fun MenuScreen(
                     },
                     onClick = { dashViewModel.forgetDash() },
                 )
+            }
+        }
+
+        NavBeamSection("Map & Routing API") {
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                NavBeamSegmentedControl(
+                    options = MapProviderMode.entries.map { it.shortName },
+                    selected = mapProviderMode.shortName,
+                    onSelect = { selected ->
+                        val nextMode = MapProviderMode.fromShortName(selected)
+                        mapProviderMode = nextMode
+                        SettingsPrefs.setMapProviderMode(ctx, nextMode)
+                        MapsKeyManager.applyKey(ctx)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = when (mapProviderMode) {
+                        MapProviderMode.DIRECTIONS -> "Google Directions API · Road & two-wheeler routing"
+                        MapProviderMode.ROUTES -> "Google Routes API · v2 computeRoutes with traffic"
+                        MapProviderMode.OSM -> "OpenStreetMap · Coming soon (keyless tiles & OSRM routing)"
+                    },
+                    color = colors.textLo,
+                    style = NavBeamTheme.typography.caption,
+                    modifier = Modifier.padding(top = 8.dp, start = 2.dp),
+                )
+            }
+            NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+            when (mapProviderMode) {
+                MapProviderMode.DIRECTIONS -> {
+                    val hasKey = directionsApiKey.isNotBlank()
+                    NavBeamRow(
+                        icon = NavBeamIcons.Lock,
+                        iconTone = if (hasKey) IconTone.Primary else IconTone.Alert,
+                        title = "Directions API Key",
+                        sub = if (hasKey) {
+                            "Key: ${MapsKeyManager.maskKey(directionsApiKey)} · Tap to edit"
+                        } else {
+                            "Not set · Tap to add Directions API key"
+                        },
+                        trailingContent = {
+                            NavBeamChip(
+                                label = if (hasKey) "Set" else "Missing",
+                                tone = if (hasKey) ChipTone.Primary else ChipTone.Alert,
+                                dot = true,
+                            )
+                        },
+                        onClick = {
+                            apiKeyValue = TextFieldValue(directionsApiKey)
+                            editingKeyMode = MapProviderMode.DIRECTIONS
+                        },
+                    )
+                }
+                MapProviderMode.ROUTES -> {
+                    val hasKey = routesApiKey.isNotBlank()
+                    NavBeamRow(
+                        icon = NavBeamIcons.Lock,
+                        iconTone = if (hasKey) IconTone.Primary else IconTone.Alert,
+                        title = "Routes API Key",
+                        sub = if (hasKey) {
+                            "Key: ${MapsKeyManager.maskKey(routesApiKey)} · Tap to edit"
+                        } else {
+                            "Not set · Tap to add Routes API key"
+                        },
+                        trailingContent = {
+                            NavBeamChip(
+                                label = if (hasKey) "Set" else "Missing",
+                                tone = if (hasKey) ChipTone.Primary else ChipTone.Alert,
+                                dot = true,
+                            )
+                        },
+                        onClick = {
+                            apiKeyValue = TextFieldValue(routesApiKey)
+                            editingKeyMode = MapProviderMode.ROUTES
+                        },
+                    )
+                }
+                MapProviderMode.OSM -> {
+                    NavBeamRow(
+                        icon = NavBeamIcons.Route,
+                        iconTone = IconTone.Neutral,
+                        title = "OpenStreetMap Options",
+                        sub = "Coming soon · Keyless tiles & open routing (no API key required)",
+                        trailingContent = {
+                            NavBeamChip(label = "Soon", tone = ChipTone.Off)
+                        },
+                        onClick = { showOsmInfoDialog = true },
+                    )
+                }
             }
         }
 
@@ -497,20 +592,7 @@ fun MenuScreen(
             style = NavBeamTheme.typography.monoSmall,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .padding(top = 6.dp)
-                .clickable {
-                    val now = System.currentTimeMillis()
-                    if (now - lastClickTime < 500) {
-                        clickCount++
-                    } else {
-                        clickCount = 1
-                    }
-                    lastClickTime = now
-                    if (clickCount >= 10) {
-                        clickCount = 0
-                        showApiKeyDialog = true
-                    }
-                },
+                .padding(top = 6.dp),
         )
         }
     }
@@ -579,31 +661,44 @@ fun MenuScreen(
         )
     }
 
-    if (showApiKeyDialog) {
+    val activeEditMode = editingKeyMode
+    if (activeEditMode != null && activeEditMode.requiresGoogleKey) {
         AlertDialog(
-            onDismissRequest = { showApiKeyDialog = false },
+            onDismissRequest = { editingKeyMode = null },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val trimmed = apiKeyValue.text.trim()
-                        SettingsPrefs.setMapsApiKey(ctx, trimmed)
+                        SettingsPrefs.setApiKey(ctx, activeEditMode, trimmed)
+                        when (activeEditMode) {
+                            MapProviderMode.DIRECTIONS -> directionsApiKey = trimmed
+                            MapProviderMode.ROUTES -> routesApiKey = trimmed
+                            MapProviderMode.OSM -> Unit
+                        }
                         MapsKeyManager.applyKey(ctx)
-                        showApiKeyDialog = false
+                        editingKeyMode = null
                     },
                 ) {
                     Text("Save", color = colors.primary)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showApiKeyDialog = false }) {
+                TextButton(onClick = { editingKeyMode = null }) {
                     Text("Cancel", color = colors.textMid)
                 }
             },
-            title = { Text("Google Maps API Key", color = colors.textHi) },
+            title = { Text("${activeEditMode.displayName} Key", color = colors.textHi) },
             text = {
                 Column {
+                    val instructions = when (activeEditMode) {
+                        MapProviderMode.DIRECTIONS ->
+                            "Paste your Google Cloud API key for Directions mode. Enable Directions API, Maps SDK for Android, and Places API in Google Cloud Console."
+                        MapProviderMode.ROUTES ->
+                            "Paste your Google Cloud API key for Routes mode. Enable Routes API (routes.googleapis.com), Maps SDK for Android, and Places API in Google Cloud Console."
+                        MapProviderMode.OSM -> ""
+                    }
                     Text(
-                        text = "Paste your Google Maps API Key to enable maps, routing, and navigation. Get one from the Google Cloud Console — enable Maps SDK for Android and restrict it to this app's package name.",
+                        text = instructions,
                         color = colors.textLo,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 12.dp),
@@ -611,12 +706,44 @@ fun MenuScreen(
                     OutlinedTextField(
                         value = apiKeyValue,
                         onValueChange = { apiKeyValue = it },
-                        label = { Text("API Key") },
+                        label = { Text("${activeEditMode.displayName} Key") },
                         placeholder = { Text("AIzaSy...") },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+            },
+            containerColor = colors.surf1,
+        )
+    }
+
+    if (showOsmInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showOsmInfoDialog = false },
+            confirmButton = {
+                TextButton(onClick = { showOsmInfoDialog = false }) {
+                    Text("OK", color = colors.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        mapProviderMode = MapProviderMode.DIRECTIONS
+                        SettingsPrefs.setMapProviderMode(ctx, MapProviderMode.DIRECTIONS)
+                        MapsKeyManager.applyKey(ctx)
+                        showOsmInfoDialog = false
+                    },
+                ) {
+                    Text("Switch to Directions", color = colors.textMid)
+                }
+            },
+            title = { Text("OpenStreetMap (Coming Soon)", color = colors.textHi) },
+            text = {
+                Text(
+                    text = "OpenStreetMap mode will support keyless MapLibre basemaps and open OSRM/Valhalla routing without a Google API key. Switch to Directions API or Routes API for active maps and routing today.",
+                    color = colors.textLo,
+                    fontSize = 12.5.sp,
+                )
             },
             containerColor = colors.surf1,
         )

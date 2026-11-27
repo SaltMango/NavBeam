@@ -39,6 +39,7 @@ data class RouteState(
     val pendingNavigate: Boolean = false,
     val route: Route? = null,
     val routing: Boolean = false,
+    val routeError: String? = null,
     val distanceText: String? = null,      // "218 km"
     val durationText: String? = null,      // "4h 50m"
     val etaText: String? = null,           // "13:32"
@@ -57,7 +58,23 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
     private val lm = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private val repo = io.github.saltmango.navbeam.data.SyncRepository.get(app)
 
-    private val placesClient by lazy { Places.createClient(app) }
+    private var cachedPlacesKey: String? = null
+    private var cachedPlacesClient: com.google.android.libraries.places.api.net.PlacesClient? = null
+
+    private fun getPlacesClient(): com.google.android.libraries.places.api.net.PlacesClient? {
+        val app = getApplication<Application>()
+        val mode = io.github.saltmango.navbeam.data.MapsKeyManager.activeMode(app)
+        if (!mode.requiresGoogleKey) return null
+        val key = io.github.saltmango.navbeam.data.MapsKeyManager.getKey(app, mode)
+        if (key.isBlank()) return null
+        if (cachedPlacesClient == null || cachedPlacesKey != key) {
+            io.github.saltmango.navbeam.data.MapsKeyManager.applyKey(app)
+            if (!Places.isInitialized()) return null
+            cachedPlacesClient = Places.createClient(app)
+            cachedPlacesKey = key
+        }
+        return cachedPlacesClient
+    }
 
     private val _predictions = MutableStateFlow<List<AutocompletePrediction>>(emptyList())
     val predictions = _predictions.asStateFlow()
@@ -120,10 +137,21 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             _searchError.value = null
             return
         }
+        val client = getPlacesClient()
+        if (client == null) {
+            val mode = io.github.saltmango.navbeam.data.MapsKeyManager.activeMode(getApplication())
+            _predictions.value = emptyList()
+            _searchError.value = if (!mode.requiresGoogleKey) {
+                "${mode.displayName} search is coming soon."
+            } else {
+                "${mode.displayName} key missing. Add it in Menu settings."
+            }
+            return
+        }
         val request = FindAutocompletePredictionsRequest.builder()
             .setQuery(query)
             .build()
-        placesClient.findAutocompletePredictions(request)
+        client.findAutocompletePredictions(request)
             .addOnSuccessListener { response ->
                 if (_searchQuery.value == query) {
                     _predictions.value = response.autocompletePredictions
@@ -132,7 +160,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             }
             .addOnFailureListener { exception ->
                 if (_searchQuery.value == query) {
-                    _searchError.value = "Search unavailable. Please check your network."
+                    _searchError.value = "Search unavailable. Please check your network and API key."
                 }
                 Log.e(TAG, "Prediction fetch failed", exception)
             }
@@ -184,8 +212,9 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             Place.Field.DISPLAY_NAME,
             Place.Field.FORMATTED_ADDRESS
         )
+        val client = getPlacesClient() ?: return
         val request = FetchPlaceRequest.newInstance(placeId, fields)
-        placesClient.fetchPlace(request)
+        client.fetchPlace(request)
             .addOnSuccessListener { response ->
                 val place = response.place
                 val loc = place.location
@@ -338,6 +367,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             _state.value = _state.value.copy(
                 route = null,
                 routing = false,
+                routeError = null,
                 distanceText = null,
                 durationText = null,
                 etaText = null,
@@ -346,7 +376,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        _state.value = _state.value.copy(routing = true)
+        _state.value = _state.value.copy(routing = true, routeError = null)
 
         val origin = runCatching {
             lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
@@ -355,32 +385,46 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
 
         if (origin == null) {
             Log.w(TAG, "computeRouteFromCurrentStops: no last-known location — GPS not fixed yet")
-            _state.value = _state.value.copy(routing = false)
+            _state.value = _state.value.copy(
+                routing = false,
+                routeError = "Waiting for GPS fix to calculate route.",
+            )
             return
         }
 
         viewModelScope.launch {
             val stopGeoPoints = resolvedStops.map { GeoPoint(it.lat, it.lng) }
-            val r = Router.route(
+            when (val outcome = Router.routeWithOutcome(
                 getApplication(),
                 GeoPoint(origin.latitude, origin.longitude),
                 stopGeoPoints
-            )
+            )) {
+                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Success -> {
+                    val r = outcome.route
+                    val lastStop = resolvedStops.last()
+                    addRecent(lastStop)
 
-            if (r != null) {
-                val lastStop = resolvedStops.last()
-                addRecent(lastStop)
-
-                _state.value = _state.value.copy(
-                    route = r,
-                    routing = false,
-                    distanceText = fmtKm(r.totalMeters),
-                    durationText = fmtDuration(r.totalSeconds),
-                    etaText = fmtEta(r.totalSeconds),
-                    trafficDelaySeconds = maxOf(0.0, r.totalSeconds - r.staticSeconds),
-                )
-            } else {
-                _state.value = _state.value.copy(routing = false)
+                    _state.value = _state.value.copy(
+                        route = r,
+                        routing = false,
+                        routeError = null,
+                        distanceText = fmtKm(r.totalMeters),
+                        durationText = fmtDuration(r.totalSeconds),
+                        etaText = fmtEta(r.totalSeconds),
+                        trafficDelaySeconds = maxOf(0.0, r.totalSeconds - r.staticSeconds),
+                    )
+                }
+                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Failure -> {
+                    _state.value = _state.value.copy(
+                        route = null,
+                        routing = false,
+                        routeError = outcome.message,
+                        distanceText = null,
+                        durationText = null,
+                        etaText = null,
+                        trafficDelaySeconds = 0.0,
+                    )
+                }
             }
         }
     }

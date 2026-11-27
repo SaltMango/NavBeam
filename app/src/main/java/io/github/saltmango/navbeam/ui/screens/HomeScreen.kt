@@ -48,8 +48,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.saltmango.navbeam.dash.nav.VoiceManager
 import io.github.saltmango.navbeam.dash.nav.VoiceMode
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.data.SettingsPrefs
+import io.github.saltmango.navbeam.data.MapProviderMode
 import io.github.saltmango.navbeam.data.MapsKeyManager
+import io.github.saltmango.navbeam.data.SettingsPrefs
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -181,17 +182,28 @@ fun HomeScreen(
     var autoConnect by remember { mutableStateOf(SettingsPrefs.getAutoConnect(ctx)) }
     var screenOff   by remember { mutableStateOf(SettingsPrefs.getScreenOff(ctx)) }
     var keepAwake   by remember { mutableStateOf(SettingsPrefs.getKeepAwake(ctx)) }
-    var hasMapsKey by remember { mutableStateOf(MapsKeyManager.getKey(ctx).isNotBlank()) }
+    var mapMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(ctx)) }
+    var hasMapsKey by remember { mutableStateOf(MapsKeyManager.hasRequiredKey(ctx)) }
     var showApiKeyDialog by remember { mutableStateOf(false) }
-    var apiKeyValue by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(SettingsPrefs.getMapsApiKey(ctx))) }
+    var dialogMode by remember { mutableStateOf(mapMode) }
+    var apiKeyValue by remember {
+        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(SettingsPrefs.getApiKey(ctx, mapMode)))
+    }
     var showLoadProfileModal by remember { mutableStateOf(false) }
+
+    fun openMapConfigDialog() {
+        dialogMode = mapMode
+        apiKeyValue = androidx.compose.ui.text.input.TextFieldValue(SettingsPrefs.getApiKey(ctx, mapMode))
+        showApiKeyDialog = true
+    }
 
     // Keep settings synchronized when Home tab becomes active
     LaunchedEffect(Unit) {
         autoConnect = SettingsPrefs.getAutoConnect(ctx)
         screenOff = SettingsPrefs.getScreenOff(ctx)
         keepAwake = SettingsPrefs.getKeepAwake(ctx)
-        hasMapsKey = MapsKeyManager.getKey(ctx).isNotBlank()
+        mapMode = SettingsPrefs.getMapProviderMode(ctx)
+        hasMapsKey = MapsKeyManager.hasRequiredKey(ctx)
         batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
     }
 
@@ -202,7 +214,8 @@ fun HomeScreen(
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
-                hasMapsKey = MapsKeyManager.getKey(ctx).isNotBlank()
+                mapMode = SettingsPrefs.getMapProviderMode(ctx)
+                hasMapsKey = MapsKeyManager.hasRequiredKey(ctx)
                 
                 // If we were waiting for Wi-Fi and it's now on, resume connection
                 val wm = ctx.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
@@ -223,9 +236,10 @@ fun HomeScreen(
 
         if (!activeProfile.isConfigured) {
             NoProfileHomeContent(
+                mapMode = mapMode,
                 hasMapsKey = hasMapsKey,
                 onSetupProfile = { showLoadProfileModal = true },
-                onOpenApiKeyDialog = { showApiKeyDialog = true },
+                onOpenApiKeyDialog = { openMapConfigDialog() },
                 onOpenExternalUrl = { url ->
                     runCatching {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
@@ -341,12 +355,12 @@ fun HomeScreen(
                 }
             }
 
-            // 0. Maps API Key Warning
-            if (!hasMapsKey) {
+            // 0. Maps API Key / Provider Warning
+            if (mapMode == MapProviderMode.OSM || !hasMapsKey) {
                 NavBeamCard(
                     glow = true,
                     padding = 14.dp,
-                    onClick = { showApiKeyDialog = true },
+                    onClick = { openMapConfigDialog() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -367,13 +381,21 @@ fun HomeScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "MAPS API KEY REQUIRED",
+                                text = if (mapMode == MapProviderMode.OSM) {
+                                    "OPENSTREETMAP COMING SOON"
+                                } else {
+                                    "${mapMode.displayName.uppercase()} KEY REQUIRED"
+                                },
                                 color = colors.alert,
                                 style = NavBeamTheme.typography.badge,
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Google Maps API Key is missing. Tap to configure in Menu settings.",
+                                text = if (mapMode == MapProviderMode.OSM) {
+                                    "OpenStreetMap is not active yet. Tap to switch to Directions or Routes API."
+                                } else {
+                                    "${mapMode.displayName} key is missing. Tap to configure."
+                                },
                                 color = colors.textHi,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -889,10 +911,14 @@ fun HomeScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
-                        val trimmed = apiKeyValue.text.trim()
-                        SettingsPrefs.setMapsApiKey(ctx, trimmed)
+                        SettingsPrefs.setMapProviderMode(ctx, dialogMode)
+                        if (dialogMode.requiresGoogleKey) {
+                            val trimmed = apiKeyValue.text.trim()
+                            SettingsPrefs.setApiKey(ctx, dialogMode, trimmed)
+                        }
                         MapsKeyManager.applyKey(ctx)
-                        hasMapsKey = trimmed.isNotBlank()
+                        mapMode = dialogMode
+                        hasMapsKey = MapsKeyManager.hasRequiredKey(ctx)
                         showApiKeyDialog = false
                     }
                 ) {
@@ -904,21 +930,50 @@ fun HomeScreen(
                     Text("Cancel", color = colors.textMid)
                 }
             },
-            title = { Text("Google Maps API Key", color = colors.textHi) },
+            title = { Text("Map & Routing Mode", color = colors.textHi) },
             text = {
                 Column {
-                    Text(
-                        "Paste your Google Maps API Key to enable maps, routing, and navigation. Get one from the Google Cloud Console — enable Maps SDK for Android and restrict it to this app's package name.",
-                        color = colors.textLo, fontSize = 12.sp, modifier = Modifier.padding(bottom = 12.dp)
+                    NavBeamSegmentedControl(
+                        options = MapProviderMode.entries.map { it.shortName },
+                        selected = dialogMode.shortName,
+                        onSelect = { selected ->
+                            val next = MapProviderMode.fromShortName(selected)
+                            dialogMode = next
+                            apiKeyValue = androidx.compose.ui.text.input.TextFieldValue(
+                                SettingsPrefs.getApiKey(ctx, next)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     )
-                    androidx.compose.material3.OutlinedTextField(
-                        value = apiKeyValue,
-                        onValueChange = { apiKeyValue = it },
-                        label = { Text("API Key") },
-                        placeholder = { Text("AIzaSy...") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (dialogMode.requiresGoogleKey) {
+                        val instructions = when (dialogMode) {
+                            MapProviderMode.DIRECTIONS ->
+                                "Paste your Google Cloud API key for Directions mode. Enable Directions API, Maps SDK for Android, and Places API."
+                            MapProviderMode.ROUTES ->
+                                "Paste your Google Cloud API key for Routes mode. Enable Routes API (routes.googleapis.com), Maps SDK for Android, and Places API."
+                            MapProviderMode.OSM -> ""
+                        }
+                        Text(
+                            text = instructions,
+                            color = colors.textLo,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                        androidx.compose.material3.OutlinedTextField(
+                            value = apiKeyValue,
+                            onValueChange = { apiKeyValue = it },
+                            label = { Text("${dialogMode.displayName} Key") },
+                            placeholder = { Text("AIzaSy...") },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            text = "OpenStreetMap (keyless MapLibre tiles & OSRM/Valhalla routing) is coming soon. Select Directions or Routes for live maps today.",
+                            color = colors.textLo,
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             },
             containerColor = colors.surf1,
@@ -968,6 +1023,7 @@ private fun QuickPinChip(
 
 @Composable
 private fun NoProfileHomeContent(
+    mapMode: MapProviderMode,
     hasMapsKey: Boolean,
     onSetupProfile: () -> Unit,
     onOpenApiKeyDialog: () -> Unit,
@@ -986,7 +1042,7 @@ private fun NoProfileHomeContent(
                 .padding(horizontal = 24.dp)
                 .padding(top = 12.dp, bottom = 28.dp),
         ) {
-            if (!hasMapsKey) {
+            if (mapMode == MapProviderMode.OSM || !hasMapsKey) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1005,7 +1061,11 @@ private fun NoProfileHomeContent(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "Maps API key missing · Tap to add",
+                        text = if (mapMode == MapProviderMode.OSM) {
+                            "OpenStreetMap coming soon · Tap to switch mode"
+                        } else {
+                            "${mapMode.displayName} key missing · Tap to add"
+                        },
                         color = colors.textHi,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,

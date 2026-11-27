@@ -54,10 +54,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NavBeam">
 
-        <!-- Map is Google Maps. API Key is injected from local.properties or BuildConfig -->
+        <!-- Google Maps SDK metadata slot; populated at runtime from user-configured per-mode API keys. -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"
-            android:value="${MAPS_API_KEY}" />
+            android:value="" />
 
         <activity
             android:name=".MainActivity"

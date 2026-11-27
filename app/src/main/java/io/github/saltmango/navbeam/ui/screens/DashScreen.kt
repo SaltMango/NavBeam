@@ -58,7 +58,8 @@ fun DashScreen(
 
     var showQuickSettings by remember { mutableStateOf(false) }
     var keepAwake by remember { mutableStateOf(SettingsPrefs.getKeepAwake(context)) }
-    var hasMapsKey by remember { mutableStateOf(io.github.saltmango.navbeam.data.MapsKeyManager.getKey(context).isNotBlank()) }
+    var mapMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(context)) }
+    var hasMapsKey by remember { mutableStateOf(io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(context)) }
     val voiceManager = remember { VoiceManager.get(context) }
 
     var routeColorName by remember { mutableStateOf(SettingsPrefs.getRouteColor(context)) }
@@ -87,7 +88,8 @@ fun DashScreen(
 
     LaunchedEffect(Unit) {
         keepAwake = SettingsPrefs.getKeepAwake(context)
-        hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.getKey(context).isNotBlank()
+        mapMode = SettingsPrefs.getMapProviderMode(context)
+        hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(context)
     }
 
     val essentialPermissions = remember {
@@ -175,6 +177,8 @@ fun DashScreen(
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(context)
+                mapMode = SettingsPrefs.getMapProviderMode(context)
+                hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(context)
                 if (uiState.value.needsWifiOn &&
                     (context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE)
                         as android.net.wifi.WifiManager).isWifiEnabled &&
@@ -351,7 +355,7 @@ fun DashScreen(
                                 androidx.compose.foundation.Image(bitmap = previewFrame!!.asImageBitmap(), contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             } else if (streaming) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Preparing view…", color = colors.textLo, fontSize = 12.sp, fontFamily = GeistMonoFamily) }
-                            } else if (hasMapsKey) {
+                            } else if (mapMode.requiresGoogleKey && hasMapsKey) {
                                 NavBeamMap(
                                     riderLat = ui.riderLat,
                                     riderLng = ui.riderLng,

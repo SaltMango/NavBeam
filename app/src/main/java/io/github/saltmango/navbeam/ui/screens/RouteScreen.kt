@@ -109,7 +109,8 @@ fun RouteScreen(
     }
     
     var keepAwake by remember { mutableStateOf(SettingsPrefs.getKeepAwake(ctx)) }
-    var hasMapsKey by remember { mutableStateOf(io.github.saltmango.navbeam.data.MapsKeyManager.getKey(ctx).isNotBlank()) }
+    var mapMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(ctx)) }
+    var hasMapsKey by remember { mutableStateOf(io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(ctx)) }
 
     var routeColorName by remember { mutableStateOf(SettingsPrefs.getRouteColor(ctx)) }
     var customRouteColorHex by remember { mutableStateOf(SettingsPrefs.getCustomRouteColorHex(ctx)) }
@@ -137,7 +138,20 @@ fun RouteScreen(
 
     LaunchedEffect(Unit) {
         keepAwake = SettingsPrefs.getKeepAwake(ctx)
-        hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.getKey(ctx).isNotBlank()
+        mapMode = SettingsPrefs.getMapProviderMode(ctx)
+        hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(ctx)
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                mapMode = SettingsPrefs.getMapProviderMode(ctx)
+                hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(ctx)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
     val navPermissions = remember {
@@ -553,6 +567,33 @@ fun RouteScreen(
                             )
                         }
 
+                        if (!routing && !routeState.routeError.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.alertTint)
+                                    .border(1.dp, colors.alert.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = NavBeamIcons.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = colors.alert,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = routeState.routeError!!,
+                                    color = colors.textHi,
+                                    fontSize = 12.5.sp,
+                                    fontFamily = GeistFamily,
+                                )
+                            }
+                        }
+
                         if (prefetchProgress.total > 0) {
                             Spacer(Modifier.height(14.dp))
                             val progressColor = if (prefetchProgress.isDownloading) colors.primary else colors.success
@@ -730,7 +771,8 @@ fun RouteScreen(
                     .background(colors.surf1),
             ) {
                 val isRedirecting = (dashUi.stage == io.github.saltmango.navbeam.viewmodel.ConnStage.STREAMING && routeState.destination != null)
-                if (hasMapsKey && !sent && !isRedirecting) {
+                val showGoogleMap = mapMode.requiresGoogleKey && hasMapsKey
+                if (showGoogleMap && !sent && !isRedirecting) {
                     NavBeamMap(
                         riderLat = null,
                         riderLng = null,
@@ -769,7 +811,11 @@ fun RouteScreen(
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = "Google Maps API Key Required",
+                                    text = if (!mapMode.requiresGoogleKey) {
+                                        "OpenStreetMap Coming Soon"
+                                    } else {
+                                        "${mapMode.displayName} Key Required"
+                                    },
                                     color = colors.textHi,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -777,7 +823,11 @@ fun RouteScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "To search routes and view the map, please add your API Key in the Menu settings.",
+                                    text = if (!mapMode.requiresGoogleKey) {
+                                        "OpenStreetMap basemaps & routing are planned. Switch to Directions or Routes in Menu settings."
+                                    } else {
+                                        "To search routes and view the map, add your ${mapMode.displayName} key in Menu settings."
+                                    },
                                     color = colors.textLo,
                                     fontSize = 12.sp,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,

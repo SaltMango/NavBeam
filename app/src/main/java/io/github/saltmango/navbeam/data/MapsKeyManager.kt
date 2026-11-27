@@ -2,30 +2,56 @@ package io.github.saltmango.navbeam.data
 
 import android.content.Context
 import android.os.Bundle
-import com.google.android.libraries.places.api.Places
+import android.util.Log
 import com.google.android.gms.maps.MapsInitializer
-import io.github.saltmango.navbeam.BuildConfig
+import com.google.android.libraries.places.api.Places
 
+/**
+ * Manages the active Google Maps / Places key derived strictly from the user's selected
+ * [MapProviderMode] in [SettingsPrefs].
+ */
 object MapsKeyManager {
-    /**
-     * Gets the active Google Maps API key: either user-configured or build-time fallback.
-     */
-    fun getKey(context: Context): String {
-        val userKey = SettingsPrefs.getMapsApiKey(context)
-        return userKey.ifBlank { BuildConfig.MAPS_API_KEY }
+    private const val TAG = "MapsKeyManager"
+
+    @Volatile
+    private var lastAppliedPlacesKey: String? = null
+
+    fun activeMode(context: Context): MapProviderMode =
+        SettingsPrefs.getMapProviderMode(context)
+
+    fun requiresGoogleKey(context: Context): Boolean =
+        activeMode(context).requiresGoogleKey
+
+    fun hasRequiredKey(context: Context): Boolean =
+        !requiresGoogleKey(context) || getKey(context).isNotBlank()
+
+    fun getKey(context: Context): String =
+        SettingsPrefs.getActiveApiKey(context)
+
+    fun getKey(context: Context, mode: MapProviderMode): String =
+        SettingsPrefs.getApiKey(context, mode)
+
+    /** Masks an API key for display in settings without exposing the full secret. */
+    fun maskKey(key: String): String {
+        val trimmed = key.trim()
+        return when {
+            trimmed.isEmpty() -> ""
+            trimmed.length <= 10 -> "Configured"
+            else -> "${trimmed.take(6)}••••${trimmed.takeLast(4)}"
+        }
     }
 
     /**
-     * Applies the active key by injecting it into application metadata (for Google Maps SDK)
-     * and initializing Places and Maps SDKs dynamically.
+     * Applies the active mode's key to Google Maps SDK metadata and initializes Places/Maps SDKs.
+     * For non-Google modes (such as [MapProviderMode.OSM]) or blank keys, no SDK initialization is performed.
      */
     fun applyKey(context: Context) {
-        val key = getKey(context)
-        if (key.isBlank()) return
+        val mode = activeMode(context)
+        if (!mode.requiresGoogleKey) return
 
+        val key = getKey(context, mode)
         val appContext = context.applicationContext
 
-        // 1. Inject key into ApplicationInfo metadata so Google Maps SDK reads it
         try {
             val info = appContext.applicationInfo
             if (info.metaData == null) {
@@ -33,23 +59,24 @@ object MapsKeyManager {
             }
             info.metaData.putString("com.google.android.geo.API_KEY", key)
         } catch (e: Exception) {
-            android.util.Log.e("MapsKeyManager", "Failed to override com.google.android.geo.API_KEY metadata", e)
+            Log.e(TAG, "Failed to update com.google.android.geo.API_KEY metadata", e)
         }
 
-        // 2. Initialize Places SDK dynamically
+        if (key.isBlank()) return
+
         try {
-            if (!Places.isInitialized()) {
+            if (!Places.isInitialized() || lastAppliedPlacesKey != key) {
                 Places.initialize(appContext, key)
+                lastAppliedPlacesKey = key
             }
         } catch (e: Exception) {
-            android.util.Log.e("MapsKeyManager", "Failed to initialize Places SDK", e)
+            Log.e(TAG, "Failed to initialize Places SDK", e)
         }
 
-        // 3. Initialize Maps SDK (MapsInitializer)
         try {
             MapsInitializer.initialize(appContext)
         } catch (e: Exception) {
-            android.util.Log.e("MapsKeyManager", "Failed to initialize Maps SDK", e)
+            Log.e(TAG, "Failed to initialize Maps SDK", e)
         }
     }
 }

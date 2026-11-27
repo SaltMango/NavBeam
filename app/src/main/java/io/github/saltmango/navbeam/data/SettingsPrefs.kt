@@ -64,22 +64,86 @@ object SettingsPrefs {
         prefs(context).edit().putString(KEY_NAV_MODE, value).apply()
     }
 
-    private const val KEY_MAPS_API_KEY = "maps_api_key_enc"
+    private const val KEY_MAP_PROVIDER_MODE = "map_provider_mode"
+    private const val KEY_DIRECTIONS_API_KEY = "directions_api_key_enc"
+    private const val KEY_ROUTES_API_KEY = "routes_api_key_enc"
     private const val KEY_JOYSTICK_CALL_ANSWER = "joystick_call_answer"
 
-    fun getMapsApiKey(context: Context): String {
-        val raw = prefs(context).getString(KEY_MAPS_API_KEY, null) ?: return ""
-        return io.github.saltmango.navbeam.util.SecretStore.decrypt(raw).orEmpty()
+    internal interface KeyStore {
+        fun getString(key: String): String?
+        fun putString(key: String, value: String)
+        fun remove(key: String)
     }
 
-    fun setMapsApiKey(context: Context, value: String) {
-        val editor = prefs(context).edit()
-        if (value.isBlank()) {
-            editor.remove(KEY_MAPS_API_KEY).apply()
-        } else {
-            val encrypted = io.github.saltmango.navbeam.util.SecretStore.encrypt(value) ?: return
-            editor.putString(KEY_MAPS_API_KEY, encrypted).apply()
+    private fun androidStore(context: Context): KeyStore {
+        val sp = prefs(context)
+        return object : KeyStore {
+            override fun getString(key: String): String? = sp.getString(key, null)
+            override fun putString(key: String, value: String) {
+                sp.edit().putString(key, value).apply()
+            }
+            override fun remove(key: String) {
+                sp.edit().remove(key).apply()
+            }
         }
+    }
+
+    internal fun apiKeyStorageSlot(mode: MapProviderMode): String? = when (mode) {
+        MapProviderMode.DIRECTIONS -> KEY_DIRECTIONS_API_KEY
+        MapProviderMode.ROUTES -> KEY_ROUTES_API_KEY
+        MapProviderMode.OSM -> null
+    }
+
+    internal fun getMapProviderMode(store: KeyStore): MapProviderMode =
+        MapProviderMode.fromPref(store.getString(KEY_MAP_PROVIDER_MODE))
+
+    internal fun setMapProviderMode(store: KeyStore, mode: MapProviderMode) {
+        store.putString(KEY_MAP_PROVIDER_MODE, mode.prefValue)
+    }
+
+    internal fun getApiKey(
+        store: KeyStore,
+        mode: MapProviderMode,
+        decrypt: (String) -> String? = io.github.saltmango.navbeam.util.SecretStore::decrypt,
+    ): String {
+        val slot = apiKeyStorageSlot(mode) ?: return ""
+        val raw = store.getString(slot) ?: return ""
+        return decrypt(raw).orEmpty()
+    }
+
+    internal fun setApiKey(
+        store: KeyStore,
+        mode: MapProviderMode,
+        value: String,
+        encrypt: (String) -> String? = io.github.saltmango.navbeam.util.SecretStore::encrypt,
+    ) {
+        val slot = apiKeyStorageSlot(mode) ?: return
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            store.remove(slot)
+        } else {
+            val encrypted = encrypt(trimmed) ?: return
+            store.putString(slot, encrypted)
+        }
+    }
+
+    fun getMapProviderMode(context: Context): MapProviderMode =
+        getMapProviderMode(androidStore(context))
+
+    fun setMapProviderMode(context: Context, mode: MapProviderMode) {
+        setMapProviderMode(androidStore(context), mode)
+    }
+
+    fun getApiKey(context: Context, mode: MapProviderMode): String =
+        getApiKey(androidStore(context), mode)
+
+    fun setApiKey(context: Context, mode: MapProviderMode, value: String) {
+        setApiKey(androidStore(context), mode, value)
+    }
+
+    fun getActiveApiKey(context: Context): String {
+        val store = androidStore(context)
+        return getApiKey(store, getMapProviderMode(store))
     }
 
     /** Explicit opt-in required before joystick button events may answer incoming calls. */

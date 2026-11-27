@@ -1070,22 +1070,26 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             } else {
                 listOf(GeoPoint(destLatV, destLngV))
             }
-            val r = Router.route(getApplication(), GeoPoint(loc.latitude, loc.longitude), stopPoints)
-            if (r != null) {
-                val compRoute = CompiledRoute(
-                    geometry = r.geometry,
-                    maneuvers = r.maneuvers,
-                    totalMeters = r.totalMeters,
-                    totalSeconds = r.totalSeconds,
-                    cumulative = r.cumulative
-                )
-                session.resetNavForNewRoute()
-                navEngine.setRoute(compRoute)
-                activeModeController?.onRouteUpdated(r.geometry)
-                _ui.update { it.copy(hasRoute = true, routePoints = r.geometry) }
-                android.util.Log.i("DashViewModel", "Route ready: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m")
-            } else {
-                android.util.Log.w("DashViewModel", "Router returned null")
+            when (val outcome = Router.routeWithOutcome(getApplication(), GeoPoint(loc.latitude, loc.longitude), stopPoints)) {
+                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Success -> {
+                    val r = outcome.route
+                    val compRoute = CompiledRoute(
+                        geometry = r.geometry,
+                        maneuvers = r.maneuvers,
+                        totalMeters = r.totalMeters,
+                        totalSeconds = r.totalSeconds,
+                        cumulative = r.cumulative
+                    )
+                    session.resetNavForNewRoute()
+                    navEngine.setRoute(compRoute)
+                    activeModeController?.onRouteUpdated(r.geometry)
+                    _ui.update { it.copy(hasRoute = true, routePoints = r.geometry) }
+                    android.util.Log.i("DashViewModel", "Route ready: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m")
+                }
+                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Failure -> {
+                    android.util.Log.w("DashViewModel", "Router failed (${outcome.error}): ${outcome.message}")
+                    io.github.saltmango.navbeam.data.RideDiagnostics.log("route", "FAILED (${outcome.error}): ${outcome.message}")
+                }
             }
         }
     }
@@ -1454,27 +1458,29 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             } else {
                 listOf(GeoPoint(dest.latitude, dest.longitude))
             }
-            val r = Router.route(getApplication(), GeoPoint(loc.latitude, loc.longitude), stopPoints)
+            val outcome = Router.routeWithOutcome(getApplication(), GeoPoint(loc.latitude, loc.longitude), stopPoints)
             val took = System.currentTimeMillis() - startMs
-            if (r != null) {
-                val compRoute = CompiledRoute(
-                    geometry = r.geometry,
-                    maneuvers = r.maneuvers,
-                    totalMeters = r.totalMeters,
-                    totalSeconds = r.totalSeconds,
-                    cumulative = r.cumulative
-                )
-                session.resetNavForNewRoute()
-                navEngine.setRoute(compRoute)
-                activeModeController?.onRouteUpdated(r.geometry)
-                _ui.update { it.copy(hasRoute = true, routePoints = r.geometry) }
-                android.util.Log.i("DashViewModel", "Reroute ok: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m")
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("reroute", "new route in ${took}ms (${r.geometry.size} pts, ${r.totalMeters.toInt()} m)")
-            } else {
-                android.util.Log.w("DashViewModel", "Reroute failed (no internet?)")
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("reroute", "FAILED after ${took}ms (no internet?)")
-                // Reset rerouting on failure
-                rerouting = false
+            when (outcome) {
+                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Success -> {
+                    val r = outcome.route
+                    val compRoute = CompiledRoute(
+                        geometry = r.geometry,
+                        maneuvers = r.maneuvers,
+                        totalMeters = r.totalMeters,
+                        totalSeconds = r.totalSeconds,
+                        cumulative = r.cumulative
+                    )
+                    session.resetNavForNewRoute()
+                    navEngine.setRoute(compRoute)
+                    activeModeController?.onRouteUpdated(r.geometry)
+                    _ui.update { it.copy(hasRoute = true, routePoints = r.geometry) }
+                    android.util.Log.i("DashViewModel", "Reroute ok: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m")
+                    io.github.saltmango.navbeam.data.RideDiagnostics.log("reroute", "new route in ${took}ms (${r.geometry.size} pts, ${r.totalMeters.toInt()} m)")
+                }
+                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Failure -> {
+                    android.util.Log.w("DashViewModel", "Reroute failed (${outcome.error}): ${outcome.message}")
+                    io.github.saltmango.navbeam.data.RideDiagnostics.log("reroute", "FAILED after ${took}ms (${outcome.error})")
+                }
             }
             rerouting = false
         }

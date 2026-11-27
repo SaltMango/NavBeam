@@ -48,22 +48,6 @@ android {
         ndk { abiFilters += "arm64-v8a" }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        val localProps = Properties().apply {
-            val f = project.rootProject.file("local.properties")
-            if (f.exists()) f.inputStream().use { load(it) }
-        }
-        val mapsApiKey = localProps.getProperty("MAPS_API_KEY") ?: System.getenv("MAPS_API_KEY") ?: ""
-        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
-        buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
-
-        // Routing backend — driven by local.properties so you never need to touch this file.
-        // Set ROUTING_BACKEND=directions  to use Google Directions API (default, no extra setup)
-        // Set ROUTING_BACKEND=routes      to use Google Routes API    (enable routes.googleapis.com first)
-        val routingBackend = localProps.getProperty("ROUTING_BACKEND", "directions").trim().lowercase()
-        val useRoutesApi = routingBackend == "routes"
-        buildConfigField("boolean", "USE_ROUTES_API", "$useRoutesApi")
-        buildConfigField("String", "ROUTING_BACKEND", "\"$routingBackend\"")
     }
 
     signingConfigs {

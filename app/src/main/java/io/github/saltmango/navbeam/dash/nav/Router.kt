@@ -2,110 +2,241 @@ package io.github.saltmango.navbeam.dash.nav
 
 import android.content.Context
 import android.util.Log
-import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.data.DiagReporter
+import io.github.saltmango.navbeam.data.MapProviderMode
 import io.github.saltmango.navbeam.data.MapsKeyManager
+import io.github.saltmango.navbeam.util.AppDispatchers
 import io.github.saltmango.navbeam.util.Dbg
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+
+enum class RouteError {
+    MISSING_API_KEY,
+    REQUEST_DENIED,
+    OVER_QUERY_LIMIT,
+    ZERO_RESULTS,
+    INVALID_REQUEST,
+    HTTP_ERROR,
+    NETWORK_ERROR,
+    PARSE_ERROR,
+    PROVIDER_UNAVAILABLE,
+}
+
+sealed class RouteOutcome {
+    data class Success(val route: Route) : RouteOutcome()
+    data class Failure(val error: RouteError, val message: String) : RouteOutcome()
+}
 
 /**
- * Fetches a road route using one of two Google routing backends, selected at build time via
- * [BuildConfig.USE_ROUTES_API]:
+ * Fetches road routes using the user-selected [MapProviderMode]:
+ * - [MapProviderMode.DIRECTIONS] -> Google Directions API (`maps.googleapis.com/maps/api/directions/json`)
+ * - [MapProviderMode.ROUTES]     -> Google Routes API (`routes.googleapis.com/directions/v2:computeRoutes`)
+ * - [MapProviderMode.OSM]        -> Reserved for future keyless OpenStreetMap routing
  *
- *  - false (debug)   → Directions API  GET  maps.googleapis.com/maps/api/directions/json
- *  - true  (release) → Routes API      POST routes.googleapis.com/directions/v2:computeRoutes
- *
- * Both backends return the same [Route] value type. Only this file is aware of the difference.
- * All other code (RouteViewModel, RouteScreen, dash) stays untouched.
+ * Each Google mode uses its own separately configured API key from [MapsKeyManager].
  */
 object Router {
     private const val TAG = "Router"
-    private const val MAX_ROUTE_RESPONSE_BYTES = 4 * 1024 * 1024
-
-    // ── Public entry point ────────────────────────────────────────────────────
+    internal const val MAX_ROUTE_RESPONSE_BYTES = 4 * 1024 * 1024
+    private const val MAX_ERROR_RESPONSE_BYTES = 64 * 1024
 
     suspend fun route(context: Context, from: GeoPoint, to: GeoPoint): Route? =
         route(context, from, listOf(to))
 
     suspend fun route(context: Context, from: GeoPoint, stops: List<GeoPoint>): Route? =
-        withContext(Dispatchers.IO) {
-            if (stops.isEmpty()) return@withContext null
-            val apiKey = MapsKeyManager.getKey(context)
-            if (apiKey.isBlank()) {
-                Log.e(TAG, "MAPS_API_KEY is missing!")
-                return@withContext null
-            }
+        (routeWithOutcome(context, from, stops) as? RouteOutcome.Success)?.route
 
-            if (BuildConfig.USE_ROUTES_API) {
-                Log.d(TAG, "Using Routes API (release backend)")
-                fetchRoutes(apiKey, from, stops)
-            } else {
-                Log.d(TAG, "Using Directions API (debug backend)")
+    suspend fun routeWithOutcome(
+        context: Context,
+        from: GeoPoint,
+        stops: List<GeoPoint>,
+        mode: MapProviderMode = MapsKeyManager.activeMode(context),
+        dispatcher: CoroutineDispatcher = AppDispatchers.networking,
+    ): RouteOutcome = withContext(dispatcher) {
+        if (stops.isEmpty()) {
+            return@withContext RouteOutcome.Failure(RouteError.INVALID_REQUEST, "No destination provided.")
+        }
+        if (!isValidPoint(from) || stops.any { !isValidPoint(it) }) {
+            return@withContext RouteOutcome.Failure(RouteError.INVALID_REQUEST, "Invalid route coordinates.")
+        }
+
+        when (mode) {
+            MapProviderMode.DIRECTIONS -> {
+                val apiKey = MapsKeyManager.getKey(context, MapProviderMode.DIRECTIONS)
+                if (apiKey.isBlank()) {
+                    Log.w(TAG, "Directions API key is missing")
+                    return@withContext RouteOutcome.Failure(
+                        RouteError.MISSING_API_KEY,
+                        "Directions API key is missing. Add it in Menu settings.",
+                    )
+                }
                 fetchDirections(apiKey, from, stops)
             }
-        }
 
-    // ── Backend A: Google Directions API (debug) ──────────────────────────────
-
-    private const val DIRECTIONS_BASE = "https://maps.googleapis.com/maps/api/directions/json"
-
-    private fun fetchDirections(apiKey: String, from: GeoPoint, stops: List<GeoPoint>): Route? {
-        val originStr = "${from.lat},${from.lng}"
-        val destStr = "${stops.last().lat},${stops.last().lng}"
-        
-        var url = "$DIRECTIONS_BASE" +
-            "?origin=$originStr" +
-            "&destination=$destStr" +
-            "&mode=two_wheeler" +
-            "&departure_time=now" +
-            "&traffic_model=best_guess" +
-            "&key=$apiKey"
-            
-        if (stops.size > 1) {
-            val waypointsStr = stops.subList(0, stops.size - 1).joinToString("|") { "${it.lat},${it.lng}" }
-            url += "&waypoints=$waypointsStr"
-        }
-        return try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 10_000
+            MapProviderMode.ROUTES -> {
+                val apiKey = MapsKeyManager.getKey(context, MapProviderMode.ROUTES)
+                if (apiKey.isBlank()) {
+                    Log.w(TAG, "Routes API key is missing")
+                    return@withContext RouteOutcome.Failure(
+                        RouteError.MISSING_API_KEY,
+                        "Routes API key is missing. Add it in Menu settings.",
+                    )
+                }
+                fetchRoutes(apiKey, from, stops)
             }
-            val body = conn.inputStream.use { readBoundedUtf8(it) }
-            conn.disconnect()
-            parseDirections(body)
-        } catch (e: Exception) {
-            Log.w(TAG, "fetchDirections failed: ${DiagReporter.redact(e.message.orEmpty())}")
-            null
+
+            MapProviderMode.OSM -> {
+                RouteOutcome.Failure(
+                    RouteError.PROVIDER_UNAVAILABLE,
+                    "OpenStreetMap routing is coming soon. Switch to Directions or Routes in Menu.",
+                )
+            }
         }
     }
 
-    private fun parseDirections(json: String): Route? {
-        val root = JSONObject(json)
-        if (root.optString("status") != "OK") {
-            Log.w(TAG, "Directions API status=${root.optString("status")}")
-            return null
+    // ── Backend A: Google Directions API ──────────────────────────────────────
+
+    private const val DIRECTIONS_BASE = "https://maps.googleapis.com/maps/api/directions/json"
+
+    internal fun buildDirectionsUrl(
+        apiKey: String,
+        from: GeoPoint,
+        stops: List<GeoPoint>,
+        travelMode: String = "two_wheeler",
+    ): String {
+        val originStr = urlEncode("${from.lat},${from.lng}")
+        val destStr = urlEncode("${stops.last().lat},${stops.last().lng}")
+        val modeStr = urlEncode(travelMode)
+        val keyStr = urlEncode(apiKey.trim())
+
+        val sb = StringBuilder(DIRECTIONS_BASE)
+            .append("?origin=").append(originStr)
+            .append("&destination=").append(destStr)
+            .append("&mode=").append(modeStr)
+            .append("&departure_time=now")
+            .append("&traffic_model=best_guess")
+            .append("&units=metric")
+            .append("&language=en")
+            .append("&alternatives=false")
+
+        if (stops.size > 1) {
+            val waypointsStr = stops.subList(0, stops.size - 1)
+                .joinToString("|") { "${it.lat},${it.lng}" }
+            sb.append("&waypoints=").append(urlEncode(waypointsStr))
         }
-        val routes = root.optJSONArray("routes") ?: return null
-        if (routes.length() == 0) return null
+
+        sb.append("&key=").append(keyStr)
+        return sb.toString()
+    }
+
+    private fun fetchDirections(apiKey: String, from: GeoPoint, stops: List<GeoPoint>): RouteOutcome {
+        val primary = executeDirectionsRequest(buildDirectionsUrl(apiKey, from, stops, travelMode = "two_wheeler"))
+        // Google Directions `two_wheeler` is only available in select countries; fall back to `driving` on ZERO_RESULTS.
+        if (primary is RouteOutcome.Failure && primary.error == RouteError.ZERO_RESULTS) {
+            Log.i(TAG, "Directions two_wheeler returned ZERO_RESULTS; retrying with driving")
+            return executeDirectionsRequest(buildDirectionsUrl(apiKey, from, stops, travelMode = "driving"))
+        }
+        return primary
+    }
+
+    private fun executeDirectionsRequest(url: String): RouteOutcome {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val body = conn.inputStream.use { readBoundedUtf8(it) }
+                parseDirectionsOutcome(body)
+            } else {
+                val err = conn.errorStream?.use { readBoundedUtf8(it, maxBytes = MAX_ERROR_RESPONSE_BYTES) }.orEmpty()
+                val redacted = DiagReporter.redact(err)
+                Log.w(TAG, "Directions API HTTP $code: $redacted")
+                // Some Google error responses include JSON status/error_message even on non-2xx
+                val parsed = runCatching { parseDirectionsOutcome(err) }.getOrNull()
+                if (parsed is RouteOutcome.Failure) {
+                    parsed
+                } else {
+                    RouteOutcome.Failure(
+                        mapHttpError(code),
+                        "Directions API error (HTTP $code).",
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchDirections failed: ${DiagReporter.redact(e.message.orEmpty())}")
+            RouteOutcome.Failure(
+                RouteError.NETWORK_ERROR,
+                "Directions request failed. Check your network connection.",
+            )
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    internal fun parseDirectionsOutcome(json: String): RouteOutcome {
+        val root = try {
+            JSONObject(json)
+        } catch (e: Exception) {
+            Log.w(TAG, "parseDirections invalid JSON: ${DiagReporter.redact(e.message.orEmpty())}")
+            return RouteOutcome.Failure(RouteError.PARSE_ERROR, "Invalid response from Directions API.")
+        }
+
+        val status = root.optString("status")
+        val rawErrMsg = DiagReporter.redact(root.optString("error_message")).trim()
+        if (status != "OK") {
+            Log.w(TAG, "Directions API status=$status msg=$rawErrMsg")
+            return when (status) {
+                "ZERO_RESULTS", "NOT_FOUND" -> RouteOutcome.Failure(
+                    RouteError.ZERO_RESULTS,
+                    rawErrMsg.ifBlank { "No route found between these points." },
+                )
+                "REQUEST_DENIED" -> RouteOutcome.Failure(
+                    RouteError.REQUEST_DENIED,
+                    rawErrMsg.ifBlank { "Directions API request denied. Check your Directions API key and enabled APIs." },
+                )
+                "OVER_DAILY_LIMIT", "OVER_QUERY_LIMIT" -> RouteOutcome.Failure(
+                    RouteError.OVER_QUERY_LIMIT,
+                    rawErrMsg.ifBlank { "Directions API quota exceeded." },
+                )
+                "INVALID_REQUEST", "MAX_WAYPOINTS_EXCEEDED", "MAX_ROUTE_LENGTH_EXCEEDED" -> RouteOutcome.Failure(
+                    RouteError.INVALID_REQUEST,
+                    rawErrMsg.ifBlank { "Invalid route request ($status)." },
+                )
+                else -> RouteOutcome.Failure(
+                    RouteError.PARSE_ERROR,
+                    rawErrMsg.ifBlank { "Directions API failed ($status)." },
+                )
+            }
+        }
+
+        val routes = root.optJSONArray("routes")
+        if (routes == null || routes.length() == 0) {
+            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Directions API returned no routes.")
+        }
         val r0 = routes.getJSONObject(0)
 
         val geometry = ArrayList<GeoPoint>()
-        val legsForGeometry = r0.optJSONArray("legs")
-        if (legsForGeometry != null) {
-            for (li in 0 until legsForGeometry.length()) {
-                val leg = legsForGeometry.getJSONObject(li)
+        val legs = r0.optJSONArray("legs")
+        if (legs != null) {
+            for (li in 0 until legs.length()) {
+                val leg = legs.getJSONObject(li)
                 val steps = leg.optJSONArray("steps")
                 if (steps != null) {
                     for (si in 0 until steps.length()) {
                         val step = steps.getJSONObject(si)
                         val stepPoly = step.optJSONObject("polyline")?.optString("points")
-                        if (stepPoly != null) {
+                        if (!stepPoly.isNullOrEmpty()) {
                             val pts = PolylineCodec.decode(stepPoly)
                             for (pt in pts) {
                                 if (geometry.isEmpty() || geometry.last() != pt) {
@@ -119,15 +250,16 @@ object Router {
         }
         if (geometry.isEmpty()) {
             val overviewPolyline = r0.optJSONObject("overview_polyline")?.optString("points")
-            if (overviewPolyline != null) {
+            if (!overviewPolyline.isNullOrEmpty()) {
                 geometry.addAll(PolylineCodec.decode(overviewPolyline))
             }
         }
-        if (geometry.size < 2) return null
+        if (geometry.size < 2) {
+            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Route geometry is empty.")
+        }
 
         val cum = buildCumulative(geometry)
 
-        val legs = r0.optJSONArray("legs")
         var totalStaticSec = 0.0
         var totalTrafficSec = 0.0
         var totalDistMeters = 0.0
@@ -148,18 +280,20 @@ object Router {
                 if (steps != null) {
                     for (si in 0 until steps.length()) {
                         val step = steps.getJSONObject(si)
-                        val loc  = step.getJSONObject("start_location")
-                        val p    = GeoPoint(loc.getDouble("lat"), loc.getDouble("lng"))
+                        val loc = step.optJSONObject("start_location") ?: continue
+                        val p = GeoPoint(loc.getDouble("lat"), loc.getDouble("lng"))
                         val maneuverToken = step.optString("maneuver")
                         val instruction = stripHtml(step.optString("html_instructions"))
-                        val type        = ManeuverType.fromGoogle(maneuverToken, instruction)
-                        maneuvers.add(Maneuver(
-                            type = type,
-                            instruction = instruction,
-                            location = p,
-                            cumulativeMeters = nearestCumulative(p, geometry, cum),
-                            rawGoogleManeuver = maneuverToken.takeIf { it.isNotEmpty() }
-                        ))
+                        val type = ManeuverType.fromGoogle(maneuverToken, instruction)
+                        maneuvers.add(
+                            Maneuver(
+                                type = type,
+                                instruction = instruction,
+                                location = p,
+                                cumulativeMeters = nearestCumulative(p, geometry, cum),
+                                rawGoogleManeuver = maneuverToken.takeIf { it.isNotEmpty() },
+                            )
+                        )
                     }
                 }
             }
@@ -169,20 +303,24 @@ object Router {
 
         Dbg.d(TAG) { "Parsed Route (Directions): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
         maneuvers.forEachIndexed { index, m ->
-            Dbg.d(TAG) { "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode) }
+            Dbg.d(TAG) {
+                "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode)
+            }
         }
 
-        return Route(
-            geometry      = geometry,
-            maneuvers     = maneuvers,
-            totalMeters   = finalMeters,
-            totalSeconds  = totalTrafficSec,
-            staticSeconds = totalStaticSec,
-            cumulative    = cum,
+        return RouteOutcome.Success(
+            Route(
+                geometry = geometry,
+                maneuvers = maneuvers,
+                totalMeters = finalMeters,
+                totalSeconds = totalTrafficSec,
+                staticSeconds = totalStaticSec,
+                cumulative = cum,
+            )
         )
     }
 
-    // ── Backend B: Google Routes API (release) ────────────────────────────────
+    // ── Backend B: Google Routes API ──────────────────────────────────────────
 
     private const val ROUTES_ENDPOINT =
         "https://routes.googleapis.com/directions/v2:computeRoutes"
@@ -192,7 +330,7 @@ object Router {
      * Do NOT mix a parent (e.g. routes.legs.steps) with its children in the same mask;
      * that causes a 400 FieldMask error from the API.
      */
-    private const val ROUTES_FIELD_MASK =
+    internal const val ROUTES_FIELD_MASK =
         "routes.polyline.encodedPolyline," +
         "routes.legs.distanceMeters," +
         "routes.legs.duration," +
@@ -200,38 +338,51 @@ object Router {
         "routes.legs.steps.startLocation," +
         "routes.legs.steps.navigationInstruction"
 
-    private fun fetchRoutes(apiKey: String, from: GeoPoint, stops: List<GeoPoint>): Route? {
+    private fun fetchRoutes(apiKey: String, from: GeoPoint, stops: List<GeoPoint>): RouteOutcome {
         val requestBody = buildRoutesBody(from, stops)
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = (URL(ROUTES_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            conn = (URL(ROUTES_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = 10_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("X-Goog-Api-Key", apiKey)
+                setRequestProperty("X-Goog-Api-Key", apiKey.trim())
                 setRequestProperty("X-Goog-FieldMask", ROUTES_FIELD_MASK)
             }
             conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode
-            val body = if (code in 200..299) {
-                conn.inputStream.use { readBoundedUtf8(it) }
+            if (code in 200..299) {
+                val body = conn.inputStream.use { readBoundedUtf8(it) }
+                parseRoutesOutcome(body)
             } else {
-                val err = conn.errorStream?.use { readBoundedUtf8(it, maxBytes = 64 * 1024) }.orEmpty()
-                Log.w(TAG, "Routes API HTTP $code: ${DiagReporter.redact(err)}")
-                conn.disconnect()
-                return null
+                val err = conn.errorStream?.use { readBoundedUtf8(it, maxBytes = MAX_ERROR_RESPONSE_BYTES) }.orEmpty()
+                val redacted = DiagReporter.redact(err)
+                Log.w(TAG, "Routes API HTTP $code: $redacted")
+                val parsed = runCatching { parseRoutesOutcome(err) }.getOrNull()
+                if (parsed is RouteOutcome.Failure && parsed.error != RouteError.ZERO_RESULTS) {
+                    parsed
+                } else {
+                    RouteOutcome.Failure(
+                        mapHttpError(code),
+                        "Routes API error (HTTP $code).",
+                    )
+                }
             }
-            conn.disconnect()
-            parseRoutes(body)
         } catch (e: Exception) {
             Log.w(TAG, "fetchRoutes failed: ${DiagReporter.redact(e.message.orEmpty())}")
-            null
+            RouteOutcome.Failure(
+                RouteError.NETWORK_ERROR,
+                "Routes request failed. Check your network connection.",
+            )
+        } finally {
+            conn?.disconnect()
         }
     }
 
-    private fun buildRoutesBody(from: GeoPoint, stops: List<GeoPoint>): String =
+    internal fun buildRoutesBody(from: GeoPoint, stops: List<GeoPoint>): String =
         JSONObject().apply {
             put("origin", JSONObject().apply {
                 put("location", JSONObject().apply {
@@ -250,7 +401,7 @@ object Router {
                 })
             })
             if (stops.size > 1) {
-                val intermediates = org.json.JSONArray()
+                val intermediates = JSONArray()
                 for (i in 0 until stops.size - 1) {
                     val stop = stops[i]
                     intermediates.put(JSONObject().apply {
@@ -271,27 +422,47 @@ object Router {
             put("languageCode", "en-US")
         }.toString()
 
-    private fun parseRoutes(json: String): Route? {
-        val root = JSONObject(json)
-
-        // Routes API surfaces errors as a JSON object, not a status string
-        if (root.has("error")) {
-            val err = root.getJSONObject("error")
-            Log.w(TAG, "Routes API error: code=${err.optInt("code")} message=${err.optString("message")}")
-            return null
+    internal fun parseRoutesOutcome(json: String): RouteOutcome {
+        val root = try {
+            JSONObject(json)
+        } catch (e: Exception) {
+            Log.w(TAG, "parseRoutes invalid JSON: ${DiagReporter.redact(e.message.orEmpty())}")
+            return RouteOutcome.Failure(RouteError.PARSE_ERROR, "Invalid response from Routes API.")
         }
 
-        val routes = root.optJSONArray("routes") ?: return null
-        if (routes.length() == 0) {
+        if (root.has("error")) {
+            val err = root.getJSONObject("error")
+            val code = err.optInt("code", 0)
+            val status = err.optString("status")
+            val msg = DiagReporter.redact(err.optString("message")).trim()
+            Log.w(TAG, "Routes API error: code=$code status=$status message=$msg")
+            val mapped = when {
+                code == 401 || code == 403 || status == "PERMISSION_DENIED" -> RouteError.REQUEST_DENIED
+                code == 429 || status == "RESOURCE_EXHAUSTED" -> RouteError.OVER_QUERY_LIMIT
+                code == 400 || status == "INVALID_ARGUMENT" -> RouteError.INVALID_REQUEST
+                else -> RouteError.HTTP_ERROR
+            }
+            return RouteOutcome.Failure(
+                mapped,
+                msg.ifBlank { "Routes API failed ($status)." },
+            )
+        }
+
+        val routes = root.optJSONArray("routes")
+        if (routes == null || routes.length() == 0) {
             Log.w(TAG, "Routes API returned 0 routes")
-            return null
+            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "No route found between these points.")
         }
         val r0 = routes.getJSONObject(0)
 
-        // Geometry — same encoded polyline algorithm, different field name
-        val polyline = r0.getJSONObject("polyline").getString("encodedPolyline")
+        val polyline = r0.optJSONObject("polyline")?.optString("encodedPolyline").orEmpty()
+        if (polyline.isEmpty()) {
+            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Route geometry is empty.")
+        }
         val geometry = PolylineCodec.decode(polyline)
-        if (geometry.size < 2) return null
+        if (geometry.size < 2) {
+            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Route geometry is empty.")
+        }
 
         val cum = buildCumulative(geometry)
 
@@ -305,7 +476,7 @@ object Router {
             for (li in 0 until legs.length()) {
                 val leg = legs.getJSONObject(li)
                 val trafficSec = parseDurationSeconds(leg.optJSONObject("duration"))
-                val staticSec  = parseDurationSeconds(leg.optJSONObject("staticDuration")).takeIf { it > 0.0 } ?: trafficSec
+                val staticSec = parseDurationSeconds(leg.optJSONObject("staticDuration")).takeIf { it > 0.0 } ?: trafficSec
                 val dist = leg.optDouble("distanceMeters", 0.0)
 
                 totalStaticSec += staticSec
@@ -315,21 +486,23 @@ object Router {
                 val steps = leg.optJSONArray("steps")
                 if (steps != null) {
                     for (si in 0 until steps.length()) {
-                        val step   = steps.getJSONObject(si)
+                        val step = steps.getJSONObject(si)
                         val latLng = step.optJSONObject("startLocation")?.optJSONObject("latLng") ?: continue
                         val p = GeoPoint(latLng.getDouble("latitude"), latLng.getDouble("longitude"))
 
-                        val navInstr      = step.optJSONObject("navigationInstruction")
+                        val navInstr = step.optJSONObject("navigationInstruction")
                         val maneuverToken = navInstr?.optString("maneuver") ?: ""
-                        val instruction   = navInstr?.optString("instructions") ?: ""
+                        val instruction = navInstr?.optString("instructions") ?: ""
 
-                        maneuvers.add(Maneuver(
-                            type             = ManeuverType.fromGoogle(maneuverToken, instruction),
-                            instruction      = instruction,
-                            location         = p,
-                            cumulativeMeters = nearestCumulative(p, geometry, cum),
-                            rawGoogleManeuver = maneuverToken.takeIf { it.isNotEmpty() }
-                        ))
+                        maneuvers.add(
+                            Maneuver(
+                                type = ManeuverType.fromGoogle(maneuverToken, instruction),
+                                instruction = instruction,
+                                location = p,
+                                cumulativeMeters = nearestCumulative(p, geometry, cum),
+                                rawGoogleManeuver = maneuverToken.takeIf { it.isNotEmpty() },
+                            )
+                        )
                     }
                 }
             }
@@ -339,20 +512,37 @@ object Router {
 
         Dbg.d(TAG) { "Parsed Route (Routes API): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
         maneuvers.forEachIndexed { index, m ->
-            Dbg.d(TAG) { "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode) }
+            Dbg.d(TAG) {
+                "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode)
+            }
         }
 
-        return Route(
-            geometry      = geometry,
-            maneuvers     = maneuvers,
-            totalMeters   = finalMeters,
-            totalSeconds  = totalTrafficSec,
-            staticSeconds = totalStaticSec,
-            cumulative    = cum,
+        return RouteOutcome.Success(
+            Route(
+                geometry = geometry,
+                maneuvers = maneuvers,
+                totalMeters = finalMeters,
+                totalSeconds = totalTrafficSec,
+                staticSeconds = totalStaticSec,
+                cumulative = cum,
+            )
         )
     }
 
     // ── Shared utilities ──────────────────────────────────────────────────────
+
+    private fun isValidPoint(p: GeoPoint): Boolean =
+        p.lat.isFinite() && p.lng.isFinite() && p.lat in -90.0..90.0 && p.lng in -180.0..180.0
+
+    private fun urlEncode(value: String): String =
+        URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    private fun mapHttpError(code: Int): RouteError = when (code) {
+        401, 403 -> RouteError.REQUEST_DENIED
+        429 -> RouteError.OVER_QUERY_LIMIT
+        400 -> RouteError.INVALID_REQUEST
+        else -> RouteError.HTTP_ERROR
+    }
 
     /** Builds cumulative distance array parallel to [geometry]. */
     private fun buildCumulative(geometry: List<GeoPoint>): DoubleArray {
@@ -388,10 +578,18 @@ object Router {
         }
     }
 
-    private fun stripHtml(html: String): String =
-        html.replace(Regex("<[^>]*>"), "").replace("&nbsp;", " ")
+    internal fun stripHtml(html: String): String =
+        html.replace(Regex("<[^>]*>"), " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
-    private fun readBoundedUtf8(stream: InputStream, maxBytes: Int = MAX_ROUTE_RESPONSE_BYTES): String {
+    internal fun readBoundedUtf8(stream: InputStream, maxBytes: Int = MAX_ROUTE_RESPONSE_BYTES): String {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         var total = 0
