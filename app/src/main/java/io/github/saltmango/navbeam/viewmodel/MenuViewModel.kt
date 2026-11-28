@@ -1,0 +1,322 @@
+package io.github.saltmango.navbeam.viewmodel
+
+import android.content.Intent
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.diagnostics.DiagLogStore
+import io.github.saltmango.navbeam.nav.voice.VoiceMode
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class MenuUiState(
+    val autoConnect: Boolean = true,
+    val screenOff: Boolean = true,
+    val keepAwake: Boolean = true,
+    val joystickCallAnswer: Boolean = false,
+    val units: String = "Kilometres",
+    val bikeName: String = "My Bike",
+    val mapProviderMode: MapProviderMode = MapProviderMode.DIRECTIONS,
+    val directionsApiKey: String = "",
+    val routesApiKey: String = "",
+    val directionsApiKeyMasked: String = "",
+    val routesApiKeyMasked: String = "",
+    val hasRequiredMapsKey: Boolean = false,
+    val routeColorName: String = "Laser Purple",
+    val customRouteColorHex: String = "#FF00FF",
+    val routeLineWidth: Float = 8f,
+    val voiceMode: VoiceMode = VoiceMode.TONE,
+    val mediaAccessGranted: Boolean = false,
+    val diagSummary: DiagLogStore.DiagSummary = DiagLogStore.DiagSummary(0, 0, 0, 0L),
+    val exportingDiag: Boolean = false,
+    val appVersion: String = "0",
+)
+
+sealed interface MenuEvent {
+    data class ShowToast(val message: String) : MenuEvent
+    data class LaunchIntent(val intent: Intent, val fallbackToast: String? = null) : MenuEvent
+}
+
+interface MenuSettingsPort {
+    fun getAutoConnect(): Boolean
+    fun setAutoConnect(value: Boolean)
+    fun getScreenOff(): Boolean
+    fun setScreenOff(value: Boolean)
+    fun getKeepAwake(): Boolean
+    fun setKeepAwake(value: Boolean)
+    fun getJoystickCallAnswerEnabled(): Boolean
+    fun setJoystickCallAnswerEnabled(value: Boolean)
+    fun getUnits(): String
+    fun setUnits(value: String)
+    fun getBikeName(): String
+    fun setBikeName(value: String)
+    fun getMapProviderMode(): MapProviderMode
+    fun setMapProviderMode(mode: MapProviderMode)
+    fun getApiKey(mode: MapProviderMode): String
+    fun setApiKey(mode: MapProviderMode, value: String)
+    fun applyMapsKey()
+    fun hasRequiredMapsKey(): Boolean
+    fun maskKey(key: String): String
+    fun getRouteColor(): String
+    fun setRouteColor(value: String)
+    fun getCustomRouteColorHex(): String
+    fun setCustomRouteColorHex(value: String)
+    fun getRouteLineWidth(): Float
+    fun setRouteLineWidth(value: Float)
+    val voiceMode: StateFlow<VoiceMode>
+    fun setVoiceMode(mode: VoiceMode)
+    fun isMediaAccessGranted(): Boolean
+    fun mediaAccessSettingsIntent(): Intent
+    fun appVersionName(): String
+}
+
+interface MenuDiagnosticsPort {
+    fun summary(): DiagLogStore.DiagSummary
+    fun prepareGitHubIssue(): Pair<String, String?>
+    fun openGitHubIssue(url: String): Boolean
+    fun shareZipIntent(): Intent?
+    fun clearLogs(): Int
+}
+
+/**
+ * Owns rider preferences, map provider/API key state, voice guidance mode, route appearance,
+ * media notification access, and diagnostics export actions across Menu, Home, Route, and Dash.
+ */
+class MenuViewModel(
+    private val settings: MenuSettingsPort,
+    private val diagnostics: MenuDiagnosticsPort,
+    val activeProfile: StateFlow<DashProfile>,
+    private val dispatchers: AppDispatchers = AppDispatchers,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(readInitialState())
+    val uiState: StateFlow<MenuUiState> = _uiState.asStateFlow()
+
+    private val _events = MutableSharedFlow<MenuEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<MenuEvent> = _events.asSharedFlow()
+
+    init {
+        viewModelScope.launch(dispatchers.main) {
+            settings.voiceMode.collect { vm ->
+                _uiState.update { it.copy(voiceMode = vm) }
+            }
+        }
+    }
+
+    private fun readInitialState(): MenuUiState {
+        val dirKey = settings.getApiKey(MapProviderMode.DIRECTIONS)
+        val routesKey = settings.getApiKey(MapProviderMode.ROUTES)
+        return MenuUiState(
+            autoConnect = settings.getAutoConnect(),
+            screenOff = settings.getScreenOff(),
+            keepAwake = settings.getKeepAwake(),
+            joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
+            units = settings.getUnits(),
+            bikeName = settings.getBikeName().ifBlank { "My Bike" },
+            mapProviderMode = settings.getMapProviderMode(),
+            directionsApiKey = dirKey,
+            routesApiKey = routesKey,
+            directionsApiKeyMasked = settings.maskKey(dirKey),
+            routesApiKeyMasked = settings.maskKey(routesKey),
+            hasRequiredMapsKey = settings.hasRequiredMapsKey(),
+            routeColorName = settings.getRouteColor(),
+            customRouteColorHex = settings.getCustomRouteColorHex(),
+            routeLineWidth = settings.getRouteLineWidth(),
+            voiceMode = settings.voiceMode.value,
+            mediaAccessGranted = settings.isMediaAccessGranted(),
+            appVersion = settings.appVersionName(),
+        )
+    }
+
+    fun refreshState() {
+        val dirKey = settings.getApiKey(MapProviderMode.DIRECTIONS)
+        val routesKey = settings.getApiKey(MapProviderMode.ROUTES)
+        _uiState.update { current ->
+            current.copy(
+                autoConnect = settings.getAutoConnect(),
+                screenOff = settings.getScreenOff(),
+                keepAwake = settings.getKeepAwake(),
+                joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
+                units = settings.getUnits(),
+                bikeName = settings.getBikeName().ifBlank { "My Bike" },
+                mapProviderMode = settings.getMapProviderMode(),
+                directionsApiKey = dirKey,
+                routesApiKey = routesKey,
+                directionsApiKeyMasked = settings.maskKey(dirKey),
+                routesApiKeyMasked = settings.maskKey(routesKey),
+                hasRequiredMapsKey = settings.hasRequiredMapsKey(),
+                routeColorName = settings.getRouteColor(),
+                customRouteColorHex = settings.getCustomRouteColorHex(),
+                routeLineWidth = settings.getRouteLineWidth(),
+                voiceMode = settings.voiceMode.value,
+                mediaAccessGranted = settings.isMediaAccessGranted(),
+            )
+        }
+        refreshDiagSummary()
+    }
+
+    fun refreshDiagSummary() {
+        viewModelScope.launch {
+            val summary = withContext(dispatchers.io) { diagnostics.summary() }
+            _uiState.update { it.copy(diagSummary = summary) }
+        }
+    }
+
+    fun setAutoConnect(enabled: Boolean) {
+        settings.setAutoConnect(enabled)
+        _uiState.update { it.copy(autoConnect = enabled) }
+    }
+
+    fun setScreenOff(enabled: Boolean) {
+        settings.setScreenOff(enabled)
+        _uiState.update { it.copy(screenOff = enabled) }
+    }
+
+    fun setKeepAwake(enabled: Boolean) {
+        settings.setKeepAwake(enabled)
+        _uiState.update { it.copy(keepAwake = enabled) }
+    }
+
+    fun setJoystickCallAnswer(enabled: Boolean) {
+        settings.setJoystickCallAnswerEnabled(enabled)
+        _uiState.update { it.copy(joystickCallAnswer = enabled) }
+    }
+
+    fun setUnits(units: String) {
+        settings.setUnits(units)
+        _uiState.update { it.copy(units = units) }
+    }
+
+    fun setBikeName(rawName: String) {
+        val trimmed = rawName.trim().ifBlank { "My Bike" }
+        settings.setBikeName(trimmed)
+        _uiState.update { it.copy(bikeName = trimmed) }
+    }
+
+    fun setMapProviderMode(mode: MapProviderMode) {
+        settings.setMapProviderMode(mode)
+        settings.applyMapsKey()
+        _uiState.update {
+            it.copy(
+                mapProviderMode = mode,
+                hasRequiredMapsKey = settings.hasRequiredMapsKey(),
+            )
+        }
+    }
+
+    fun saveApiKey(mode: MapProviderMode, rawKey: String, alsoSelectMode: Boolean = false) {
+        val trimmed = rawKey.trim()
+        if (alsoSelectMode) {
+            settings.setMapProviderMode(mode)
+        }
+        if (mode.requiresGoogleKey) {
+            settings.setApiKey(mode, trimmed)
+        }
+        settings.applyMapsKey()
+        val masked = settings.maskKey(trimmed)
+        _uiState.update { current ->
+            current.copy(
+                mapProviderMode = if (alsoSelectMode) mode else current.mapProviderMode,
+                directionsApiKey = if (mode == MapProviderMode.DIRECTIONS) trimmed else current.directionsApiKey,
+                routesApiKey = if (mode == MapProviderMode.ROUTES) trimmed else current.routesApiKey,
+                directionsApiKeyMasked = if (mode == MapProviderMode.DIRECTIONS) masked else current.directionsApiKeyMasked,
+                routesApiKeyMasked = if (mode == MapProviderMode.ROUTES) masked else current.routesApiKeyMasked,
+                hasRequiredMapsKey = settings.hasRequiredMapsKey(),
+            )
+        }
+    }
+
+    fun setRouteColor(name: String) {
+        settings.setRouteColor(name)
+        _uiState.update { it.copy(routeColorName = name) }
+    }
+
+    fun setCustomRouteColor(hex: String) {
+        settings.setCustomRouteColorHex(hex)
+        settings.setRouteColor("Custom")
+        _uiState.update {
+            it.copy(
+                customRouteColorHex = hex,
+                routeColorName = "Custom",
+            )
+        }
+    }
+
+    fun setRouteLineWidth(width: Float) {
+        settings.setRouteLineWidth(width)
+        _uiState.update { it.copy(routeLineWidth = width) }
+    }
+
+    fun setVoiceMode(mode: VoiceMode) {
+        settings.setVoiceMode(mode)
+        _uiState.update { it.copy(voiceMode = mode) }
+    }
+
+    fun cycleVoiceMode() {
+        val next = when (_uiState.value.voiceMode) {
+            VoiceMode.OFF -> VoiceMode.TONE
+            VoiceMode.TONE -> VoiceMode.FULL
+            VoiceMode.FULL -> VoiceMode.OFF
+        }
+        setVoiceMode(next)
+    }
+
+    fun openMediaAccessSettings() {
+        _events.tryEmit(MenuEvent.LaunchIntent(settings.mediaAccessSettingsIntent()))
+    }
+
+    fun reportDiagnosticsOnGitHub() {
+        if (_uiState.value.exportingDiag) return
+        _uiState.update { it.copy(exportingDiag = true) }
+        viewModelScope.launch {
+            val (uri, savedPath) = withContext(dispatchers.io) {
+                diagnostics.prepareGitHubIssue()
+            }
+            _uiState.update { it.copy(exportingDiag = false) }
+            if (!savedPath.isNullOrBlank()) {
+                _events.tryEmit(MenuEvent.ShowToast("Saved zip to $savedPath"))
+            }
+            if (!diagnostics.openGitHubIssue(uri)) {
+                _events.tryEmit(MenuEvent.ShowToast("No browser app available"))
+            }
+        }
+    }
+
+    fun shareDiagnosticsZip() {
+        if (_uiState.value.exportingDiag) return
+        _uiState.update { it.copy(exportingDiag = true) }
+        viewModelScope.launch {
+            val intent = withContext(dispatchers.io) { diagnostics.shareZipIntent() }
+            _uiState.update { it.copy(exportingDiag = false) }
+            if (intent == null) {
+                _events.tryEmit(MenuEvent.ShowToast("Failed to bundle diagnostics"))
+            } else {
+                _events.tryEmit(
+                    MenuEvent.LaunchIntent(
+                        intent = intent,
+                        fallbackToast = "No app available to share diagnostics",
+                    )
+                )
+            }
+        }
+    }
+
+    fun clearDiagLogs() {
+        if (_uiState.value.diagSummary.fileCount == 0) return
+        viewModelScope.launch {
+            withContext(dispatchers.io) { diagnostics.clearLogs() }
+            val summary = withContext(dispatchers.io) { diagnostics.summary() }
+            _uiState.update { it.copy(diagSummary = summary) }
+            _events.tryEmit(MenuEvent.ShowToast("Diagnostic logs cleared"))
+        }
+    }
+}

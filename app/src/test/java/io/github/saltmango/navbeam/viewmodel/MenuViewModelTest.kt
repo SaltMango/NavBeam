@@ -1,0 +1,174 @@
+package io.github.saltmango.navbeam.viewmodel
+
+import android.content.Intent
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.diagnostics.DiagLogStore
+import io.github.saltmango.navbeam.nav.voice.VoiceMode
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MenuViewModelTest {
+
+    class MainDispatcherRule(
+        val dispatcher: TestDispatcher = StandardTestDispatcher(),
+    ) : TestWatcher() {
+        override fun starting(description: Description) {
+            Dispatchers.setMain(dispatcher)
+        }
+
+        override fun finished(description: Description) {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @get:Rule
+    val mainRule = MainDispatcherRule()
+
+    private fun testDispatchers(d: CoroutineDispatcher): AppDispatchers = object : AppDispatchers {
+        override val main: CoroutineDispatcher = d
+        override val io: CoroutineDispatcher = d
+        override val default: CoroutineDispatcher = d
+        override val location: CoroutineDispatcher = d
+        override val rendering: CoroutineDispatcher = d
+        override val encoder: CoroutineDispatcher = d
+        override val networking: CoroutineDispatcher = d
+    }
+
+    private class FakeSettingsPort : MenuSettingsPort {
+        var autoConnectState = true
+        var screenOffState = true
+        var keepAwakeState = true
+        var joystickCallAnswerState = false
+        var unitsState = "Kilometres"
+        var bikeNameState = "Himalayan"
+        var modeState = MapProviderMode.DIRECTIONS
+        val keys = mutableMapOf<MapProviderMode, String>()
+        var applyCount = 0
+        var routeColorState = "Laser Purple"
+        var customColorState = "#FF00FF"
+        var routeWidthState = 8f
+        override val voiceMode = MutableStateFlow(VoiceMode.TONE)
+        var mediaGranted = false
+
+        override fun getAutoConnect(): Boolean = autoConnectState
+        override fun setAutoConnect(value: Boolean) { autoConnectState = value }
+        override fun getScreenOff(): Boolean = screenOffState
+        override fun setScreenOff(value: Boolean) { screenOffState = value }
+        override fun getKeepAwake(): Boolean = keepAwakeState
+        override fun setKeepAwake(value: Boolean) { keepAwakeState = value }
+        override fun getJoystickCallAnswerEnabled(): Boolean = joystickCallAnswerState
+        override fun setJoystickCallAnswerEnabled(value: Boolean) { joystickCallAnswerState = value }
+        override fun getUnits(): String = unitsState
+        override fun setUnits(value: String) { unitsState = value }
+        override fun getBikeName(): String = bikeNameState
+        override fun setBikeName(value: String) { bikeNameState = value }
+        override fun getMapProviderMode(): MapProviderMode = modeState
+        override fun setMapProviderMode(mode: MapProviderMode) { this.modeState = mode }
+        override fun getApiKey(mode: MapProviderMode): String = keys[mode].orEmpty()
+        override fun setApiKey(mode: MapProviderMode, value: String) { keys[mode] = value }
+        override fun applyMapsKey() { applyCount++ }
+        override fun hasRequiredMapsKey(): Boolean = !modeState.requiresGoogleKey || !keys[modeState].isNullOrBlank()
+        override fun maskKey(key: String): String = if (key.isBlank()) "" else "AIza••"
+        override fun getRouteColor(): String = routeColorState
+        override fun setRouteColor(value: String) { routeColorState = value }
+        override fun getCustomRouteColorHex(): String = customColorState
+        override fun setCustomRouteColorHex(value: String) { customColorState = value }
+        override fun getRouteLineWidth(): Float = routeWidthState
+        override fun setRouteLineWidth(value: Float) { routeWidthState = value }
+        override fun setVoiceMode(mode: VoiceMode) { voiceMode.value = mode }
+        override fun isMediaAccessGranted(): Boolean = mediaGranted
+        override fun mediaAccessSettingsIntent(): Intent = Intent()
+        override fun appVersionName(): String = "1.3.4"
+    }
+
+    private class FakeDiagPort : MenuDiagnosticsPort {
+        var currentSummary = DiagLogStore.DiagSummary(fileCount = 3, crashCount = 1, rideCount = 2, totalBytes = 4096)
+        var cleared = false
+        override fun summary(): DiagLogStore.DiagSummary = currentSummary
+        override fun prepareGitHubIssue(): Pair<String, String?> = "https://github.com/SaltMango/NavBeam/issues/new" to "Downloads/NavBeam/diag.zip"
+        override fun openGitHubIssue(url: String): Boolean = true
+        override fun shareZipIntent(): Intent = Intent()
+        override fun clearLogs(): Int {
+            cleared = true
+            currentSummary = DiagLogStore.DiagSummary(0, 0, 0, 0L)
+            return 3
+        }
+    }
+
+    @Test
+    fun `saving api key applies metadata and updates masked ui state`() {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        assertFalse(vm.uiState.value.hasRequiredMapsKey)
+        vm.saveApiKey(MapProviderMode.ROUTES, "  AIzaSy1234567890  ", alsoSelectMode = true)
+
+        assertEquals(MapProviderMode.ROUTES, vm.uiState.value.mapProviderMode)
+        assertEquals("AIzaSy1234567890", vm.uiState.value.routesApiKey)
+        assertEquals("AIza••", vm.uiState.value.routesApiKeyMasked)
+        assertTrue(vm.uiState.value.hasRequiredMapsKey)
+        assertEquals(1, settings.applyCount)
+    }
+
+    @Test
+    fun `clearDiagLogs clears store and refreshes summary`() = runTest {
+        val diag = FakeDiagPort()
+        val vm = MenuViewModel(
+            settings = FakeSettingsPort(),
+            diagnostics = diag,
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        vm.refreshDiagSummary()
+        advanceUntilIdle()
+        assertEquals(3, vm.uiState.value.diagSummary.fileCount)
+
+        vm.clearDiagLogs()
+        advanceUntilIdle()
+        assertTrue(diag.cleared)
+        assertEquals(0, vm.uiState.value.diagSummary.fileCount)
+    }
+
+    @Test
+    fun `cycleVoiceMode steps off, tone, full`() {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        assertEquals(VoiceMode.TONE, vm.uiState.value.voiceMode)
+        vm.cycleVoiceMode()
+        assertEquals(VoiceMode.FULL, vm.uiState.value.voiceMode)
+        vm.cycleVoiceMode()
+        assertEquals(VoiceMode.OFF, vm.uiState.value.voiceMode)
+        vm.cycleVoiceMode()
+        assertEquals(VoiceMode.TONE, vm.uiState.value.voiceMode)
+    }
+}

@@ -5,13 +5,15 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,84 +22,64 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.animation.core.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
+import io.github.saltmango.navbeam.viewmodel.AppViewModel
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
-import io.github.saltmango.navbeam.core.DeviceReadiness
-import io.github.saltmango.navbeam.core.MapsKeyManager
-import io.github.saltmango.navbeam.core.SettingsStore
-import io.github.saltmango.navbeam.nav.voice.VoiceManager
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.BottomSheetDefaults
+import io.github.saltmango.navbeam.viewmodel.GpsStatus
+import io.github.saltmango.navbeam.viewmodel.MenuViewModel
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashScreen(
-    vm: DashViewModel = viewModel(),
-    onStopNavigation: (() -> Unit)? = null
+    vm: DashViewModel,
+    appViewModel: AppViewModel,
+    menuViewModel: MenuViewModel,
+    onStopNavigation: (() -> Unit)? = null,
 ) {
     val ui by vm.ui.collectAsState()
     val previewFrame by vm.previewFrame.collectAsState()
+    val activeProfile by appViewModel.activeProfile.collectAsState()
+    val menuUi by menuViewModel.uiState.collectAsState()
     val context = LocalContext.current
     val colors = NavBeamTheme.colors
     val infiniteTransition = rememberInfiniteTransition(label = "dash-effects")
-    val activeProfile by io.github.saltmango.navbeam.dash.profile.DashProfileRepository.activeProfile.collectAsState()
-    val isCircle = activeProfile.display.shape == io.github.saltmango.navbeam.dash.profile.DisplayShape.CIRCLE
+
+    val isCircle = activeProfile.display.shape == DisplayShape.CIRCLE
     val bezelShape = if (isCircle) CircleShape else RoundedCornerShape(24.dp)
     val haloShape = if (isCircle) CircleShape else RoundedCornerShape(28.dp)
 
     var showQuickSettings by remember { mutableStateOf(false) }
-    var keepAwake by remember { mutableStateOf(SettingsStore.getKeepAwake(context)) }
-    var mapMode by remember { mutableStateOf(SettingsStore.getMapProviderMode(context)) }
-    var hasMapsKey by remember { mutableStateOf(MapsKeyManager.hasRequiredKey(context)) }
-    val voiceManager = remember { VoiceManager.get(context) }
 
-    var routeColorName by remember { mutableStateOf(SettingsStore.getRouteColor(context)) }
-    var customRouteColorHex by remember { mutableStateOf(SettingsStore.getCustomRouteColorHex(context)) }
-    var routeLineWidth by remember { mutableStateOf(SettingsStore.getRouteLineWidth(context)) }
-    var showColorPickerDialog by remember { mutableStateOf(false) }
-
-    val currentRouteColor = remember(routeColorName, customRouteColorHex) {
-        val hex = when (routeColorName) {
-            "Laser Purple" -> "#BF00FF"
-            "Acid Pink" -> "#FF007F"
-            "Fuchsia" -> "#FF00FF"
-            "Black" -> "#000000"
-            "Default Blue" -> "#4285F4"
-            else -> customRouteColorHex
-        }
-        try {
-            val cleanHex = hex.trim().removePrefix("#")
-            val longVal = cleanHex.toLong(16)
-            val fullHex = if (cleanHex.length <= 6) 0xFF000000 or longVal else longVal
-            Color(fullHex)
-        } catch (e: Exception) {
-            colors.routeFallback
-        }
+    val currentRouteColor = remember(menuUi.routeColorName, menuUi.customRouteColorHex) {
+        resolveRouteColor(menuUi.routeColorName, menuUi.customRouteColorHex, colors.routeFallback)
     }
 
     LaunchedEffect(Unit) {
-        keepAwake = SettingsStore.getKeepAwake(context)
-        mapMode = SettingsStore.getMapProviderMode(context)
-        hasMapsKey = MapsKeyManager.hasRequiredKey(context)
+        menuViewModel.refreshState()
+        appViewModel.refreshSystemReadiness()
     }
 
     val essentialPermissions = remember {
         buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
             add(Manifest.permission.ACCESS_FINE_LOCATION)
         }.toTypedArray()
@@ -105,10 +87,12 @@ fun DashScreen(
     val requestedPermissions = remember {
         buildList {
             addAll(essentialPermissions)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(Manifest.permission.BLUETOOTH_CONNECT)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }.toTypedArray()
     }
 
@@ -116,23 +100,17 @@ fun DashScreen(
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    var batteryOk by remember {
-        mutableStateOf(DeviceReadiness.isIgnoringBatteryOptimizations(context))
-    }
-
     val batteryLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
+        ActivityResultContracts.StartActivityForResult(),
     ) {
-        batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(context)
+        appViewModel.refreshSystemReadiness()
         vm.connect()
     }
 
     fun connectWithBackgroundCheck() {
-        if (DeviceReadiness.shouldPromptBatteryExemption(context)) {
-            DeviceReadiness.markBatteryExemptionAsked(context)
-            val launched = runCatching {
-                batteryLauncher.launch(DeviceReadiness.batteryExemptionIntent(context))
-            }.isSuccess
+        val intent = appViewModel.consumeBatteryExemptionPromptIfNeeded()
+        if (intent != null) {
+            val launched = runCatching { batteryLauncher.launch(intent) }.isSuccess
             if (!launched) vm.connect()
         } else {
             vm.connect()
@@ -140,7 +118,7 @@ fun DashScreen(
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
+        ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         val essentialOk = essentialPermissions.all { results[it] == true }
         if (essentialOk) connectWithBackgroundCheck()
@@ -174,18 +152,13 @@ fun DashScreen(
 
     val streaming = ui.stage == ConnStage.STREAMING
     val uiState = rememberUpdatedState(ui)
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(context)
-                mapMode = SettingsStore.getMapProviderMode(context)
-                hasMapsKey = MapsKeyManager.hasRequiredKey(context)
-                if (uiState.value.needsWifiOn &&
-                    (context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE)
-                        as android.net.wifi.WifiManager).isWifiEnabled &&
-                    hasEssentialPermissions()
-                ) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                appViewModel.refreshSystemReadiness()
+                menuViewModel.refreshState()
+                if (uiState.value.needsWifiOn && appViewModel.isWifiEnabled() && hasEssentialPermissions()) {
                     vm.connect()
                 }
             }
@@ -203,10 +176,10 @@ fun DashScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (streaming && ui.gpsStatus != io.github.saltmango.navbeam.viewmodel.GpsStatus.GOOD) {
+                        if (streaming && ui.gpsStatus != GpsStatus.GOOD) {
                             NavBeamChip(
-                                if (ui.gpsStatus == io.github.saltmango.navbeam.viewmodel.GpsStatus.LOST) "GPS lost" else "GPS weak",
-                                if (ui.gpsStatus == io.github.saltmango.navbeam.viewmodel.GpsStatus.LOST) ChipTone.Alert else ChipTone.Warn,
+                                if (ui.gpsStatus == GpsStatus.LOST) "GPS lost" else "GPS weak",
+                                if (ui.gpsStatus == GpsStatus.LOST) ChipTone.Alert else ChipTone.Warn,
                             )
                         }
                         if (streaming && ui.thermal != "OK") {
@@ -218,7 +191,7 @@ fun DashScreen(
                             ConnStage.OFFLINE -> NavBeamChip("Offline", ChipTone.Off)
                             else -> {}
                         }
-                        androidx.compose.material3.IconButton(onClick = { showQuickSettings = true }) {
+                        IconButton(onClick = { showQuickSettings = true }) {
                             Icon(
                                 imageVector = NavBeamIcons.Gear,
                                 contentDescription = "Dash settings",
@@ -239,7 +212,11 @@ fun DashScreen(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
                         glow = ui.stage == ConnStage.WIFI || ui.stage == ConnStage.AUTH,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                                 Text(
                                     when {
@@ -267,10 +244,9 @@ fun DashScreen(
                                 NavBeamButton(
                                     label = "Connect",
                                     onClick = {
-                                        val wm = context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
-                                        if (!wm.isWifiEnabled) {
+                                        if (!appViewModel.isWifiEnabled()) {
                                             vm.connect()
-                                            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.Panel.ACTION_WIFI)) }
+                                            runCatching { context.startActivity(appViewModel.wifiPanelIntent()) }
                                         } else if (hasEssentialPermissions()) {
                                             connectWithBackgroundCheck()
                                         } else {
@@ -282,9 +258,20 @@ fun DashScreen(
                                     size = BtnSize.Sm,
                                 )
                             } else if (ui.stage == ConnStage.CONNECTED) {
-                                NavBeamButton("Start", onClick = { vm.startProjection() }, icon = NavBeamIcons.Navi, variant = BtnVariant.Primary, size = BtnSize.Sm)
+                                NavBeamButton(
+                                    "Start",
+                                    onClick = { vm.startProjection() },
+                                    icon = NavBeamIcons.Navi,
+                                    variant = BtnVariant.Primary,
+                                    size = BtnSize.Sm,
+                                )
                             } else {
-                                NavBeamButton("Cancel", onClick = { vm.disconnect() }, variant = BtnVariant.Ghost, size = BtnSize.Sm)
+                                NavBeamButton(
+                                    "Cancel",
+                                    onClick = { vm.disconnect() },
+                                    variant = BtnVariant.Ghost,
+                                    size = BtnSize.Sm,
+                                )
                             }
                         }
                     }
@@ -297,11 +284,26 @@ fun DashScreen(
                     if (ui.maneuver != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clip(CircleShape).background(colors.surf1.copy(alpha = 0.92f)).border(1.dp, colors.line, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.surf1.copy(alpha = 0.92f))
+                                .border(1.dp, colors.line, CircleShape)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
-                            Icon(NavBeamIcons.Navi, null, tint = if (ui.offRoute) colors.warn else colors.primary, modifier = Modifier.size(16.dp))
+                            Icon(
+                                NavBeamIcons.Navi,
+                                null,
+                                tint = if (ui.offRoute) colors.warn else colors.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
                             Spacer(Modifier.width(10.dp))
-                            Text(if (ui.offRoute) "Rerouting…" else (ui.maneuver ?: ""), color = colors.textHi, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(
+                                if (ui.offRoute) "Rerouting…" else (ui.maneuver ?: ""),
+                                color = colors.textHi,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
                         }
                     } else {
                         Spacer(Modifier.height(36.dp))
@@ -310,10 +312,30 @@ fun DashScreen(
                     Spacer(Modifier.weight(1f))
 
                     Box(contentAlignment = Alignment.Center) {
-                        val haloAlpha by infiniteTransition.animateFloat(0.15f, 0.35f, animationSpec = infiniteRepeatable(tween(2500, easing = LinearEasing), RepeatMode.Reverse), label = "vh")
-                        Box(Modifier.size(250.dp).clip(haloShape).background(Brush.radialGradient(listOf(if (streaming) colors.primaryGlow.copy(alpha = haloAlpha) else colors.line3.copy(alpha = 0.1f), Color.Transparent))))
+                        val haloAlpha by infiniteTransition.animateFloat(
+                            0.15f,
+                            0.35f,
+                            animationSpec = infiniteRepeatable(tween(2500, easing = LinearEasing), RepeatMode.Reverse),
+                            label = "vh",
+                        )
                         Box(
-                            modifier = Modifier.size(236.dp).clip(bezelShape).background(colors.bg0)
+                            Modifier
+                                .size(250.dp)
+                                .clip(haloShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            if (streaming) colors.primaryGlow.copy(alpha = haloAlpha) else colors.line3.copy(alpha = 0.1f),
+                                            Color.Transparent,
+                                        )
+                                    )
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(236.dp)
+                                .clip(bezelShape)
+                                .background(colors.bg0)
                                 .border(5.dp, Brush.linearGradient(listOf(colors.dashBezelOuter, colors.dashBezelInner)), bezelShape)
                                 .border(1.dp, colors.line2, bezelShape)
                                 .border(1.dp, if (streaming) colors.primary.copy(alpha = 0.8f) else Color.Transparent, bezelShape),
@@ -323,13 +345,13 @@ fun DashScreen(
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center,
-                                        modifier = Modifier.padding(24.dp)
+                                        modifier = Modifier.padding(24.dp),
                                     ) {
                                         Icon(
                                             imageVector = NavBeamIcons.Navi,
                                             contentDescription = null,
                                             tint = colors.primary,
-                                            modifier = Modifier.size(56.dp)
+                                            modifier = Modifier.size(56.dp),
                                         )
                                         Spacer(Modifier.height(12.dp))
                                         ui.nextTurnDistanceM?.let { dist ->
@@ -339,7 +361,7 @@ fun DashScreen(
                                                 color = colors.textHi,
                                                 fontSize = 28.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                fontFamily = GeistMonoFamily
+                                                fontFamily = GeistMonoFamily,
                                             )
                                             Spacer(Modifier.height(6.dp))
                                         }
@@ -348,16 +370,23 @@ fun DashScreen(
                                             color = colors.textHi,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            maxLines = 2
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
                                         )
                                     }
                                 }
                             } else if (streaming && previewFrame != null) {
-                                androidx.compose.foundation.Image(bitmap = previewFrame!!.asImageBitmap(), contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                Image(
+                                    bitmap = previewFrame!!.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             } else if (streaming) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Preparing view…", color = colors.textLo, fontSize = 12.sp, fontFamily = GeistMonoFamily) }
-                            } else if (mapMode.requiresGoogleKey && hasMapsKey) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("Preparing view…", color = colors.textLo, fontSize = 12.sp, fontFamily = GeistMonoFamily)
+                                }
+                            } else if (menuUi.mapProviderMode.requiresGoogleKey && menuUi.hasRequiredMapsKey) {
                                 NavBeamMap(
                                     riderLat = ui.riderLat,
                                     riderLng = ui.riderLng,
@@ -365,37 +394,51 @@ fun DashScreen(
                                     routePoints = ui.routePoints,
                                     hasLocationPermission = hasEssentialPermissions(),
                                     routeColor = currentRouteColor,
-                                    routeWidth = routeLineWidth,
-                                    modifier = Modifier.fillMaxSize()
+                                    routeWidth = menuUi.routeLineWidth,
+                                    onRequestCurrentLocation = appViewModel::requestCurrentLocation,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         }
                     }
 
-                    Spacer(Modifier.weight(1f)) // AUTO MARGIN (Bottom)
+                    Spacer(Modifier.weight(1f))
 
-                    // Telemetry HUD (Anchored Bottom of Zone)
                     if (ui.remainingKm != null || ui.etaMinutes != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ui.remainingKm?.let { km ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clip(CircleShape).background(colors.surf1.copy(alpha = 0.92f)).border(1.dp, colors.line, CircleShape).padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.surf1.copy(alpha = 0.92f))
+                                        .border(1.dp, colors.line, CircleShape)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                 ) {
                                     Icon(NavBeamIcons.Navi, null, tint = colors.primary, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (km >= 10) "%.0f".format(km) else "%.1f".format(km), color = colors.textHi, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = GeistMonoFamily)
+                                    Text(
+                                        if (km >= 10) "%.0f".format(km) else "%.1f".format(km),
+                                        color = colors.textHi,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = GeistMonoFamily,
+                                    )
                                     Text(" km", color = colors.textLo, fontSize = 10.sp, fontFamily = GeistMonoFamily)
                                 }
                             }
                             if (ui.etaMinutes != null || ui.etaArrival != null) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clip(CircleShape).background(colors.surf1.copy(alpha = 0.92f)).border(1.dp, colors.line, CircleShape).padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.surf1.copy(alpha = 0.92f))
+                                        .border(1.dp, colors.line, CircleShape)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                 ) {
                                     Icon(NavBeamIcons.Clock, null, tint = colors.primary, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -403,7 +446,9 @@ fun DashScreen(
                                         Text(min.toString(), color = colors.textHi, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = GeistMonoFamily)
                                         Text(" min", color = colors.textLo, fontSize = 10.sp, fontFamily = GeistMonoFamily)
                                     }
-                                    if (ui.etaMinutes != null && ui.etaArrival != null) Text(" • ", color = colors.line, fontSize = 12.sp)
+                                    if (ui.etaMinutes != null && ui.etaArrival != null) {
+                                        Text(" • ", color = colors.line, fontSize = 12.sp)
+                                    }
                                     ui.etaArrival?.let { arrival ->
                                         Text(arrival, color = colors.textHi, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = GeistMonoFamily)
                                     }
@@ -413,16 +458,26 @@ fun DashScreen(
                     }
                 }
 
-                // COMPACT COCKPIT CONTROLS (Always Sticky at Bottom)
                 if (ui.navMode == "Map") {
                     NavBeamCard(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), padding = 12.dp) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(100.dp).clip(CircleShape).background(colors.bg0).border(1.dp, colors.line2, CircleShape)) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(100.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.bg0)
+                                    .border(1.dp, colors.line2, CircleShape),
+                            ) {
                                 Joystick(size = 90.dp, onMove = { v -> joystickVelocity = if (adjustMode) v else Offset.Zero })
                             }
                             Spacer(Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     NavBeamIconButton(icon = NavBeamIcons.Minus, onClick = { vm.zoomOut() }, size = 42.dp)
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text("z${ui.mapZoom}", color = colors.primary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = GeistMonoFamily)
@@ -430,173 +485,63 @@ fun DashScreen(
                                     }
                                     NavBeamIconButton(icon = NavBeamIcons.Plus, onClick = { vm.zoomIn() }, size = 42.dp)
                                 }
-                                NavBeamButton(label = "Recenter", onClick = { vm.recenter(); pan = Offset.Zero }, icon = NavBeamIcons.Recenter, variant = BtnVariant.Secondary, size = BtnSize.Sm, modifier = Modifier.fillMaxWidth())
+                                NavBeamButton(
+                                    label = "Recenter",
+                                    onClick = { vm.recenter(); pan = Offset.Zero },
+                                    icon = NavBeamIcons.Recenter,
+                                    variant = BtnVariant.Secondary,
+                                    size = BtnSize.Sm,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                 }
-
             }
 
-            // Fixed Stop Button
             if (streaming) {
-                Box(modifier = Modifier.fillMaxWidth().background(colors.bg0).border(1.dp, colors.line, androidx.compose.ui.graphics.RectangleShape).padding(16.dp)) {
-                    NavBeamButton("Stop Navigation", onClick = { vm.stopProjection(); vm.exitNavigation(); onStopNavigation?.invoke() }, icon = NavBeamIcons.Power, variant = BtnVariant.Danger, size = BtnSize.Lg, modifier = Modifier.fillMaxWidth())
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.bg0)
+                        .border(1.dp, colors.line, RectangleShape)
+                        .padding(16.dp),
+                ) {
+                    NavBeamButton(
+                        "Stop Navigation",
+                        onClick = {
+                            vm.stopProjection()
+                            vm.exitNavigation()
+                            onStopNavigation?.invoke()
+                        },
+                        icon = NavBeamIcons.Power,
+                        variant = BtnVariant.Danger,
+                        size = BtnSize.Lg,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
     }
 
     if (showQuickSettings) {
-        ModalBottomSheet(onDismissRequest = { showQuickSettings = false }, containerColor = colors.surf1, dragHandle = { BottomSheetDefaults.DragHandle(color = colors.line) }) {
-            Column(modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Quick Ride Settings", color = colors.textHi, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = GeistFamily)
-                if (ui.navMode == "Map") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        NavBeamEyebrow("Map Rotation")
-                        NavBeamSegmentedControl(options = listOf("North-Up", "Heading-Up"), selected = if (ui.headingUp) "Heading-Up" else "North-Up", onSelect = { vm.toggleHeadingUp() }, modifier = Modifier.fillMaxWidth())
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        NavBeamEyebrow("Stream Quality")
-                        NavBeamSegmentedControl(options = listOf("Max", "Balanced", "Battery Saver", "Custom"), selected = ui.streamQuality, onSelect = { vm.setStreamQuality(it) }, modifier = Modifier.fillMaxWidth())
-                    }
-
-                    // Route Line Color Settings
-                    val colorOptions = listOf(
-                        "Laser Purple" to "#BF00FF",
-                        "Acid Pink" to "#FF007F",
-                        "Fuchsia" to "#FF00FF",
-                        "Black" to "#000000",
-                        "Default Blue" to "#4285F4",
-                        "Custom" to "#808080"
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NavBeamEyebrow("Route Line Color")
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                        ) {
-                            colorOptions.forEach { (name, hex) ->
-                                val isSelected = routeColorName == name
-                                val badgeColor = remember(name, hex, customRouteColorHex) {
-                                    try {
-                                        val finalHex = if (name == "Custom") customRouteColorHex else hex
-                                        val cleanHex = finalHex.trim().removePrefix("#")
-                                        val longVal = cleanHex.toLong(16)
-                                        val fullHex = if (cleanHex.length <= 6) 0xFF000000 or longVal else longVal
-                                        Color(fullHex)
-                                    } catch (e: Exception) {
-                                        Color.Gray
-                                    }
-                                }
-
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable {
-                                            if (name == "Custom") {
-                                                showColorPickerDialog = true
-                                            } else {
-                                                routeColorName = name
-                                                SettingsStore.setRouteColor(context, name)
-                                            }
-                                        }
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(badgeColor)
-                                            .border(
-                                                width = if (isSelected) 2.5.dp else 1.dp,
-                                                color = if (isSelected) colors.textHi else colors.line3,
-                                                shape = CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (name == "Custom") {
-                                            Icon(
-                                                imageVector = NavBeamIcons.Edit,
-                                                contentDescription = null,
-                                                tint = colors.textHi,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = name.split(" ").last(), // "Purple", "Pink", "Fuchsia", "Black", "Blue", "Custom"
-                                        color = if (isSelected) colors.textHi else colors.textLo,
-                                        fontSize = 11.sp,
-                                        fontFamily = GeistFamily,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Route Line Width Settings
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            NavBeamEyebrow("Route Line Thickness")
-                            Text(
-                                text = "${routeLineWidth.toInt()} dp",
-                                color = colors.textHi,
-                                fontSize = 13.sp,
-                                fontFamily = GeistMonoFamily
-                            )
-                        }
-                        androidx.compose.material3.Slider(
-                            value = routeLineWidth,
-                            onValueChange = { width ->
-                                routeLineWidth = width
-                                SettingsStore.setRouteLineWidth(context, width)
-                            },
-                            valueRange = 4f..20f,
-                            steps = 15,
-                            colors = androidx.compose.material3.SliderDefaults.colors(
-                                thumbColor = colors.primary,
-                                activeTrackColor = colors.primary,
-                                inactiveTrackColor = colors.line3,
-                                activeTickColor = Color.Transparent,
-                                inactiveTickColor = Color.Transparent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { keepAwake = !keepAwake; SettingsStore.setKeepAwake(context, keepAwake) }.padding(vertical = 10.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Keep dash awake", color = colors.textHi, fontSize = 14.sp, fontFamily = GeistFamily)
-                        Text("Prevent dash display sleep while connected", color = colors.textLo, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
-                    }
-                    NavBeamToggle(on = keepAwake, onChange = { keepAwake = it; SettingsStore.setKeepAwake(context, it) })
-                }
-            }
-        }
-        if (showColorPickerDialog) {
-            ColorPickerDialog(
-                initialColorHex = customRouteColorHex,
-                onSave = { newColor ->
-                    customRouteColorHex = newColor
-                    SettingsStore.setCustomRouteColorHex(context, newColor)
-                    routeColorName = "Custom"
-                    SettingsStore.setRouteColor(context, "Custom")
-                    showColorPickerDialog = false
-                },
-                onDismiss = {
-                    showColorPickerDialog = false
-                }
-            )
-        }
+        QuickRideSettingsSheet(
+            navMode = ui.navMode,
+            headingUp = ui.headingUp,
+            streamQuality = ui.streamQuality,
+            keepAwake = menuUi.keepAwake,
+            routeColorName = menuUi.routeColorName,
+            customRouteColorHex = menuUi.customRouteColorHex,
+            routeLineWidth = menuUi.routeLineWidth,
+            showNavModeControl = false,
+            onToggleHeadingUp = vm::toggleHeadingUp,
+            onStreamQualityChange = vm::setStreamQuality,
+            onRouteColorSelect = menuViewModel::setRouteColor,
+            onCustomRouteColorSave = menuViewModel::setCustomRouteColor,
+            onRouteLineWidthChange = menuViewModel::setRouteLineWidth,
+            onKeepAwakeChange = menuViewModel::setKeepAwake,
+            onDismiss = { showQuickSettings = false },
+        )
     }
 }

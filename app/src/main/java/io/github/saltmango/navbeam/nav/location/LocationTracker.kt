@@ -6,6 +6,8 @@ import android.location.Location
 import android.location.LocationManager
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.MotionProfile
 import kotlinx.coroutines.CoroutineScope
@@ -92,6 +94,28 @@ class LocationTracker(
             }
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * Resolves current coordinates for UI map centering (last-known fix immediately if present,
+     * followed by a fresh high-accuracy Play Services fix when available).
+     */
+    @SuppressLint("MissingPermission")
+    fun requestCurrentLocation(onLocation: (Double, Double) -> Unit) {
+        lastKnown()?.let { onLocation(it.latitude, it.longitude) }
+        val available = GoogleApiAvailability.getInstance()
+            .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+        if (available) {
+            runCatching {
+                LocationServices.getFusedLocationProviderClient(context)
+                    .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                    .addOnSuccessListener { fresh ->
+                        if (fresh != null) {
+                            onLocation(fresh.latitude, fresh.longitude)
+                        }
+                    }
+            }
+        }
     }
 
     private fun passesJitterGate(cur: Location?, loc: Location): Boolean {

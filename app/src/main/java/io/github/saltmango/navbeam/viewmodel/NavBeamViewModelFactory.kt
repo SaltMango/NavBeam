@@ -1,6 +1,5 @@
 package io.github.saltmango.navbeam.viewmodel
 
-import android.app.Application
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -14,8 +13,17 @@ import io.github.saltmango.navbeam.core.NavigationLocation
  */
 val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
     initializer {
-        val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as Application
-        AppViewModel(app)
+        val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
+        val container = app.container
+        AppViewModel(
+            preferences = container.appPreferencesPort,
+            importPort = container.appProfileImportPort,
+            crashPort = container.appCrashReportPort,
+            updatePort = container.appUpdatePort,
+            systemPort = container.appSystemPort,
+            activeProfile = container.profileStorePort.activeProfile,
+            dispatchers = container.appDispatchers,
+        )
     }
     initializer {
         val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
@@ -78,6 +86,29 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         val container = app.container
         RidesViewModel(
             repo = container.rideRepository,
+            dispatchers = container.appDispatchers,
+        )
+    }
+    initializer {
+        val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
+        val container = app.container
+        ProfileSetupViewModel(
+            store = container.profileStorePort,
+            importActions = container.profileImportActionsPort,
+            markProfileConfigured = {
+                container.appPreferencesPort.setOnboarded(true)
+                container.appPreferencesPort.setProfileSkipped(false)
+            },
+            dispatchers = container.appDispatchers,
+        )
+    }
+    initializer {
+        val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
+        val container = app.container
+        MenuViewModel(
+            settings = container.menuSettingsPort,
+            diagnostics = container.menuDiagnosticsPort,
+            activeProfile = container.profileStorePort.activeProfile,
             dispatchers = container.appDispatchers,
         )
     }
