@@ -45,12 +45,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.saltmango.navbeam.core.DeviceReadiness
+import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.core.MapsKeyManager
+import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.nav.VoiceManager
 import io.github.saltmango.navbeam.dash.nav.VoiceMode
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.data.MapProviderMode
-import io.github.saltmango.navbeam.data.MapsKeyManager
-import io.github.saltmango.navbeam.data.SettingsPrefs
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -108,29 +109,29 @@ fun HomeScreen(
     }
 
     var batteryOk by remember {
-        mutableStateOf(io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(ctx))
+        mutableStateOf(DeviceReadiness.isIgnoringBatteryOptimizations(ctx))
     }
 
     val batteryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
+        batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
         dashViewModel.connect()
     }
 
     val batteryWarningLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
+        batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
     }
 
 
 
     fun connectWithBackgroundCheck() {
-        if (io.github.saltmango.navbeam.util.DeviceReadiness.shouldPromptBatteryExemption(ctx)) {
-            io.github.saltmango.navbeam.util.DeviceReadiness.markBatteryExemptionAsked(ctx)
+        if (DeviceReadiness.shouldPromptBatteryExemption(ctx)) {
+            DeviceReadiness.markBatteryExemptionAsked(ctx)
             val launched = runCatching {
-                batteryLauncher.launch(io.github.saltmango.navbeam.util.DeviceReadiness.batteryExemptionIntent(ctx))
+                batteryLauncher.launch(DeviceReadiness.batteryExemptionIntent(ctx))
             }.isSuccess
             if (!launched) dashViewModel.connect()
         } else {
@@ -179,32 +180,32 @@ fun HomeScreen(
     // 3. Pre-ride quick settings controllers
     val voiceManager = remember { VoiceManager.get(ctx) }
     val voiceMode by voiceManager.mode.collectAsState()
-    var autoConnect by remember { mutableStateOf(SettingsPrefs.getAutoConnect(ctx)) }
-    var screenOff   by remember { mutableStateOf(SettingsPrefs.getScreenOff(ctx)) }
-    var keepAwake   by remember { mutableStateOf(SettingsPrefs.getKeepAwake(ctx)) }
-    var mapMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(ctx)) }
+    var autoConnect by remember { mutableStateOf(SettingsStore.getAutoConnect(ctx)) }
+    var screenOff   by remember { mutableStateOf(SettingsStore.getScreenOff(ctx)) }
+    var keepAwake   by remember { mutableStateOf(SettingsStore.getKeepAwake(ctx)) }
+    var mapMode by remember { mutableStateOf(SettingsStore.getMapProviderMode(ctx)) }
     var hasMapsKey by remember { mutableStateOf(MapsKeyManager.hasRequiredKey(ctx)) }
     var showApiKeyDialog by remember { mutableStateOf(false) }
     var dialogMode by remember { mutableStateOf(mapMode) }
     var apiKeyValue by remember {
-        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(SettingsPrefs.getApiKey(ctx, mapMode)))
+        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(SettingsStore.getApiKey(ctx, mapMode)))
     }
     var showLoadProfileModal by remember { mutableStateOf(false) }
 
     fun openMapConfigDialog() {
         dialogMode = mapMode
-        apiKeyValue = androidx.compose.ui.text.input.TextFieldValue(SettingsPrefs.getApiKey(ctx, mapMode))
+        apiKeyValue = androidx.compose.ui.text.input.TextFieldValue(SettingsStore.getApiKey(ctx, mapMode))
         showApiKeyDialog = true
     }
 
     // Keep settings synchronized when Home tab becomes active
     LaunchedEffect(Unit) {
-        autoConnect = SettingsPrefs.getAutoConnect(ctx)
-        screenOff = SettingsPrefs.getScreenOff(ctx)
-        keepAwake = SettingsPrefs.getKeepAwake(ctx)
-        mapMode = SettingsPrefs.getMapProviderMode(ctx)
+        autoConnect = SettingsStore.getAutoConnect(ctx)
+        screenOff = SettingsStore.getScreenOff(ctx)
+        keepAwake = SettingsStore.getKeepAwake(ctx)
+        mapMode = SettingsStore.getMapProviderMode(ctx)
         hasMapsKey = MapsKeyManager.hasRequiredKey(ctx)
-        batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
+        batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
     }
 
     // Keep state updated on resume (e.g. returning from settings)
@@ -213,8 +214,8 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
-                mapMode = SettingsPrefs.getMapProviderMode(ctx)
+                batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(ctx)
+                mapMode = SettingsStore.getMapProviderMode(ctx)
                 hasMapsKey = MapsKeyManager.hasRequiredKey(ctx)
                 
                 // If we were waiting for Wi-Fi and it's now on, resume connection
@@ -419,11 +420,11 @@ fun HomeScreen(
                     padding = 14.dp,
                     onClick = {
                         val launched = runCatching {
-                            batteryWarningLauncher.launch(io.github.saltmango.navbeam.util.DeviceReadiness.batteryExemptionIntent(ctx))
+                            batteryWarningLauncher.launch(DeviceReadiness.batteryExemptionIntent(ctx))
                         }.isSuccess
                         if (!launched) {
                             runCatching {
-                                ctx.startActivity(io.github.saltmango.navbeam.util.DeviceReadiness.appSettingsIntent(ctx))
+                                ctx.startActivity(DeviceReadiness.appSettingsIntent(ctx))
                             }
                         }
                     },
@@ -775,7 +776,7 @@ fun HomeScreen(
                             onClick = {
                                 val nextVal = !autoConnect
                                 autoConnect = nextVal
-                                SettingsPrefs.setAutoConnect(ctx, nextVal)
+                                SettingsStore.setAutoConnect(ctx, nextVal)
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -793,7 +794,7 @@ fun HomeScreen(
                             onClick = {
                                 val nextVal = !screenOff
                                 screenOff = nextVal
-                                SettingsPrefs.setScreenOff(ctx, nextVal)
+                                SettingsStore.setScreenOff(ctx, nextVal)
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -806,7 +807,7 @@ fun HomeScreen(
                             onClick = {
                                 val nextVal = !keepAwake
                                 keepAwake = nextVal
-                                SettingsPrefs.setKeepAwake(ctx, nextVal)
+                                SettingsStore.setKeepAwake(ctx, nextVal)
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -911,10 +912,10 @@ fun HomeScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
-                        SettingsPrefs.setMapProviderMode(ctx, dialogMode)
+                        SettingsStore.setMapProviderMode(ctx, dialogMode)
                         if (dialogMode.requiresGoogleKey) {
                             val trimmed = apiKeyValue.text.trim()
-                            SettingsPrefs.setApiKey(ctx, dialogMode, trimmed)
+                            SettingsStore.setApiKey(ctx, dialogMode, trimmed)
                         }
                         MapsKeyManager.applyKey(ctx)
                         mapMode = dialogMode
@@ -940,7 +941,7 @@ fun HomeScreen(
                             val next = MapProviderMode.fromShortName(selected)
                             dialogMode = next
                             apiKeyValue = androidx.compose.ui.text.input.TextFieldValue(
-                                SettingsPrefs.getApiKey(ctx, next)
+                                SettingsStore.getApiKey(ctx, next)
                             )
                         },
                         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),

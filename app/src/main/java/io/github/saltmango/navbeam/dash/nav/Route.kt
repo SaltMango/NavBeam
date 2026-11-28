@@ -1,5 +1,7 @@
 package io.github.saltmango.navbeam.dash.nav
 
+import io.github.saltmango.navbeam.core.GeoPoint
+
 /** Maneuver glyph codes are dynamically mapped by the active profile. */
 enum class ManeuverType { CONTINUE, TURN_LEFT, TURN_RIGHT, SLIGHT_LEFT, SLIGHT_RIGHT,
     SHARP_LEFT, SHARP_RIGHT, UTURN, ROUNDABOUT, DEPART, ARRIVE;

@@ -19,7 +19,7 @@ import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.*
 import com.google.maps.android.compose.*
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.ui.theme.*
 
 private const val FOLLOW_ZOOM = 15.5f

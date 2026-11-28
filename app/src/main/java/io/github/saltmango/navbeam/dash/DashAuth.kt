@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.dash
 
+import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.dash.profile.CommandProtocolConfig
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
 import io.github.saltmango.navbeam.dash.protocol.DashCommands
@@ -71,7 +72,7 @@ class DashAuth(
         val m = modulus; val e = exponent
         if (!keySent && m != null && e != null) {
             if (!isValidRsaParameters(m, e)) {
-                io.github.saltmango.navbeam.data.RideDiagnostics.log(
+                AppLog.diag(
                     "auth",
                     "Rejected invalid RSA pubkey (bits=${m.bitLength()})"
                 )

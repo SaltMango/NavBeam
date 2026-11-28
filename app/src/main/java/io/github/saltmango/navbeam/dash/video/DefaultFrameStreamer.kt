@@ -1,8 +1,9 @@
 package io.github.saltmango.navbeam.dash.video
 
 import android.graphics.Bitmap
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.dash.DashSession
-import io.github.saltmango.navbeam.util.AppDispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -71,9 +72,9 @@ class DefaultFrameStreamer(
                     videoPtsMs += frameDurationMs
                 } catch (e: Exception) {
                     failures++
-                    logE("Frame render/encode failed (failure $failures/3)", e)
+                    AppLog.e("DefaultFrameStreamer", "Frame render/encode failed (failure $failures/3)", e)
                     if (failures >= 3) {
-                        logE("Persistent encoding failures — aborting stream", e)
+                        AppLog.e("DefaultFrameStreamer", "Persistent encoding failures — aborting stream", e)
                         failureListener?.onStreamingFailed(e)
                     } else {
                         rebuildEncoder(useSoftwareEncoder)
@@ -159,7 +160,7 @@ class DefaultFrameStreamer(
                     scope.launch {
                         if (!useSoftwareEncoder) {
                             useSoftwareEncoder = true
-                            logW("SPS profile mismatch detected — switching to software encoder fallback")
+                            AppLog.w("DefaultFrameStreamer", "SPS profile mismatch detected — switching to software encoder fallback")
                             rebuildEncoder(true)
                         }
                     }
@@ -176,11 +177,7 @@ class DefaultFrameStreamer(
                 nalProc.process(annexB)
                 if (!loggedFirstFrame) {
                     loggedFirstFrame = true
-                    try {
-                        io.github.saltmango.navbeam.data.RideDiagnostics.log("stream", "first video frame sent (key=$isKey, ${annexB.size}B)")
-                    } catch (e: Throwable) {
-                        // ignore diagnostics write on unit tests
-                    }
+                    AppLog.diag("stream", "first video frame sent (key=$isKey, ${annexB.size}B)")
                 }
             }
 
@@ -200,25 +197,8 @@ class DefaultFrameStreamer(
             )
             encoder = enc.also { it.prepare() }
         } catch (e: Exception) {
-            logE("rebuildEncoder failed", e)
+            AppLog.e("DefaultFrameStreamer", "rebuildEncoder failed", e)
             failureListener?.onStreamingFailed(e)
-        }
-    }
-
-    private fun logE(msg: String, tr: Throwable? = null) {
-        try {
-            android.util.Log.e("DefaultFrameStreamer", msg, tr)
-        } catch (e: Throwable) {
-            System.err.println("[DefaultFrameStreamer] ERROR: $msg")
-            tr?.printStackTrace()
-        }
-    }
-
-    private fun logW(msg: String) {
-        try {
-            android.util.Log.w("DefaultFrameStreamer", msg)
-        } catch (e: Throwable) {
-            println("[DefaultFrameStreamer] WARN: $msg")
         }
     }
 }

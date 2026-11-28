@@ -9,7 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 
 /**
  * Draws the navigation frame for the dash display.

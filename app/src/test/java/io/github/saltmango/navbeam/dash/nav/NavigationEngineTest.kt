@@ -1,5 +1,8 @@
 package io.github.saltmango.navbeam.dash.nav
 
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.NavigationLocation
+import io.github.saltmango.navbeam.core.TimeSource
 import org.junit.Assert.*
 import org.junit.Test
 

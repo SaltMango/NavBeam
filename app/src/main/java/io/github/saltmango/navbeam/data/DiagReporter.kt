@@ -11,8 +11,9 @@ import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.LogRedactor
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.util.BuildId
+import io.github.saltmango.navbeam.diagnostics.BuildId
 import java.io.File
 import java.util.Locale
 
@@ -33,20 +34,6 @@ object DiagReporter {
     private const val KEY_LAST_PROMPTED_CRASH_MS = "last_prompted_crash_ms"
     private const val GITHUB_NEW_ISSUE_URL = "https://github.com/SaltMango/NavBeam/issues/new"
     private const val MAX_BODY_CHARS = 4200
-
-    private val coordRegex = Regex("""-?\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}""")
-    private val ssidRegex = Regex("""ssid\s*=\s*['"]?[^'"\s)]+['"]?""", RegexOption.IGNORE_CASE)
-    private val passwordRegex = Regex("""password\s*=\s*['"]?[^'"\s)]+['"]?""", RegexOption.IGNORE_CASE)
-    private val googleApiKeyRegex = Regex("""AIza[0-9A-Za-z_-]{20,}""")
-    private val querySecretRegex = Regex("""([?&](?:key|api_key|token|password)=)[^&\s"'<>]+""", RegexOption.IGNORE_CASE)
-
-    /** Scrub accidental coordinates, SSIDs, passwords, and API keys from diagnostic text. */
-    fun redact(text: String): String =
-        text.replace(coordRegex, "[redacted-coord]")
-            .replace(ssidRegex, "ssid=[redacted]")
-            .replace(passwordRegex, "password=[redacted]")
-            .replace(googleApiKeyRegex, "[redacted-api-key]")
-            .replace(querySecretRegex, "$1[redacted]")
 
     fun pendingCrashReport(context: Context): File? = runCatching {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -287,7 +274,7 @@ object DiagReporter {
             lines.take(32)
         } else {
             lines.takeLast(25)
-        }.joinToString("\n").let(::redact)
+        }.joinToString("\n").let(LogRedactor::redact)
         val trimmed = if (excerpt.length > maxChars) excerpt.take(maxChars) + "\n... (truncated)" else excerpt
         val heading = if (src.name.startsWith("crash-")) "### Crash / Exit Trace (`${src.name}`)" else "### Recent Non-Fatal Errors"
         "$heading\n```text\n$trimmed\n```\n"

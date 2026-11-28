@@ -1,7 +1,8 @@
 package io.github.saltmango.navbeam.data
 
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.dash.nav.PolylineCodec
+import io.github.saltmango.navbeam.diagnostics.Telemetry
 
 /**
  * Accumulates GPS fixes for one ride (a connect→disconnect dash session) and produces a
@@ -105,7 +106,7 @@ class RideRecorder {
         val androidVersion = android.os.Build.VERSION.RELEASE ?: ""
 
         // Usage: a real ride was recorded — how far/long riders actually go.
-        io.github.saltmango.navbeam.util.Telemetry.logEvent(
+        Telemetry.logEvent(
             "ride_recorded",
             "distance_km" to distanceM / 1000.0,
             "duration_min" to durationS / 60.0,

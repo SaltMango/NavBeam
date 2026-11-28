@@ -1,5 +1,10 @@
 package io.github.saltmango.navbeam.dash.nav
 
+import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.NavigationLocation
+import io.github.saltmango.navbeam.core.TimeSource
+
 private const val BEARING_MIN_SPEED = 2.0f
 
 interface NavigationEngine {
@@ -274,7 +279,7 @@ class DefaultNavigationEngine(
         val nextMan = upcoming?.firstOrNull()
         val secondaryMan = upcoming?.drop(1)?.firstOrNull()
 
-        io.github.saltmango.navbeam.util.Dbg.d("DashSession") {
+        AppLog.d("DashSession") {
             "Engine setRoute: nextMan=${nextMan?.instruction} (0x%02X), secondaryMan=${secondaryMan?.instruction} (0x%02X)"
                 .format(nextMan?.dashCode ?: 0x09, secondaryMan?.dashCode ?: 0x40)
         }

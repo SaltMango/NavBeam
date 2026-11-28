@@ -1,6 +1,6 @@
 package io.github.saltmango.navbeam.dash.camera
 
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 
 data class CameraPosition(
     val center: GeoPoint,

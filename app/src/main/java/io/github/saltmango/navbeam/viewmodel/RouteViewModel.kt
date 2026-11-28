@@ -7,11 +7,14 @@ import android.location.LocationManager
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.data.SharedLocation
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
 import io.github.saltmango.navbeam.dash.nav.Route
 import io.github.saltmango.navbeam.dash.nav.Router
-import io.github.saltmango.navbeam.util.LocationParser
+import io.github.saltmango.navbeam.diagnostics.Telemetry
+import io.github.saltmango.navbeam.nav.routing.LocationParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,12 +66,12 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun getPlacesClient(): com.google.android.libraries.places.api.net.PlacesClient? {
         val app = getApplication<Application>()
-        val mode = io.github.saltmango.navbeam.data.MapsKeyManager.activeMode(app)
+        val mode = MapsKeyManager.activeMode(app)
         if (!mode.requiresGoogleKey) return null
-        val key = io.github.saltmango.navbeam.data.MapsKeyManager.getKey(app, mode)
+        val key = MapsKeyManager.getKey(app, mode)
         if (key.isBlank()) return null
         if (cachedPlacesClient == null || cachedPlacesKey != key) {
-            io.github.saltmango.navbeam.data.MapsKeyManager.applyKey(app)
+            MapsKeyManager.applyKey(app)
             if (!Places.isInitialized()) return null
             cachedPlacesClient = Places.createClient(app)
             cachedPlacesKey = key
@@ -139,7 +142,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
         }
         val client = getPlacesClient()
         if (client == null) {
-            val mode = io.github.saltmango.navbeam.data.MapsKeyManager.activeMode(getApplication())
+            val mode = MapsKeyManager.activeMode(getApplication())
             _predictions.value = emptyList()
             _searchError.value = if (!mode.requiresGoogleKey) {
                 "${mode.displayName} search is coming soon."
@@ -262,7 +265,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             )
             computeRouteFromCurrentStops()
         } else {
-            io.github.saltmango.navbeam.util.Dbg.w(TAG) { "Could not extract coordinates from shared text: $text" }
+            AppLog.w(TAG) { "Could not extract coordinates from shared text: $text" }
             Log.w(TAG, "Could not extract coordinates from shared text (len=${text.length})")
         }
     }
@@ -466,7 +469,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.addSavedRoute(savedItem)
             }
-            io.github.saltmango.navbeam.util.Telemetry.logEvent(
+            Telemetry.logEvent(
                 "offline_route_saved",
                 "distance_km" to (savedItem.distanceMeters / 1000.0),
             )
@@ -504,7 +507,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
 
         dashViewModel?.setDestination(name = destName, lat = destLat, lng = destLng)
         dashViewModel?.prefetchRoute(r.geometry)
-        io.github.saltmango.navbeam.util.Telemetry.logEvent(
+        Telemetry.logEvent(
             "offline_route_loaded",
             "direction" to if (isReturn) "return" else "outbound",
         )

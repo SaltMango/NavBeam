@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.data
+package io.github.saltmango.navbeam.core
 
 /**
  * Selectable map and routing provider mode configured in Menu settings.

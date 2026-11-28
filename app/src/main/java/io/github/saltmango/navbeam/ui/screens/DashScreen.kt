@@ -33,7 +33,9 @@ import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
-import io.github.saltmango.navbeam.data.SettingsPrefs
+import io.github.saltmango.navbeam.core.DeviceReadiness
+import io.github.saltmango.navbeam.core.MapsKeyManager
+import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.nav.VoiceManager
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -57,14 +59,14 @@ fun DashScreen(
     val haloShape = if (isCircle) CircleShape else RoundedCornerShape(28.dp)
 
     var showQuickSettings by remember { mutableStateOf(false) }
-    var keepAwake by remember { mutableStateOf(SettingsPrefs.getKeepAwake(context)) }
-    var mapMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(context)) }
-    var hasMapsKey by remember { mutableStateOf(io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(context)) }
+    var keepAwake by remember { mutableStateOf(SettingsStore.getKeepAwake(context)) }
+    var mapMode by remember { mutableStateOf(SettingsStore.getMapProviderMode(context)) }
+    var hasMapsKey by remember { mutableStateOf(MapsKeyManager.hasRequiredKey(context)) }
     val voiceManager = remember { VoiceManager.get(context) }
 
-    var routeColorName by remember { mutableStateOf(SettingsPrefs.getRouteColor(context)) }
-    var customRouteColorHex by remember { mutableStateOf(SettingsPrefs.getCustomRouteColorHex(context)) }
-    var routeLineWidth by remember { mutableStateOf(SettingsPrefs.getRouteLineWidth(context)) }
+    var routeColorName by remember { mutableStateOf(SettingsStore.getRouteColor(context)) }
+    var customRouteColorHex by remember { mutableStateOf(SettingsStore.getCustomRouteColorHex(context)) }
+    var routeLineWidth by remember { mutableStateOf(SettingsStore.getRouteLineWidth(context)) }
     var showColorPickerDialog by remember { mutableStateOf(false) }
 
     val currentRouteColor = remember(routeColorName, customRouteColorHex) {
@@ -87,9 +89,9 @@ fun DashScreen(
     }
 
     LaunchedEffect(Unit) {
-        keepAwake = SettingsPrefs.getKeepAwake(context)
-        mapMode = SettingsPrefs.getMapProviderMode(context)
-        hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(context)
+        keepAwake = SettingsStore.getKeepAwake(context)
+        mapMode = SettingsStore.getMapProviderMode(context)
+        hasMapsKey = MapsKeyManager.hasRequiredKey(context)
     }
 
     val essentialPermissions = remember {
@@ -115,21 +117,21 @@ fun DashScreen(
     }
 
     var batteryOk by remember {
-        mutableStateOf(io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(context))
+        mutableStateOf(DeviceReadiness.isIgnoringBatteryOptimizations(context))
     }
 
     val batteryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(context)
+        batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(context)
         vm.connect()
     }
 
     fun connectWithBackgroundCheck() {
-        if (io.github.saltmango.navbeam.util.DeviceReadiness.shouldPromptBatteryExemption(context)) {
-            io.github.saltmango.navbeam.util.DeviceReadiness.markBatteryExemptionAsked(context)
+        if (DeviceReadiness.shouldPromptBatteryExemption(context)) {
+            DeviceReadiness.markBatteryExemptionAsked(context)
             val launched = runCatching {
-                batteryLauncher.launch(io.github.saltmango.navbeam.util.DeviceReadiness.batteryExemptionIntent(context))
+                batteryLauncher.launch(DeviceReadiness.batteryExemptionIntent(context))
             }.isSuccess
             if (!launched) vm.connect()
         } else {
@@ -176,9 +178,9 @@ fun DashScreen(
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                batteryOk = io.github.saltmango.navbeam.util.DeviceReadiness.isIgnoringBatteryOptimizations(context)
-                mapMode = SettingsPrefs.getMapProviderMode(context)
-                hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(context)
+                batteryOk = DeviceReadiness.isIgnoringBatteryOptimizations(context)
+                mapMode = SettingsStore.getMapProviderMode(context)
+                hasMapsKey = MapsKeyManager.hasRequiredKey(context)
                 if (uiState.value.needsWifiOn &&
                     (context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE)
                         as android.net.wifi.WifiManager).isWifiEnabled &&
@@ -500,7 +502,7 @@ fun DashScreen(
                                                 showColorPickerDialog = true
                                             } else {
                                                 routeColorName = name
-                                                SettingsPrefs.setRouteColor(context, name)
+                                                SettingsStore.setRouteColor(context, name)
                                             }
                                         }
                                 ) {
@@ -557,7 +559,7 @@ fun DashScreen(
                             value = routeLineWidth,
                             onValueChange = { width ->
                                 routeLineWidth = width
-                                SettingsPrefs.setRouteLineWidth(context, width)
+                                SettingsStore.setRouteLineWidth(context, width)
                             },
                             valueRange = 4f..20f,
                             steps = 15,
@@ -572,12 +574,12 @@ fun DashScreen(
                         )
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { keepAwake = !keepAwake; SettingsPrefs.setKeepAwake(context, keepAwake) }.padding(vertical = 10.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { keepAwake = !keepAwake; SettingsStore.setKeepAwake(context, keepAwake) }.padding(vertical = 10.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Keep dash awake", color = colors.textHi, fontSize = 14.sp, fontFamily = GeistFamily)
                         Text("Prevent dash display sleep while connected", color = colors.textLo, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
                     }
-                    NavBeamToggle(on = keepAwake, onChange = { keepAwake = it; SettingsPrefs.setKeepAwake(context, it) })
+                    NavBeamToggle(on = keepAwake, onChange = { keepAwake = it; SettingsStore.setKeepAwake(context, it) })
                 }
             }
         }
@@ -586,9 +588,9 @@ fun DashScreen(
                 initialColorHex = customRouteColorHex,
                 onSave = { newColor ->
                     customRouteColorHex = newColor
-                    SettingsPrefs.setCustomRouteColorHex(context, newColor)
+                    SettingsStore.setCustomRouteColorHex(context, newColor)
                     routeColorName = "Custom"
-                    SettingsPrefs.setRouteColor(context, "Custom")
+                    SettingsStore.setRouteColor(context, "Custom")
                     showColorPickerDialog = false
                 },
                 onDismiss = {

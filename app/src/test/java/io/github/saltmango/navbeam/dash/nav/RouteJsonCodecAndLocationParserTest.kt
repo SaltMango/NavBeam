@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.dash.nav
 
-import io.github.saltmango.navbeam.util.LocationParser
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.nav.routing.LocationParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

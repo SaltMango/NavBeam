@@ -7,7 +7,7 @@ import android.location.LocationManager
 import android.util.Log
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
-import io.github.saltmango.navbeam.util.Dbg
+import io.github.saltmango.navbeam.core.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,7 +71,7 @@ class LocationTracker(
                 val cur = _location.value
                 if (acceptFix(cur, loc) && passesJitterGate(cur, loc)) {
                     _location.value = loc
-                    Dbg.d(TAG) { "fix ${loc.provider} acc=${loc.accuracy} (${loc.latitude},${loc.longitude})" }
+                    AppLog.d(TAG) { "fix ${loc.provider} acc=${loc.accuracy} (${loc.latitude},${loc.longitude})" }
                 }
             }
         }
@@ -137,13 +137,13 @@ class LocationTracker(
         // from timing out and displaying "GPS lost" while the rider is stationary.
         val timeSinceLastMs = loc.time - cur.time
         if (timeSinceLastMs >= 4000L) {
-            Dbg.d(TAG) { "jitter gate: allow update due to time freshness (${timeSinceLastMs}ms)" }
+            AppLog.d(TAG) { "jitter gate: allow update due to time freshness (${timeSinceLastMs}ms)" }
             return true
         }
         val threshold = maxOf(profileThresholdM, loc.accuracy * 0.5f)
         val displacement = cur.distanceTo(loc)
         if (displacement < threshold) {
-            Dbg.d(TAG) { "jitter gate: skip displacement=${displacement}m threshold=${threshold}m" }
+            AppLog.d(TAG) { "jitter gate: skip displacement=${displacement}m threshold=${threshold}m" }
             return false
         }
         return true

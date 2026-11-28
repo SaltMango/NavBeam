@@ -1,6 +1,6 @@
 package io.github.saltmango.navbeam.dash.profile
 
-import io.github.saltmango.navbeam.util.AppDispatchers
+import io.github.saltmango.navbeam.core.AppDispatchers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream

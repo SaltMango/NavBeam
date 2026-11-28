@@ -1,5 +1,7 @@
 package io.github.saltmango.navbeam.dash.nav
 
+import io.github.saltmango.navbeam.core.GeoPoint
+
 data class CompiledRoute(
     val geometry: List<GeoPoint>,
     val maneuvers: List<Maneuver>,

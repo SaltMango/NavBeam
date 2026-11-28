@@ -1,8 +1,8 @@
 package io.github.saltmango.navbeam.dash
 
 import android.util.Log
+import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.dash.protocol.DashPacket
-import io.github.saltmango.navbeam.util.Dbg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
@@ -114,7 +114,7 @@ class DashSocket(
     /** Send a control packet with the rolling sequence byte patched. */
     fun send(data: ByteArray) {
         val pkt = DashPacket.patchSeq(data, seq.getAndIncrement())
-        Dbg.i(TAG) { "TX →$broadcastIp:$ctrlPort  ${pkt.size}B  ${pkt.hex()}" }
+        AppLog.i(TAG) { "TX →$broadcastIp:$ctrlPort  ${pkt.size}B  ${pkt.hex()}" }
         try {
             txSocket.send(DatagramPacket(pkt, pkt.size, broadcastAddr, ctrlPort))
         } catch (e: Exception) {
@@ -180,11 +180,11 @@ class DashSocket(
         return@withContext try {
             rxSocket.receive(rxBuf)
             if (!isTrustedControlSender(rxBuf.address, dashAddr)) {
-                Dbg.w(TAG) { "Ignored control packet from untrusted source ${rxBuf.address?.hostAddress}:${rxBuf.port}" }
+                AppLog.w(TAG) { "Ignored control packet from untrusted source ${rxBuf.address?.hostAddress}:${rxBuf.port}" }
                 return@withContext null
             }
             val bytes = rxBuf.data.copyOf(rxBuf.length)
-            Dbg.i(TAG) { "RX ←${rxBuf.address?.hostAddress}:${rxBuf.port}  ${bytes.size}B  ${bytes.hex()}" }
+            AppLog.i(TAG) { "RX ←${rxBuf.address?.hostAddress}:${rxBuf.port}  ${bytes.size}B  ${bytes.hex()}" }
             bytes
         } catch (_: java.net.SocketTimeoutException) {
             null

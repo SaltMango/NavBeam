@@ -9,7 +9,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
 import android.util.LruCache
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

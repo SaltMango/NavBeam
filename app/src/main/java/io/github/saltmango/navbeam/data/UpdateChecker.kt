@@ -127,7 +127,7 @@ object UpdateChecker {
      * (offer iff the running APK's hash differs), else by version.
      */
     fun shouldOffer(context: Context, remote: ReleaseInfo): Boolean {
-        val mine = io.github.saltmango.navbeam.util.BuildId.sha12(context)
+        val mine = io.github.saltmango.navbeam.diagnostics.BuildId.sha12(context)
         val expectedPrefix = remote.sha256.take(12)
         return if (expectedPrefix.length == 12 && mine != "unknown") mine != expectedPrefix
         else isNewer(remote.versionName, currentVersionName(context))

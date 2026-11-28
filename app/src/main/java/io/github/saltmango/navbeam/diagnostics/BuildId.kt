@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.util
+package io.github.saltmango.navbeam.diagnostics
 
 import android.content.Context
 import java.io.File

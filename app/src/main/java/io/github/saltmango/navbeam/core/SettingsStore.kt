@@ -1,9 +1,17 @@
-package io.github.saltmango.navbeam.data
+package io.github.saltmango.navbeam.core
 
 import android.content.Context
 
-object SettingsPrefs {
+/**
+ * Persists rider preferences, onboarding/skip flags, and Keystore-encrypted API keys.
+ * Preserves legacy `"navbeam_settings"` and `"auth_prefs"` SharedPreferences keys for upgrades.
+ */
+object SettingsStore {
     private const val PREFS = "navbeam_settings"
+    private const val AUTH_PREFS = "auth_prefs"
+    private const val KEY_ONBOARDED = "onboarded"
+    private const val KEY_PROFILE_SKIPPED = "profile_skipped"
+
     private const val KEY_AUTO_CONNECT = "auto_connect"
     private const val KEY_SCREEN_OFF = "screen_off"
     private const val KEY_KEEP_AWAKE = "keep_awake"
@@ -11,9 +19,34 @@ object SettingsPrefs {
     private const val KEY_THEME = "theme"
     private const val KEY_STREAM_QUALITY = "stream_quality"
     private const val KEY_NAV_MODE = "nav_mode"
+    private const val KEY_MAP_PROVIDER_MODE = "map_provider_mode"
+    private const val KEY_DIRECTIONS_API_KEY = "directions_api_key_enc"
+    private const val KEY_ROUTES_API_KEY = "routes_api_key_enc"
+    private const val KEY_JOYSTICK_CALL_ANSWER = "joystick_call_answer"
+    private const val KEY_BIKE_NAME = "bike_name"
+    private const val KEY_ROUTE_COLOR = "route_color"
+    private const val KEY_ROUTE_COLOR_CUSTOM = "route_color_custom"
+    private const val KEY_ROUTE_WIDTH = "route_width"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun authPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
+
+    fun isOnboarded(context: Context): Boolean =
+        authPrefs(context).getBoolean(KEY_ONBOARDED, false)
+
+    fun setOnboarded(context: Context, value: Boolean) {
+        authPrefs(context).edit().putBoolean(KEY_ONBOARDED, value).apply()
+    }
+
+    fun isProfileSkipped(context: Context): Boolean =
+        authPrefs(context).getBoolean(KEY_PROFILE_SKIPPED, false)
+
+    fun setProfileSkipped(context: Context, value: Boolean) {
+        authPrefs(context).edit().putBoolean(KEY_PROFILE_SKIPPED, value).apply()
+    }
 
     fun getAutoConnect(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AUTO_CONNECT, true)
@@ -64,11 +97,6 @@ object SettingsPrefs {
         prefs(context).edit().putString(KEY_NAV_MODE, value).apply()
     }
 
-    private const val KEY_MAP_PROVIDER_MODE = "map_provider_mode"
-    private const val KEY_DIRECTIONS_API_KEY = "directions_api_key_enc"
-    private const val KEY_ROUTES_API_KEY = "routes_api_key_enc"
-    private const val KEY_JOYSTICK_CALL_ANSWER = "joystick_call_answer"
-
     internal interface KeyStore {
         fun getString(key: String): String?
         fun putString(key: String, value: String)
@@ -104,7 +132,7 @@ object SettingsPrefs {
     internal fun getApiKey(
         store: KeyStore,
         mode: MapProviderMode,
-        decrypt: (String) -> String? = io.github.saltmango.navbeam.util.SecretStore::decrypt,
+        decrypt: (String) -> String? = SecretStore::decrypt,
     ): String {
         val slot = apiKeyStorageSlot(mode) ?: return ""
         val raw = store.getString(slot) ?: return ""
@@ -115,7 +143,7 @@ object SettingsPrefs {
         store: KeyStore,
         mode: MapProviderMode,
         value: String,
-        encrypt: (String) -> String? = io.github.saltmango.navbeam.util.SecretStore::encrypt,
+        encrypt: (String) -> String? = SecretStore::encrypt,
     ) {
         val slot = apiKeyStorageSlot(mode) ?: return
         val trimmed = value.trim()
@@ -154,17 +182,12 @@ object SettingsPrefs {
         prefs(context).edit().putBoolean(KEY_JOYSTICK_CALL_ANSWER, value).apply()
     }
 
-    private const val KEY_BIKE_NAME = "bike_name"
-
     fun getBikeName(context: Context): String =
         prefs(context).getString(KEY_BIKE_NAME, "") ?: ""
 
     fun setBikeName(context: Context, value: String) {
         prefs(context).edit().putString(KEY_BIKE_NAME, value).apply()
     }
-
-    private const val KEY_ROUTE_COLOR = "route_color"
-    private const val KEY_ROUTE_COLOR_CUSTOM = "route_color_custom"
 
     fun getRouteColor(context: Context): String =
         prefs(context).getString(KEY_ROUTE_COLOR, "Laser Purple") ?: "Laser Purple"
@@ -179,8 +202,6 @@ object SettingsPrefs {
     fun setCustomRouteColorHex(context: Context, value: String) {
         prefs(context).edit().putString(KEY_ROUTE_COLOR_CUSTOM, value).apply()
     }
-
-    private const val KEY_ROUTE_WIDTH = "route_width"
 
     fun getRouteLineWidth(context: Context): Float =
         prefs(context).getFloat(KEY_ROUTE_WIDTH, 8f)

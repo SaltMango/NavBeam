@@ -3,8 +3,9 @@ package io.github.saltmango.navbeam.data
 import android.content.Context
 import android.os.Build
 import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.LogRedactor
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.util.BuildId
+import io.github.saltmango.navbeam.diagnostics.BuildId
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -70,7 +71,7 @@ object RideDiagnostics {
     /** Record one event, stamped with wall clock + offset from active ride session start. */
     fun log(tag: String, msg: String) {
         if (file == null) return
-        val clean = DiagReporter.redact(msg)
+        val clean = LogRedactor.redact(msg)
         synchronized(lock) {
             val rel = if (sessionStartMs > 0) "+%6dms".format(System.currentTimeMillis() - sessionStartMs) else "         "
             raw("$rel  [$tag] $clean")
@@ -87,7 +88,7 @@ object RideDiagnostics {
 
     /** Record an app/lifecycle event into the active ride log and rolling `events.log`. */
     fun logEvent(name: String, details: String = "") {
-        val cleanDetails = DiagReporter.redact(details)
+        val cleanDetails = LogRedactor.redact(details)
         val line = if (cleanDetails.isBlank()) name else "$name ($cleanDetails)"
         log("event", line)
         val d = dir ?: return
@@ -98,11 +99,11 @@ object RideDiagnostics {
 
     /** Record a handled exception into the active ride log and rolling `nonfatal.log`. */
     fun appendNonFatal(where: String?, t: Throwable) {
-        val safeMsg = DiagReporter.redact(t.message.orEmpty())
+        val safeMsg = LogRedactor.redact(t.message.orEmpty())
         val summary = "${where ?: "caught"}: ${t.javaClass.name}: $safeMsg"
         log("nonfatal", summary)
         val d = dir ?: return
-        val stack = DiagReporter.redact(StringWriter().also { t.printStackTrace(PrintWriter(it)) }.toString())
+        val stack = LogRedactor.redact(StringWriter().also { t.printStackTrace(PrintWriter(it)) }.toString())
         synchronized(lock) {
             val entry = buildString {
                 appendLine("=== ${timestamp()} | $summary ===")
@@ -179,7 +180,7 @@ object RideDiagnostics {
             for (f in logFiles) {
                 zos.putNextEntry(ZipEntry(f.name))
                 if (f.name.endsWith(".log") || f.name.endsWith(".txt")) {
-                    val redacted = DiagReporter.redact(f.readText(Charsets.UTF_8))
+                    val redacted = LogRedactor.redact(f.readText(Charsets.UTF_8))
                     zos.write(redacted.toByteArray(Charsets.UTF_8))
                 } else {
                     f.inputStream().use { it.copyTo(zos) }

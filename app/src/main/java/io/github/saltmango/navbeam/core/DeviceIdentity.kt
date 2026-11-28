@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.util
+package io.github.saltmango.navbeam.core
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
@@ -9,11 +9,13 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 
 /**
- * Utility to fetch the user-defined device name (e.g. "Sre's S25 Ultra").
- * Used to identify the phone on the dash's "Connected to X" screen.
+ * Resolves a sanitized local device hostname and hardware model string
+ * used to identify the phone on the dash's "Connected to X" screen.
  */
-object DeviceName {
-    fun get(context: Context): String {
+object DeviceIdentity {
+    private const val TAG = "DeviceIdentity"
+
+    fun getDeviceLabel(context: Context): String {
         val resolver = context.contentResolver
 
         val btAdapterName = runCatching {
@@ -32,27 +34,22 @@ object DeviceName {
         val globalLegacy = runCatching { Settings.Global.getString(resolver, "device_name") }.getOrNull()
         val system = runCatching { Settings.System.getString(resolver, "device_name") }.getOrNull()
 
-        Dbg.d("DeviceName") {
+        AppLog.d(TAG) {
             "Lookup: btAdapter=$btAdapterName, secure=$secure, global=$global, globalLegacy=$globalLegacy, system=$system"
         }
 
-        // Priority order: Bluetooth adapter name first (modern API), then bluetooth_name settings, then global settings.
         val names = listOf(btAdapterName, secure, global, globalLegacy, system)
-
         for (name in names) {
             if (!name.isNullOrBlank()) {
-                // Conservative filter: Letters, Digits, and Spaces only.
-                // Truncate to 12 chars (safest limit for dash displays).
                 val sanitized = name.filter { it.isLetterOrDigit() || it == ' ' }.trim()
                 if (sanitized.isNotBlank()) {
                     val result = if (sanitized.length > 12) sanitized.take(12).trim() else sanitized
-                    Dbg.i("DeviceName") { "Selected: '$result' (from raw '$name')" }
+                    AppLog.i(TAG) { "Selected: '$result' (from raw '$name')" }
                     return result
                 }
             }
         }
 
-        // Fallback to Brand + Model (e.g. "Samsung S25")
         val brand = Build.BRAND?.lowercase()?.replaceFirstChar { it.uppercase() } ?: ""
         val model = Build.MODEL ?: "Phone"
         val rawFallback = if (brand.isNotBlank() && !model.contains(brand, ignoreCase = true)) {
@@ -63,7 +60,7 @@ object DeviceName {
 
         val fallback = rawFallback.filter { it.isLetterOrDigit() || it == ' ' }.trim()
         val result = if (fallback.length > 12) fallback.take(12).trim() else fallback
-        Dbg.i("DeviceName") { "Selected Fallback: '$result'" }
+        AppLog.i(TAG) { "Selected Fallback: '$result'" }
         return result.ifBlank { "NavBeam" }
     }
 }

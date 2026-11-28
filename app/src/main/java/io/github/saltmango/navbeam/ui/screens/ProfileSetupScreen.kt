@@ -52,7 +52,7 @@ import io.github.saltmango.navbeam.dash.profile.ProfileUrlImporter
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
-import io.github.saltmango.navbeam.util.AppDispatchers
+import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.IncomingProfileImportState

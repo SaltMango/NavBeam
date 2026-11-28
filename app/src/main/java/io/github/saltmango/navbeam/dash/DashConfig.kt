@@ -31,7 +31,7 @@ class DashConfig private constructor(context: Context) {
     var password: String
         get() {
             val raw = prefs.getString(KEY_PASSWORD, null)
-            val decrypted = raw?.let { io.github.saltmango.navbeam.util.SecretStore.decrypt(it) }
+            val decrypted = raw?.let { io.github.saltmango.navbeam.core.SecretStore.decrypt(it) }
             return decrypted
                 ?: io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.network.defaultPassword
         }
@@ -39,7 +39,7 @@ class DashConfig private constructor(context: Context) {
             if (v.isEmpty()) {
                 prefs.edit().remove(KEY_PASSWORD).apply()
             } else {
-                val encrypted = io.github.saltmango.navbeam.util.SecretStore.encrypt(v) ?: return
+                val encrypted = io.github.saltmango.navbeam.core.SecretStore.encrypt(v) ?: return
                 prefs.edit().putString(KEY_PASSWORD, encrypted).apply()
             }
         }

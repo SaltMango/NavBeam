@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.util
+package io.github.saltmango.navbeam.core
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties

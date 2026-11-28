@@ -1,9 +1,10 @@
-package io.github.saltmango.navbeam.util
+package io.github.saltmango.navbeam.diagnostics
 
 import android.content.Context
 import android.os.Build
 import android.util.Log
 import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.LogRedactor
 import io.github.saltmango.navbeam.data.RideDiagnostics
 import java.io.File
 import java.io.PrintWriter
@@ -25,7 +26,6 @@ object CrashGuard {
         val app = context.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            // Best-effort, fully synchronous — the process is about to die.
             runCatching { writeCrash(app, thread, error) }
                 .onFailure { Log.w(TAG, "failed to persist crash: ${it.message}") }
             previous?.uncaughtException(thread, error)
@@ -39,7 +39,7 @@ object CrashGuard {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
 
         val stack = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
-        val text = io.github.saltmango.navbeam.data.DiagReporter.redact(
+        val text = LogRedactor.redact(
             buildString {
                 appendLine("=== NavBeam crash ===")
                 appendLine("when=$stamp ($now)")

@@ -7,7 +7,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
 import android.util.Log
-import io.github.saltmango.navbeam.util.Dbg
+import io.github.saltmango.navbeam.core.AppLog
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -33,7 +33,7 @@ class DefaultLocationProvider(context: Context) : LocationProvider {
 
     override val locations: Flow<Location> = callbackFlow {
         val listener = LocationListener { loc ->
-            Dbg.i("Location") { "GPS update: $loc" }
+            AppLog.i("Location") { "GPS update: $loc" }
             trySend(loc)
         }
         activeListener = listener

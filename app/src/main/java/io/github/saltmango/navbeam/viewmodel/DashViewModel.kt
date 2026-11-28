@@ -20,14 +20,16 @@ import kotlinx.coroutines.flow.StateFlow
 import io.github.saltmango.navbeam.dash.map.Mercator
 import io.github.saltmango.navbeam.dash.map.TileProvider
 import io.github.saltmango.navbeam.dash.map.MotionProfile
-import io.github.saltmango.navbeam.util.AppDispatchers
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.DeviceIdentity
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.NavigationLocation
+import io.github.saltmango.navbeam.core.SettingsStore
+import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.nav.Route
 import io.github.saltmango.navbeam.dash.nav.Router
 import io.github.saltmango.navbeam.dash.nav.NavigationEngine
 import io.github.saltmango.navbeam.dash.nav.DefaultNavigationEngine
-import io.github.saltmango.navbeam.dash.nav.TimeSource
-import io.github.saltmango.navbeam.dash.nav.NavigationLocation
 import io.github.saltmango.navbeam.dash.nav.Destination
 import io.github.saltmango.navbeam.dash.nav.CompiledRoute
 import io.github.saltmango.navbeam.dash.nav.NavigationState
@@ -48,12 +50,12 @@ import io.github.saltmango.navbeam.dash.mode.NavigationModeContext
 import io.github.saltmango.navbeam.dash.mode.RenderingContext
 import io.github.saltmango.navbeam.dash.mode.MapModeController
 import io.github.saltmango.navbeam.dash.mode.ArrowModeController
-import io.github.saltmango.navbeam.data.SettingsPrefs
+import io.github.saltmango.navbeam.diagnostics.BuildId
+import io.github.saltmango.navbeam.diagnostics.Telemetry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import io.github.saltmango.navbeam.util.DeviceName
 import android.location.Location
 
 enum class ConnStage { OFFLINE, WIFI, AUTH, CONNECTED, STREAMING, ERROR }
@@ -299,8 +301,8 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         _ui.update { it.copy(
             ssid = dashConfig.ssid,
             wifiPassword = dashConfig.password,
-            streamQuality = SettingsPrefs.getStreamQuality(app),
-            navMode = SettingsPrefs.getNavMode(app)
+            streamQuality = SettingsStore.getStreamQuality(app),
+            navMode = SettingsStore.getNavMode(app)
         ) }
         activeModeController = when (NavigationMode.fromString(_ui.value.navMode)) {
             is NavigationMode.MapMode -> mapModeController
@@ -367,7 +369,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                             // Re-check: the user may have hit Disconnect during the delay.
                             if (userWantsConnection &&
                                 wifiManager.state.value.status == WifiConnStatus.CONNECTED
-                            ) session.connect(_ui.value.ssid, wifiManager.network, DeviceName.get(getApplication()))
+                            ) session.connect(_ui.value.ssid, wifiManager.network, DeviceIdentity.getDeviceLabel(getApplication()))
                         }
                     }
                     WifiConnStatus.ERROR -> {
@@ -412,7 +414,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                     DashState.STREAMING -> {
                         authAttempts = 0; _ui.update { it.copy(retryAttempt = 0, errorMessage = null) }
                         // Usage: the dash actually started showing the map — the core feature working.
-                        io.github.saltmango.navbeam.util.Telemetry.logEvent("dash_streaming")
+                        Telemetry.logEvent("dash_streaming")
                     }
                     // Dash handshake auto-retry on transient auth failure.
                     // Auto-retry (WiFi is already up) instead of making the rider re-tap Connect.
@@ -427,7 +429,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                             _ui.update { it.copy(retryAttempt = authAttempts, errorMessage = null) }
                             delay(1_500)
                             if (userWantsConnection && wifiManager.state.value.status == WifiConnStatus.CONNECTED)
-                                session.connect(_ui.value.ssid, wifiManager.network, DeviceName.get(getApplication()))
+                                session.connect(_ui.value.ssid, wifiManager.network, DeviceIdentity.getDeviceLabel(getApplication()))
                         } else {
                             _ui.update { it.copy(retryAttempt = 0) }
                             // Retries exhausted while the WiFi link is still up → give up fully now
@@ -468,7 +470,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             val btnNext = inputs["mediaNext"] ?: -1
             val btnPrev = inputs["mediaPrev"] ?: -1
 
-            val allowCallAnswer = io.github.saltmango.navbeam.data.SettingsPrefs
+            val allowCallAnswer = SettingsStore
                 .getJoystickCallAnswerEnabled(getApplication())
 
             val label = when {
@@ -651,7 +653,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             if (isTurnNear()) {
                 when (quality) {
                     "Max" -> maxBps
-                    "Custom" -> SettingsPrefs.getCustomBitrate(getApplication(), "CORNERING") * 1000
+                    "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "CORNERING") * 1000
                     else -> activeBps
                 }
             } else {
@@ -659,25 +661,25 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                     MotionProfile.HIGHWAY -> when (quality) {
                         "Max" -> maxBps
                         "Battery Saver" -> idleBps
-                        "Custom" -> SettingsPrefs.getCustomBitrate(getApplication(), "HIGHWAY") * 1000
+                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "HIGHWAY") * 1000
                         else -> activeBps
                     }
                     MotionProfile.CITY -> when (quality) {
                         "Max" -> maxCityBps
                         "Battery Saver" -> idleBps
-                        "Custom" -> SettingsPrefs.getCustomBitrate(getApplication(), "CITY") * 1000
+                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "CITY") * 1000
                         else -> cityBps
                     }
                     MotionProfile.SLOW -> when (quality) {
                         "Max" -> activeBps
                         "Battery Saver" -> idleBps
-                        "Custom" -> SettingsPrefs.getCustomBitrate(getApplication(), "SLOW") * 1000
+                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "SLOW") * 1000
                         else -> idleBps
                     }
                     MotionProfile.STOPPED -> when (quality) {
                         "Max" -> cityBps
                         "Battery Saver" -> idleBps
-                        "Custom" -> SettingsPrefs.getCustomBitrate(getApplication(), "STOPPED") * 1000
+                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "STOPPED") * 1000
                         else -> idleBps
                     }
                     MotionProfile.DISCONNECTED -> 0
@@ -762,7 +764,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         // Stamp the running build's identity into the log so a pulled ride is matched 1:1 to the
         // pushed APK — never again analyse a ride and not know which build produced it.
         io.github.saltmango.navbeam.data.RideDiagnostics.log(
-            "build", "apk=${io.github.saltmango.navbeam.util.BuildId.sha12(getApplication())}" +
+            "build", "apk=${BuildId.sha12(getApplication())}" +
                 " vc=${io.github.saltmango.navbeam.BuildConfig.VERSION_CODE} name=${io.github.saltmango.navbeam.BuildConfig.VERSION_NAME}",
         )
         io.github.saltmango.navbeam.data.RideDiagnostics.log(
@@ -783,7 +785,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
         when {
             wifiManager.state.value.status == WifiConnStatus.CONNECTED ->
-                session.connect(_ui.value.ssid, wifiManager.network, DeviceName.get(getApplication()))
+                session.connect(_ui.value.ssid, wifiManager.network, DeviceIdentity.getDeviceLabel(getApplication()))
             // Known SSID (stored or just found by scan) → exact connect + correct auth.
             dashConfig.ssid.isNotBlank() ->
                 wifiManager.connect(dashConfig.ssid, dashConfig.password)
@@ -829,7 +831,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         releaseBackgroundResources("user disconnect")
         refreshStage()
         io.github.saltmango.navbeam.data.RideDiagnostics.stop("disconnect")
-        io.github.saltmango.navbeam.util.Telemetry.logEvent("dash_disconnected")
+        Telemetry.logEvent("dash_disconnected")
     }
 
     /**
@@ -978,14 +980,14 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     fun setSsid(s: String) { dashConfig.ssid = s.trim(); _ui.update { it.copy(ssid = s.trim()) } }
     fun setWifiPassword(p: String) { dashConfig.password = p; _ui.update { it.copy(wifiPassword = p) } }
     fun setStreamQuality(q: String) {
-        SettingsPrefs.setStreamQuality(getApplication(), q)
+        SettingsStore.setStreamQuality(getApplication(), q)
         _ui.update { it.copy(streamQuality = q) }
         if (_ui.value.stage == ConnStage.STREAMING) {
             evaluateMotionProfile(location.location.value)
         }
     }
     fun setNavMode(mode: String) {
-        SettingsPrefs.setNavMode(getApplication(), mode)
+        SettingsStore.setNavMode(getApplication(), mode)
         _ui.update { it.copy(navMode = mode) }
         val newController = when (NavigationMode.fromString(mode)) {
             is NavigationMode.MapMode -> mapModeController
@@ -1232,7 +1234,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     }
 
     override fun getStreamQuality(): String {
-        return SettingsPrefs.getStreamQuality(getApplication())
+        return SettingsStore.getStreamQuality(getApplication())
     }
 
     override fun useSoftwareEncoder(): Boolean {
@@ -1252,22 +1254,22 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     }
 
     override fun getCustomFps(profile: String): Int {
-        return SettingsPrefs.getCustomFps(getApplication(), profile)
+        return SettingsStore.getCustomFps(getApplication(), profile)
     }
 
     override fun getCustomBitrate(profile: String): Int {
-        return SettingsPrefs.getCustomBitrate(getApplication(), profile)
+        return SettingsStore.getCustomBitrate(getApplication(), profile)
     }
 
     fun setCustomFps(profile: String, value: Int) {
-        SettingsPrefs.setCustomFps(getApplication(), profile, value)
+        SettingsStore.setCustomFps(getApplication(), profile, value)
         if (_ui.value.streamQuality == "Custom") {
             evaluateMotionProfile(location.location.value)
         }
     }
 
     fun setCustomBitrate(profile: String, value: Int) {
-        SettingsPrefs.setCustomBitrate(getApplication(), profile, value)
+        SettingsStore.setCustomBitrate(getApplication(), profile, value)
         if (_ui.value.streamQuality == "Custom") {
             evaluateMotionProfile(location.location.value)
         }
@@ -1486,14 +1488,14 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
     private fun getRouteColorInt(): Int {
         val ctx = getApplication<Application>()
-        val colorName = SettingsPrefs.getRouteColor(ctx)
+        val colorName = SettingsStore.getRouteColor(ctx)
         val hex = when (colorName) {
             "Laser Purple" -> "#BF00FF"
             "Acid Pink" -> "#FF007F"
             "Fuchsia" -> "#FF00FF"
             "Black" -> "#000000"
             "Default Blue" -> "#4285F4"
-            else -> SettingsPrefs.getCustomRouteColorHex(ctx)
+            else -> SettingsStore.getCustomRouteColorHex(ctx)
         }
         return try {
             val cleanHex = hex.trim().removePrefix("#")
@@ -1548,7 +1550,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             gpsWeak = navState.gps.gpsStatus == NavigationGpsStatus.WEAK,
             gpsLost = navState.gps.gpsStatus == NavigationGpsStatus.LOST,
             routeColor = getRouteColorInt(),
-            routeWidth = SettingsPrefs.getRouteLineWidth(getApplication()),
+            routeWidth = SettingsStore.getRouteLineWidth(getApplication()),
         )
         val canvas = Canvas(bmp)
         mapRenderer.draw(canvas, frame)

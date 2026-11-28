@@ -1,10 +1,10 @@
 package io.github.saltmango.navbeam.dash
 
 import android.util.Log
+import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.dash.protocol.DashCommands
 import io.github.saltmango.navbeam.dash.protocol.DashPacket
 import io.github.saltmango.navbeam.dash.nav.NavigationState
-import io.github.saltmango.navbeam.util.Dbg
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -480,7 +480,7 @@ class DashSession(private val scope: CoroutineScope) {
                 (spec.value.isEmpty() || tlv.value.startsWithBytes(spec.value))
 
         val onlyAcks = tlvs.isNotEmpty() && tlvs.all { isTlvMatch(it, idrNotify) || isTlvMatch(it, pNotify) }
-        if (!onlyAcks) Dbg.i(TAG) { "RX RAW (${pkt.size}B): ${pkt.toHexFull()}" }
+        if (!onlyAcks) AppLog.i(TAG) { "RX RAW (${pkt.size}B): ${pkt.toHexFull()}" }
 
         val maxAuthRetries = activeProtocol.maxAuthAttempts.coerceAtLeast(1)
         val isAuthPacketType = { t: io.github.saltmango.navbeam.dash.protocol.Tlv ->
@@ -538,7 +538,7 @@ class DashSession(private val scope: CoroutineScope) {
                 if (!buttonHandled) {
                     buttonHandled = true
                     val btn = tlv.value.last()
-                    Dbg.i(TAG) { "INPUT EVENT → code 0x${(btn.toInt() and 0xFF).toString(16).uppercase()}  full=${tlv.value.toHexFull()}" }
+                    AppLog.i(TAG) { "INPUT EVENT → code 0x${(btn.toInt() and 0xFF).toString(16).uppercase()}  full=${tlv.value.toHexFull()}" }
                     sock.send(DashCommands.buttonAck(btn))
                     scope.launch(Dispatchers.Main) { onButton?.invoke(btn) }
                 }
@@ -548,7 +548,7 @@ class DashSession(private val scope: CoroutineScope) {
             if (tlv.type == cmd.telemetryEncryptedType) {
                 val key = auth?.sessionKey
                 val plain = key?.let { aesDecryptCbc(tlv.value, it) }
-                Dbg.i(TAG) {
+                AppLog.i(TAG) {
                     "DASH TELEMETRY (enc) sub=0x%02X enc(%dB)=%s  dec=%s".format(
                         tlv.sub, tlv.value.size, tlv.value.toHexFull(),
                         plain?.toHexFull() ?: "<key=${key != null}; decrypt failed>"
@@ -558,13 +558,13 @@ class DashSession(private val scope: CoroutineScope) {
             }
             // ── Plain telemetry ──
             if (tlv.type == cmd.telemetryPlainType) {
-                Dbg.i(TAG) {
+                AppLog.i(TAG) {
                     "DASH TELEMETRY sub=0x%02X (%dB) val=%s"
                         .format(tlv.sub, tlv.value.size, tlv.value.toHexFull())
                 }
                 continue
             }
-            Dbg.i(TAG) {
+            AppLog.i(TAG) {
                 "DASH EVENT type=0x%02X sub=0x%02X (%dB) val=%s"
                     .format(tlv.type, tlv.sub, tlv.value.size, tlv.value.toHexFull())
             }
@@ -672,7 +672,7 @@ class DashSession(private val scope: CoroutineScope) {
             }
         }
         val secM = state.maneuver.secondaryManeuver
-        Dbg.d(TAG) {
+        AppLog.d(TAG) {
             "Navigation Update: " +
                 "Primary: {type=${nextManeuver?.type}, raw=${nextManeuver?.rawGoogleManeuver}, instr=\"${nextManeuver?.instruction}\"} -> dashCode=0x%02X (dist=$pv). ".format(navManeuver) +
                 "Secondary: {type=${secM?.type}, raw=${secM?.rawGoogleManeuver}, instr=\"${secM?.instruction}\"} -> dashCode=0x%02X (dist=$navSecondaryDist, unit=$navSecondaryUnit)".format(navSecondaryManeuver)

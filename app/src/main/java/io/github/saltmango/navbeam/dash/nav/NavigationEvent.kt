@@ -1,5 +1,7 @@
 package io.github.saltmango.navbeam.dash.nav
 
+import io.github.saltmango.navbeam.core.NavigationLocation
+
 sealed interface NavigationEvent {
     data class ManeuverAnnounce(
         val maneuver: Maneuver?,

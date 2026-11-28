@@ -1,6 +1,6 @@
 package io.github.saltmango.navbeam.dash.camera
 
-import io.github.saltmango.navbeam.dash.nav.NavigationLocation
+import io.github.saltmango.navbeam.core.NavigationLocation
 
 data class CameraTarget(
     val raw: NavigationLocation?,

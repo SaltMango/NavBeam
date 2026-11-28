@@ -4,11 +4,11 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.ProfileFileImporter
 import io.github.saltmango.navbeam.dash.profile.ProfileUrlImporter
-import io.github.saltmango.navbeam.data.SettingsPrefs
-import io.github.saltmango.navbeam.util.AppDispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -31,7 +31,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _themeMode = MutableStateFlow(
         try {
-            ThemeMode.valueOf(SettingsPrefs.getTheme(app))
+            ThemeMode.valueOf(SettingsStore.getTheme(app))
         } catch (e: Exception) {
             ThemeMode.System
         }
@@ -44,7 +44,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setConn(state: ConnectionState) { _conn.value = state }
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
-        SettingsPrefs.setTheme(getApplication(), mode.name)
+        SettingsStore.setTheme(getApplication(), mode.name)
     }
 
     fun importProfileFromUri(uri: Uri) {

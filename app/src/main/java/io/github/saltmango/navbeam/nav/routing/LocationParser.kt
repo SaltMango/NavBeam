@@ -1,11 +1,7 @@
-package io.github.saltmango.navbeam.util
-
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+package io.github.saltmango.navbeam.nav.routing
 
 /**
- * Simple coordinate extractor for shared text.
- * The complex URL resolution and scraping have been removed in favor of direct
- * Google Maps integration and in-app search.
+ * Extracts bounded latitude/longitude coordinates from `geo:` URIs and Google Maps links.
  */
 object LocationParser {
     const val MAX_INPUT_CHARS = 8192

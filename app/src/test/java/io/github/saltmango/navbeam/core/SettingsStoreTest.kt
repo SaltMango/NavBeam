@@ -1,6 +1,5 @@
-package io.github.saltmango.navbeam.data
+package io.github.saltmango.navbeam.core
 
-import io.github.saltmango.navbeam.util.SecretStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,9 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import javax.crypto.KeyGenerator
 
-class MapProviderAndSettingsTest {
+class SettingsStoreTest {
 
-    private class FakeKeyStore : SettingsPrefs.KeyStore {
+    private class FakeKeyStore : SettingsStore.KeyStore {
         val map = linkedMapOf<String, String>()
         override fun getString(key: String): String? = map[key]
         override fun putString(key: String, value: String) {
@@ -48,49 +47,49 @@ class MapProviderAndSettingsTest {
     }
 
     @Test
-    fun settingsPrefs_switchesAllThreeModesAndIsolatesEncryptedKeys() {
+    fun settingsStore_switchesAllThreeModesAndIsolatesEncryptedKeys() {
         val store = FakeKeyStore()
         val aesKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val encrypt: (String) -> String = { SecretStore.encryptWithKey(it, aesKey) }
         val decrypt: (String) -> String? = { SecretStore.decryptWithKey(it, aesKey) }
 
         // Default mode is Directions
-        assertEquals(MapProviderMode.DIRECTIONS, SettingsPrefs.getMapProviderMode(store))
+        assertEquals(MapProviderMode.DIRECTIONS, SettingsStore.getMapProviderMode(store))
 
         // Save separate keys for Directions and Routes
-        SettingsPrefs.setApiKey(store, MapProviderMode.DIRECTIONS, "  AIzaSyDirectionsKey1234  ", encrypt)
-        SettingsPrefs.setApiKey(store, MapProviderMode.ROUTES, "AIzaSyRoutesKey5678", encrypt)
+        SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "  AIzaSyDirectionsKey1234  ", encrypt)
+        SettingsStore.setApiKey(store, MapProviderMode.ROUTES, "AIzaSyRoutesKey5678", encrypt)
 
         assertEquals(
             "AIzaSyDirectionsKey1234",
-            SettingsPrefs.getApiKey(store, MapProviderMode.DIRECTIONS, decrypt),
+            SettingsStore.getApiKey(store, MapProviderMode.DIRECTIONS, decrypt),
         )
         assertEquals(
             "AIzaSyRoutesKey5678",
-            SettingsPrefs.getApiKey(store, MapProviderMode.ROUTES, decrypt),
+            SettingsStore.getApiKey(store, MapProviderMode.ROUTES, decrypt),
         )
 
         // Stored values in underlying prefs must be encrypted, never plaintext
         assertFalse(store.map.values.any { it.contains("AIzaSy") })
 
         // Switch across all 3 modes without losing stored keys
-        SettingsPrefs.setMapProviderMode(store, MapProviderMode.ROUTES)
-        assertEquals(MapProviderMode.ROUTES, SettingsPrefs.getMapProviderMode(store))
-        assertEquals("AIzaSyRoutesKey5678", SettingsPrefs.getApiKey(store, MapProviderMode.ROUTES, decrypt))
+        SettingsStore.setMapProviderMode(store, MapProviderMode.ROUTES)
+        assertEquals(MapProviderMode.ROUTES, SettingsStore.getMapProviderMode(store))
+        assertEquals("AIzaSyRoutesKey5678", SettingsStore.getApiKey(store, MapProviderMode.ROUTES, decrypt))
 
-        SettingsPrefs.setMapProviderMode(store, MapProviderMode.OSM)
-        assertEquals(MapProviderMode.OSM, SettingsPrefs.getMapProviderMode(store))
-        assertNull(SettingsPrefs.apiKeyStorageSlot(MapProviderMode.OSM))
-        assertEquals("", SettingsPrefs.getApiKey(store, MapProviderMode.OSM, decrypt))
+        SettingsStore.setMapProviderMode(store, MapProviderMode.OSM)
+        assertEquals(MapProviderMode.OSM, SettingsStore.getMapProviderMode(store))
+        assertNull(SettingsStore.apiKeyStorageSlot(MapProviderMode.OSM))
+        assertEquals("", SettingsStore.getApiKey(store, MapProviderMode.OSM, decrypt))
 
         // Attempting to store a key under OSM is a no-op
-        SettingsPrefs.setApiKey(store, MapProviderMode.OSM, "ignored", encrypt)
-        assertEquals("", SettingsPrefs.getApiKey(store, MapProviderMode.OSM, decrypt))
+        SettingsStore.setApiKey(store, MapProviderMode.OSM, "ignored", encrypt)
+        assertEquals("", SettingsStore.getApiKey(store, MapProviderMode.OSM, decrypt))
 
         // Clearing Directions key leaves Routes key intact
-        SettingsPrefs.setApiKey(store, MapProviderMode.DIRECTIONS, "   ", encrypt)
-        assertEquals("", SettingsPrefs.getApiKey(store, MapProviderMode.DIRECTIONS, decrypt))
-        assertEquals("AIzaSyRoutesKey5678", SettingsPrefs.getApiKey(store, MapProviderMode.ROUTES, decrypt))
+        SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "   ", encrypt)
+        assertEquals("", SettingsStore.getApiKey(store, MapProviderMode.DIRECTIONS, decrypt))
+        assertEquals("AIzaSyRoutesKey5678", SettingsStore.getApiKey(store, MapProviderMode.ROUTES, decrypt))
     }
 
     @Test

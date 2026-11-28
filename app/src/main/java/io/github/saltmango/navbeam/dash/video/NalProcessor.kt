@@ -1,6 +1,6 @@
 package io.github.saltmango.navbeam.dash.video
 
-import io.github.saltmango.navbeam.util.Dbg
+import io.github.saltmango.navbeam.core.AppLog
 
 /**
  * Splits Annex-B H.264 output from MediaCodec into individual NAL units and
@@ -65,7 +65,7 @@ class NalProcessor(
         if (sps.size >= 4 && (sps[0].toInt() and 0x1F) == 7) {
             val profile = sps[1].toInt() and 0xFF
             if (profile != 0x42) {
-                android.util.Log.w(TAG, "Detected non-Baseline SPS profile: 0x${profile.toString(16).uppercase()}. Triggering fallback...")
+                AppLog.w(TAG, "Detected non-Baseline SPS profile: 0x${profile.toString(16).uppercase()}. Triggering fallback...")
                 onSpsProfileMismatch()
             }
             val out = sps.copyOf()
@@ -79,22 +79,22 @@ class NalProcessor(
 
     private fun emitIdr(idr: ByteArray) {
         if (!prependSpsPpsToIdr) {
-            if (++idrCount <= 3) android.util.Log.w(TAG, "emit IDR #$idrCount (${idr.size}B standalone)")
+            if (++idrCount <= 3) AppLog.w(TAG, "emit IDR #$idrCount (${idr.size}B standalone)")
             onNal(idr, true)
             return
         }
         val s = sps; val p = pps
         if (!loggedParams && s != null && p != null) {
             loggedParams = true
-            Dbg.i(TAG) { "SPS=${s.hex()} PPS=${p.hex()}" }
+            AppLog.i(TAG) { "SPS=${s.hex()} PPS=${p.hex()}" }
         }
         if (s == null || p == null) {
-            android.util.Log.w(TAG, "IDR with no SPS/PPS cached — display may not decode")
+            AppLog.w(TAG, "IDR with no SPS/PPS cached — display may not decode")
         }
         val nal = if (s != null && p != null) {
             s + START_CODE_4 + p + START_CODE_4 + idr
         } else idr
-        if (++idrCount <= 3) android.util.Log.w(TAG, "emit IDR #$idrCount (${nal.size}B bundled)")
+        if (++idrCount <= 3) AppLog.w(TAG, "emit IDR #$idrCount (${nal.size}B bundled)")
         onNal(nal, true)
     }
 

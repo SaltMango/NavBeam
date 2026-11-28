@@ -1,12 +1,12 @@
 package io.github.saltmango.navbeam.dash.nav
 
 import android.content.Context
-import android.util.Log
-import io.github.saltmango.navbeam.data.DiagReporter
-import io.github.saltmango.navbeam.data.MapProviderMode
-import io.github.saltmango.navbeam.data.MapsKeyManager
-import io.github.saltmango.navbeam.util.AppDispatchers
-import io.github.saltmango.navbeam.util.Dbg
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.LogRedactor
+import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.core.MapsKeyManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -71,7 +71,7 @@ object Router {
             MapProviderMode.DIRECTIONS -> {
                 val apiKey = MapsKeyManager.getKey(context, MapProviderMode.DIRECTIONS)
                 if (apiKey.isBlank()) {
-                    Log.w(TAG, "Directions API key is missing")
+                    AppLog.w(TAG, "Directions API key is missing")
                     return@withContext RouteOutcome.Failure(
                         RouteError.MISSING_API_KEY,
                         "Directions API key is missing. Add it in Menu settings.",
@@ -83,7 +83,7 @@ object Router {
             MapProviderMode.ROUTES -> {
                 val apiKey = MapsKeyManager.getKey(context, MapProviderMode.ROUTES)
                 if (apiKey.isBlank()) {
-                    Log.w(TAG, "Routes API key is missing")
+                    AppLog.w(TAG, "Routes API key is missing")
                     return@withContext RouteOutcome.Failure(
                         RouteError.MISSING_API_KEY,
                         "Routes API key is missing. Add it in Menu settings.",
@@ -140,7 +140,7 @@ object Router {
         val primary = executeDirectionsRequest(buildDirectionsUrl(apiKey, from, stops, travelMode = "two_wheeler"))
         // Google Directions `two_wheeler` is only available in select countries; fall back to `driving` on ZERO_RESULTS.
         if (primary is RouteOutcome.Failure && primary.error == RouteError.ZERO_RESULTS) {
-            Log.i(TAG, "Directions two_wheeler returned ZERO_RESULTS; retrying with driving")
+            AppLog.i(TAG) { "Directions two_wheeler returned ZERO_RESULTS; retrying with driving" }
             return executeDirectionsRequest(buildDirectionsUrl(apiKey, from, stops, travelMode = "driving"))
         }
         return primary
@@ -160,8 +160,8 @@ object Router {
                 parseDirectionsOutcome(body)
             } else {
                 val err = conn.errorStream?.use { readBoundedUtf8(it, maxBytes = MAX_ERROR_RESPONSE_BYTES) }.orEmpty()
-                val redacted = DiagReporter.redact(err)
-                Log.w(TAG, "Directions API HTTP $code: $redacted")
+                val redacted = LogRedactor.redact(err)
+                AppLog.w(TAG, "Directions API HTTP $code: $redacted")
                 // Some Google error responses include JSON status/error_message even on non-2xx
                 val parsed = runCatching { parseDirectionsOutcome(err) }.getOrNull()
                 if (parsed is RouteOutcome.Failure) {
@@ -174,7 +174,7 @@ object Router {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "fetchDirections failed: ${DiagReporter.redact(e.message.orEmpty())}")
+            AppLog.w(TAG, "fetchDirections failed: ${LogRedactor.redact(e.message.orEmpty())}")
             RouteOutcome.Failure(
                 RouteError.NETWORK_ERROR,
                 "Directions request failed. Check your network connection.",
@@ -188,14 +188,14 @@ object Router {
         val root = try {
             JSONObject(json)
         } catch (e: Exception) {
-            Log.w(TAG, "parseDirections invalid JSON: ${DiagReporter.redact(e.message.orEmpty())}")
+            AppLog.w(TAG, "parseDirections invalid JSON: ${LogRedactor.redact(e.message.orEmpty())}")
             return RouteOutcome.Failure(RouteError.PARSE_ERROR, "Invalid response from Directions API.")
         }
 
         val status = root.optString("status")
-        val rawErrMsg = DiagReporter.redact(root.optString("error_message")).trim()
+        val rawErrMsg = LogRedactor.redact(root.optString("error_message")).trim()
         if (status != "OK") {
-            Log.w(TAG, "Directions API status=$status msg=$rawErrMsg")
+            AppLog.w(TAG, "Directions API status=$status msg=$rawErrMsg")
             return when (status) {
                 "ZERO_RESULTS", "NOT_FOUND" -> RouteOutcome.Failure(
                     RouteError.ZERO_RESULTS,
@@ -301,9 +301,9 @@ object Router {
 
         val finalMeters = if (totalDistMeters > 0.0) totalDistMeters else cum.last()
 
-        Dbg.d(TAG) { "Parsed Route (Directions): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
+        AppLog.d(TAG) { "Parsed Route (Directions): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
         maneuvers.forEachIndexed { index, m ->
-            Dbg.d(TAG) {
+            AppLog.d(TAG) {
                 "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode)
             }
         }
@@ -359,8 +359,8 @@ object Router {
                 parseRoutesOutcome(body)
             } else {
                 val err = conn.errorStream?.use { readBoundedUtf8(it, maxBytes = MAX_ERROR_RESPONSE_BYTES) }.orEmpty()
-                val redacted = DiagReporter.redact(err)
-                Log.w(TAG, "Routes API HTTP $code: $redacted")
+                val redacted = LogRedactor.redact(err)
+                AppLog.w(TAG, "Routes API HTTP $code: $redacted")
                 val parsed = runCatching { parseRoutesOutcome(err) }.getOrNull()
                 if (parsed is RouteOutcome.Failure && parsed.error != RouteError.ZERO_RESULTS) {
                     parsed
@@ -372,7 +372,7 @@ object Router {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "fetchRoutes failed: ${DiagReporter.redact(e.message.orEmpty())}")
+            AppLog.w(TAG, "fetchRoutes failed: ${LogRedactor.redact(e.message.orEmpty())}")
             RouteOutcome.Failure(
                 RouteError.NETWORK_ERROR,
                 "Routes request failed. Check your network connection.",
@@ -426,7 +426,7 @@ object Router {
         val root = try {
             JSONObject(json)
         } catch (e: Exception) {
-            Log.w(TAG, "parseRoutes invalid JSON: ${DiagReporter.redact(e.message.orEmpty())}")
+            AppLog.w(TAG, "parseRoutes invalid JSON: ${LogRedactor.redact(e.message.orEmpty())}")
             return RouteOutcome.Failure(RouteError.PARSE_ERROR, "Invalid response from Routes API.")
         }
 
@@ -434,8 +434,8 @@ object Router {
             val err = root.getJSONObject("error")
             val code = err.optInt("code", 0)
             val status = err.optString("status")
-            val msg = DiagReporter.redact(err.optString("message")).trim()
-            Log.w(TAG, "Routes API error: code=$code status=$status message=$msg")
+            val msg = LogRedactor.redact(err.optString("message")).trim()
+            AppLog.w(TAG, "Routes API error: code=$code status=$status message=$msg")
             val mapped = when {
                 code == 401 || code == 403 || status == "PERMISSION_DENIED" -> RouteError.REQUEST_DENIED
                 code == 429 || status == "RESOURCE_EXHAUSTED" -> RouteError.OVER_QUERY_LIMIT
@@ -450,7 +450,7 @@ object Router {
 
         val routes = root.optJSONArray("routes")
         if (routes == null || routes.length() == 0) {
-            Log.w(TAG, "Routes API returned 0 routes")
+            AppLog.w(TAG, "Routes API returned 0 routes")
             return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "No route found between these points.")
         }
         val r0 = routes.getJSONObject(0)
@@ -510,9 +510,9 @@ object Router {
 
         val finalMeters = if (totalDistMeters > 0.0) totalDistMeters else cum.last()
 
-        Dbg.d(TAG) { "Parsed Route (Routes API): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
+        AppLog.d(TAG) { "Parsed Route (Routes API): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
         maneuvers.forEachIndexed { index, m ->
-            Dbg.d(TAG) {
+            AppLog.d(TAG) {
                 "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode)
             }
         }
@@ -573,7 +573,7 @@ object Router {
         return try {
             obj.optString("seconds", "0").toDouble()
         } catch (e: NumberFormatException) {
-            Log.w(TAG, "parseDurationSeconds: ${e.message}")
+            AppLog.w(TAG, "parseDurationSeconds: ${e.message}")
             0.0
         }
     }

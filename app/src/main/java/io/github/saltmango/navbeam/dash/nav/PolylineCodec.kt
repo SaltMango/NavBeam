@@ -1,5 +1,7 @@
 package io.github.saltmango.navbeam.dash.nav
 
+import io.github.saltmango.navbeam.core.GeoPoint
+
 /** Decoder for the Google/OSRM encoded-polyline format (precision 5 by default). */
 object PolylineCodec {
     fun decode(encoded: String, precision: Int = 5): List<GeoPoint> {

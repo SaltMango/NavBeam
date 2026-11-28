@@ -1,8 +1,8 @@
 package io.github.saltmango.navbeam.dash.camera
 
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
-import io.github.saltmango.navbeam.dash.nav.NavigationLocation
-import io.github.saltmango.navbeam.dash.nav.TimeSource
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.NavigationLocation
+import io.github.saltmango.navbeam.core.TimeSource
 
 class DefaultCameraController(
     private val timeSource: TimeSource

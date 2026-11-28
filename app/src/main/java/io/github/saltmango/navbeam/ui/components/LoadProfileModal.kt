@@ -31,15 +31,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DashProfileJsonCodec
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.dash.profile.ProfileFileImporter
-import io.github.saltmango.navbeam.data.AuthPrefs
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.*
-import io.github.saltmango.navbeam.util.AppDispatchers
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import kotlinx.coroutines.launch
@@ -461,8 +461,8 @@ fun LoadProfileModal(
                         }
                         DashProfileManager.saveAndActivate(candidate)
                             .onSuccess { activated ->
-                                AuthPrefs.setOnboarded(ctx, true)
-                                AuthPrefs.setProfileSkipped(ctx, false)
+                                SettingsStore.setOnboarded(ctx, true)
+                                SettingsStore.setProfileSkipped(ctx, false)
                                 Toast.makeText(ctx, "Profile '${activated.name}' activated", Toast.LENGTH_SHORT).show()
                                 pendingImport = null
                                 importError = null

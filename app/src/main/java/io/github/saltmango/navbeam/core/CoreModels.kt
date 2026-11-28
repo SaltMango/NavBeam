@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.core
 
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -16,8 +16,8 @@ data class GeoPoint(val lat: Double, val lng: Double) {
             val dLat = Math.toRadians(b.lat - a.lat)
             val dLng = Math.toRadians(b.lng - a.lng)
             val s = sin(dLat / 2) * sin(dLat / 2) +
-                    cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) *
-                    sin(dLng / 2) * sin(dLng / 2)
+                cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) *
+                sin(dLng / 2) * sin(dLng / 2)
             return 2 * EARTH_KM * 1000.0 * atan2(sqrt(s), sqrt(1 - s))
         }
 
@@ -54,3 +54,14 @@ data class GeoPoint(val lat: Double, val lng: Double) {
         }
     }
 }
+
+/** Platform-independent GPS fix snapshot. */
+data class NavigationLocation(
+    val latitude: Double,
+    val longitude: Double,
+    val speedMps: Float,
+    val bearing: Float,
+    val accuracy: Float,
+    val timeMs: Long,
+    val elapsedRealtimeNanos: Long,
+)

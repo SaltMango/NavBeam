@@ -1,6 +1,6 @@
 package io.github.saltmango.navbeam.dash
 
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.dash.nav.Maneuver
 import io.github.saltmango.navbeam.dash.nav.ManeuverType
 import io.github.saltmango.navbeam.dash.profile.BurstItem

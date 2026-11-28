@@ -1,7 +1,7 @@
 package io.github.saltmango.navbeam.dash.mode
 
 import io.github.saltmango.navbeam.dash.map.MotionProfile
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 import kotlinx.coroutines.CoroutineScope
 
 interface NavigationModeController {

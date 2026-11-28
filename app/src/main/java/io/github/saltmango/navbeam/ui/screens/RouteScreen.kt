@@ -40,9 +40,10 @@ import io.github.saltmango.navbeam.dash.map.PrefetchProgress
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
+import io.github.saltmango.navbeam.core.MapsKeyManager
+import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
-import io.github.saltmango.navbeam.data.SettingsPrefs
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.BottomSheetDefaults
@@ -108,13 +109,13 @@ fun RouteScreen(
         scaffoldState.bottomSheetState.expand()
     }
     
-    var keepAwake by remember { mutableStateOf(SettingsPrefs.getKeepAwake(ctx)) }
-    var mapMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(ctx)) }
-    var hasMapsKey by remember { mutableStateOf(io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(ctx)) }
+    var keepAwake by remember { mutableStateOf(SettingsStore.getKeepAwake(ctx)) }
+    var mapMode by remember { mutableStateOf(SettingsStore.getMapProviderMode(ctx)) }
+    var hasMapsKey by remember { mutableStateOf(MapsKeyManager.hasRequiredKey(ctx)) }
 
-    var routeColorName by remember { mutableStateOf(SettingsPrefs.getRouteColor(ctx)) }
-    var customRouteColorHex by remember { mutableStateOf(SettingsPrefs.getCustomRouteColorHex(ctx)) }
-    var routeLineWidth by remember { mutableStateOf(SettingsPrefs.getRouteLineWidth(ctx)) }
+    var routeColorName by remember { mutableStateOf(SettingsStore.getRouteColor(ctx)) }
+    var customRouteColorHex by remember { mutableStateOf(SettingsStore.getCustomRouteColorHex(ctx)) }
+    var routeLineWidth by remember { mutableStateOf(SettingsStore.getRouteLineWidth(ctx)) }
     var showColorPickerDialog by remember { mutableStateOf(false) }
 
     val currentRouteColor = remember(routeColorName, customRouteColorHex) {
@@ -137,17 +138,17 @@ fun RouteScreen(
     }
 
     LaunchedEffect(Unit) {
-        keepAwake = SettingsPrefs.getKeepAwake(ctx)
-        mapMode = SettingsPrefs.getMapProviderMode(ctx)
-        hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(ctx)
+        keepAwake = SettingsStore.getKeepAwake(ctx)
+        mapMode = SettingsStore.getMapProviderMode(ctx)
+        hasMapsKey = MapsKeyManager.hasRequiredKey(ctx)
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                mapMode = SettingsPrefs.getMapProviderMode(ctx)
-                hasMapsKey = io.github.saltmango.navbeam.data.MapsKeyManager.hasRequiredKey(ctx)
+                mapMode = SettingsStore.getMapProviderMode(ctx)
+                hasMapsKey = MapsKeyManager.hasRequiredKey(ctx)
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -1321,7 +1322,7 @@ fun RouteScreen(
                                                 showColorPickerDialog = true
                                             } else {
                                                 routeColorName = name
-                                                SettingsPrefs.setRouteColor(ctx, name)
+                                                SettingsStore.setRouteColor(ctx, name)
                                             }
                                         }
                                 ) {
@@ -1378,7 +1379,7 @@ fun RouteScreen(
                             value = routeLineWidth,
                             onValueChange = { width ->
                                 routeLineWidth = width
-                                SettingsPrefs.setRouteLineWidth(ctx, width)
+                                SettingsStore.setRouteLineWidth(ctx, width)
                             },
                             valueRange = 4f..20f,
                             steps = 15,
@@ -1402,7 +1403,7 @@ fun RouteScreen(
                         .clickable {
                             val newVal = !keepAwake
                             keepAwake = newVal
-                            SettingsPrefs.setKeepAwake(ctx, newVal)
+                            SettingsStore.setKeepAwake(ctx, newVal)
                         }
                         .padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1424,7 +1425,7 @@ fun RouteScreen(
                     }
                     NavBeamToggle(on = keepAwake, onChange = {
                         keepAwake = it
-                        SettingsPrefs.setKeepAwake(ctx, it)
+                        SettingsStore.setKeepAwake(ctx, it)
                     })
                 }
             }
@@ -1564,9 +1565,9 @@ fun RouteScreen(
                 initialColorHex = customRouteColorHex,
                 onSave = { newColor ->
                     customRouteColorHex = newColor
-                    SettingsPrefs.setCustomRouteColorHex(ctx, newColor)
+                    SettingsStore.setCustomRouteColorHex(ctx, newColor)
                     routeColorName = "Custom"
-                    SettingsPrefs.setRouteColor(ctx, "Custom")
+                    SettingsStore.setRouteColor(ctx, "Custom")
                     showColorPickerDialog = false
                 },
                 onDismiss = {

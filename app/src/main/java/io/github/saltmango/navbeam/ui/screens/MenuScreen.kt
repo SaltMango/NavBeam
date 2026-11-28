@@ -30,13 +30,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.core.MapsKeyManager
+import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.nav.VoiceMode
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
 import io.github.saltmango.navbeam.data.DiagReporter
-import io.github.saltmango.navbeam.data.MapProviderMode
-import io.github.saltmango.navbeam.data.MapsKeyManager
 import io.github.saltmango.navbeam.data.RideDiagnostics
-import io.github.saltmango.navbeam.data.SettingsPrefs
 import io.github.saltmango.navbeam.data.UpdateChecker
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -62,34 +62,34 @@ fun MenuScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var autoConnect by remember { mutableStateOf(SettingsPrefs.getAutoConnect(ctx)) }
-    var screenOff by remember { mutableStateOf(SettingsPrefs.getScreenOff(ctx)) }
-    var keepAwake by remember { mutableStateOf(SettingsPrefs.getKeepAwake(ctx)) }
-    var joystickCallAnswer by remember { mutableStateOf(SettingsPrefs.getJoystickCallAnswerEnabled(ctx)) }
-    var units by remember { mutableStateOf(SettingsPrefs.getUnits(ctx)) }
+    var autoConnect by remember { mutableStateOf(SettingsStore.getAutoConnect(ctx)) }
+    var screenOff by remember { mutableStateOf(SettingsStore.getScreenOff(ctx)) }
+    var keepAwake by remember { mutableStateOf(SettingsStore.getKeepAwake(ctx)) }
+    var joystickCallAnswer by remember { mutableStateOf(SettingsStore.getJoystickCallAnswerEnabled(ctx)) }
+    var units by remember { mutableStateOf(SettingsStore.getUnits(ctx)) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showNavModeDialog by remember { mutableStateOf(false) }
     var showCustomConfigDialog by remember { mutableStateOf(false) }
-    var bikeName by remember { mutableStateOf(SettingsPrefs.getBikeName(ctx).ifBlank { "My Bike" }) }
+    var bikeName by remember { mutableStateOf(SettingsStore.getBikeName(ctx).ifBlank { "My Bike" }) }
     var showBikeNameDialog by remember { mutableStateOf(false) }
 
     val activeProfile by DashProfileManager.activeProfile.collectAsState()
 
-    var mapProviderMode by remember { mutableStateOf(SettingsPrefs.getMapProviderMode(ctx)) }
-    var directionsApiKey by remember { mutableStateOf(SettingsPrefs.getApiKey(ctx, MapProviderMode.DIRECTIONS)) }
-    var routesApiKey by remember { mutableStateOf(SettingsPrefs.getApiKey(ctx, MapProviderMode.ROUTES)) }
+    var mapProviderMode by remember { mutableStateOf(SettingsStore.getMapProviderMode(ctx)) }
+    var directionsApiKey by remember { mutableStateOf(SettingsStore.getApiKey(ctx, MapProviderMode.DIRECTIONS)) }
+    var routesApiKey by remember { mutableStateOf(SettingsStore.getApiKey(ctx, MapProviderMode.ROUTES)) }
     var editingKeyMode by remember { mutableStateOf<MapProviderMode?>(null) }
     var apiKeyValue by remember { mutableStateOf(TextFieldValue("")) }
     var showOsmInfoDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        autoConnect = SettingsPrefs.getAutoConnect(ctx)
-        screenOff = SettingsPrefs.getScreenOff(ctx)
-        keepAwake = SettingsPrefs.getKeepAwake(ctx)
-        units = SettingsPrefs.getUnits(ctx)
-        mapProviderMode = SettingsPrefs.getMapProviderMode(ctx)
-        directionsApiKey = SettingsPrefs.getApiKey(ctx, MapProviderMode.DIRECTIONS)
-        routesApiKey = SettingsPrefs.getApiKey(ctx, MapProviderMode.ROUTES)
+        autoConnect = SettingsStore.getAutoConnect(ctx)
+        screenOff = SettingsStore.getScreenOff(ctx)
+        keepAwake = SettingsStore.getKeepAwake(ctx)
+        units = SettingsStore.getUnits(ctx)
+        mapProviderMode = SettingsStore.getMapProviderMode(ctx)
+        directionsApiKey = SettingsStore.getApiKey(ctx, MapProviderMode.DIRECTIONS)
+        routesApiKey = SettingsStore.getApiKey(ctx, MapProviderMode.ROUTES)
     }
 
     val voiceManager = remember { io.github.saltmango.navbeam.dash.nav.VoiceManager.get(ctx) }
@@ -169,7 +169,7 @@ fun MenuScreen(
                 trailingContent = {
                     NavBeamToggle(autoConnect) {
                         autoConnect = it
-                        SettingsPrefs.setAutoConnect(ctx, it)
+                        SettingsStore.setAutoConnect(ctx, it)
                     }
                 },
             )
@@ -239,7 +239,7 @@ fun MenuScreen(
                     onSelect = { selected ->
                         val nextMode = MapProviderMode.fromShortName(selected)
                         mapProviderMode = nextMode
-                        SettingsPrefs.setMapProviderMode(ctx, nextMode)
+                        SettingsStore.setMapProviderMode(ctx, nextMode)
                         MapsKeyManager.applyKey(ctx)
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -355,7 +355,7 @@ fun MenuScreen(
                 trailingContent = {
                     NavBeamToggle(screenOff) {
                         screenOff = it
-                        SettingsPrefs.setScreenOff(ctx, it)
+                        SettingsStore.setScreenOff(ctx, it)
                     }
                 },
             )
@@ -367,7 +367,7 @@ fun MenuScreen(
                 trailingContent = {
                     NavBeamToggle(keepAwake) {
                         keepAwake = it
-                        SettingsPrefs.setKeepAwake(ctx, it)
+                        SettingsStore.setKeepAwake(ctx, it)
                     }
                 },
             )
@@ -422,7 +422,7 @@ fun MenuScreen(
                 trailingContent = {
                     NavBeamToggle(joystickCallAnswer) { enabled ->
                         joystickCallAnswer = enabled
-                        SettingsPrefs.setJoystickCallAnswerEnabled(ctx, enabled)
+                        SettingsStore.setJoystickCallAnswerEnabled(ctx, enabled)
                         if (enabled && !callAnswerGranted) {
                             callPermLauncher.launch(android.Manifest.permission.ANSWER_PHONE_CALLS)
                         }
@@ -484,7 +484,7 @@ fun MenuScreen(
                 selected = units,
                 onSelect = {
                     units = it
-                    SettingsPrefs.setUnits(ctx, it)
+                    SettingsStore.setUnits(ctx, it)
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -628,14 +628,14 @@ fun MenuScreen(
     }
 
     if (showBikeNameDialog) {
-        var bikeNameValue by remember { mutableStateOf(TextFieldValue(SettingsPrefs.getBikeName(ctx).ifBlank { "My Bike" })) }
+        var bikeNameValue by remember { mutableStateOf(TextFieldValue(SettingsStore.getBikeName(ctx).ifBlank { "My Bike" })) }
         AlertDialog(
             onDismissRequest = { showBikeNameDialog = false },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val trimmed = bikeNameValue.text.trim().ifBlank { "My Bike" }
-                        SettingsPrefs.setBikeName(ctx, trimmed)
+                        SettingsStore.setBikeName(ctx, trimmed)
                         bikeName = trimmed
                         showBikeNameDialog = false
                     },
@@ -669,7 +669,7 @@ fun MenuScreen(
                 TextButton(
                     onClick = {
                         val trimmed = apiKeyValue.text.trim()
-                        SettingsPrefs.setApiKey(ctx, activeEditMode, trimmed)
+                        SettingsStore.setApiKey(ctx, activeEditMode, trimmed)
                         when (activeEditMode) {
                             MapProviderMode.DIRECTIONS -> directionsApiKey = trimmed
                             MapProviderMode.ROUTES -> routesApiKey = trimmed
@@ -729,7 +729,7 @@ fun MenuScreen(
                 TextButton(
                     onClick = {
                         mapProviderMode = MapProviderMode.DIRECTIONS
-                        SettingsPrefs.setMapProviderMode(ctx, MapProviderMode.DIRECTIONS)
+                        SettingsStore.setMapProviderMode(ctx, MapProviderMode.DIRECTIONS)
                         MapsKeyManager.applyKey(ctx)
                         showOsmInfoDialog = false
                     },

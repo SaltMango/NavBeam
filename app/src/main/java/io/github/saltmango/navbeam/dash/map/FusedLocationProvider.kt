@@ -12,7 +12,7 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.channels.awaitClose
-import io.github.saltmango.navbeam.util.Dbg
+import io.github.saltmango.navbeam.core.AppLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
@@ -91,7 +91,7 @@ class FusedLocationProvider(context: Context) : LocationProvider {
         val cb = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 result.lastLocation?.let {
-                    Dbg.i("Location") { "GPS update: $it" }
+                    AppLog.i("Location") { "GPS update: $it" }
                     trySend(it)
                 }
             }

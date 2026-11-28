@@ -28,7 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.saltmango.navbeam.dash.nav.GeoPoint
+import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.dash.nav.PolylineCodec
 import io.github.saltmango.navbeam.data.Ride
 import io.github.saltmango.navbeam.ui.NavBeamIcons

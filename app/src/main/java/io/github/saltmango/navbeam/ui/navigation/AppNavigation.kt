@@ -41,9 +41,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
 import io.github.saltmango.navbeam.data.DiagReporter
 import io.github.saltmango.navbeam.data.RideDiagnostics
+import io.github.saltmango.navbeam.diagnostics.Telemetry
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,7 +91,7 @@ fun AppNavigation(
 
     // Analytics screen_view per destination
     LaunchedEffect(currentRoute) {
-        currentRoute?.let { io.github.saltmango.navbeam.util.Telemetry.logScreen(it) }
+        currentRoute?.let { Telemetry.logScreen(it) }
     }
 
     fun navigateTab(route: String) {
@@ -102,8 +104,8 @@ fun AppNavigation(
 
     val startDest = remember {
         when {
-            !io.github.saltmango.navbeam.data.AuthPrefs.isOnboarded(ctx) -> Screen.Login.route
-            !DashProfileManager.hasProfile() && !io.github.saltmango.navbeam.data.AuthPrefs.isProfileSkipped(ctx) ->
+            !SettingsStore.isOnboarded(ctx) -> Screen.Login.route
+            !DashProfileManager.hasProfile() && !SettingsStore.isProfileSkipped(ctx) ->
                 Screen.ProfileSetup.route
             else -> Screen.Home.route
         }
@@ -236,13 +238,13 @@ fun AppNavigation(
 
                     composable(Screen.ProfileSetup.route) {
                         val prevRoute = navController.previousBackStackEntry?.destination?.route
-                        val isFromApp = io.github.saltmango.navbeam.data.AuthPrefs.isOnboarded(ctx) &&
+                        val isFromApp = SettingsStore.isOnboarded(ctx) &&
                             prevRoute != null &&
                             prevRoute != Screen.Login.route
                         ProfileSetupScreen(
                             onComplete = {
-                                io.github.saltmango.navbeam.data.AuthPrefs.setOnboarded(ctx, true)
-                                io.github.saltmango.navbeam.data.AuthPrefs.setProfileSkipped(ctx, false)
+                                SettingsStore.setOnboarded(ctx, true)
+                                SettingsStore.setProfileSkipped(ctx, false)
                                 navController.navigate(Screen.Home.route) {
                                     popUpTo(0) { inclusive = true }
                                 }
@@ -252,8 +254,8 @@ fun AppNavigation(
                             } else null,
                             onSkip = if (!isFromApp) {
                                 {
-                                    io.github.saltmango.navbeam.data.AuthPrefs.setOnboarded(ctx, true)
-                                    io.github.saltmango.navbeam.data.AuthPrefs.setProfileSkipped(ctx, true)
+                                    SettingsStore.setOnboarded(ctx, true)
+                                    SettingsStore.setProfileSkipped(ctx, true)
                                     navController.navigate(Screen.Home.route) {
                                         popUpTo(0) { inclusive = true }
                                     }

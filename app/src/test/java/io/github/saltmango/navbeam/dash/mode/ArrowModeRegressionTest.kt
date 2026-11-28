@@ -1,5 +1,8 @@
 package io.github.saltmango.navbeam.dash.mode
 
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.NavigationLocation
+import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.DashSession
 import io.github.saltmango.navbeam.dash.DashState
 import io.github.saltmango.navbeam.dash.nav.*

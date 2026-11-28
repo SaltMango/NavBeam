@@ -4,18 +4,20 @@ import android.app.Application
 import android.content.ComponentName
 import android.os.Build
 import android.service.notification.NotificationListenerService
+import io.github.saltmango.navbeam.core.AndroidAppLogger
+import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.data.MapsKeyManager
 import io.github.saltmango.navbeam.data.RideDiagnostics
+import io.github.saltmango.navbeam.diagnostics.BuildId
+import io.github.saltmango.navbeam.diagnostics.CrashGuard
+import io.github.saltmango.navbeam.diagnostics.ExitInfoCollector
 import io.github.saltmango.navbeam.media.MediaInfoProvider
 import io.github.saltmango.navbeam.media.NavBeamNotificationListener
-import io.github.saltmango.navbeam.util.BuildId
-import io.github.saltmango.navbeam.util.CrashGuard
-import io.github.saltmango.navbeam.util.ExitInfoCollector
 
 class NavBeamApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        AndroidAppLogger.install(onDiag = RideDiagnostics::log)
         // Initialize Dash hardware & protocol profiles
         DashProfileManager.init(this)
         // Initialize Maps & Places via MapsKeyManager

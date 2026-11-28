@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.dash.nav
 
-import android.util.Log
+import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.GeoPoint
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -45,7 +46,7 @@ object RouteJsonCodec {
 
             root.toString()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to serialize route to JSON", e)
+            AppLog.e(TAG, "Failed to serialize route to JSON", e)
             ""
         }
     }
@@ -114,7 +115,7 @@ object RouteJsonCodec {
                 cumulative = cum
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to parse saved route JSON", e)
+            AppLog.e(TAG, "Failed to parse saved route JSON", e)
             null
         }
     }

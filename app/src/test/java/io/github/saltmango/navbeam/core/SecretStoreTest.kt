@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.util
+package io.github.saltmango.navbeam.core
 
 import org.junit.Assert.*
 import org.junit.Test
