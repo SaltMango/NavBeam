@@ -11,11 +11,12 @@ import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
 import io.github.saltmango.navbeam.ui.navigation.AppNavigation
 import io.github.saltmango.navbeam.viewmodel.AppViewModel
+import io.github.saltmango.navbeam.viewmodel.NavBeamViewModelFactory
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 
 class MainActivity : ComponentActivity() {
-    private val appViewModel: AppViewModel by viewModels()
-    private val routeViewModel: RouteViewModel by viewModels()
+    private val appViewModel: AppViewModel by viewModels { NavBeamViewModelFactory }
+    private val routeViewModel: RouteViewModel by viewModels { NavBeamViewModelFactory }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -1,15 +1,16 @@
 package io.github.saltmango.navbeam.dash.render
 
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.DashSession
 import io.github.saltmango.navbeam.dash.DashState
-import io.github.saltmango.navbeam.dash.nav.CompiledRoute
-import io.github.saltmango.navbeam.dash.nav.DefaultNavigationEngine
-import io.github.saltmango.navbeam.dash.nav.Destination
-import io.github.saltmango.navbeam.dash.nav.Maneuver
-import io.github.saltmango.navbeam.dash.nav.ManeuverType
+import io.github.saltmango.navbeam.nav.engine.CompiledRoute
+import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
+import io.github.saltmango.navbeam.nav.engine.Destination
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.dash.profile.DisplayConfig

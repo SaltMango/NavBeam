@@ -55,6 +55,8 @@ import io.github.saltmango.navbeam.viewmodel.AppViewModel
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.IncomingProfileImportState
+import io.github.saltmango.navbeam.viewmodel.NavBeamViewModelFactory
+import io.github.saltmango.navbeam.viewmodel.RoutePrefetchCommand
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 import io.github.saltmango.navbeam.viewmodel.RidesViewModel
 
@@ -78,10 +80,10 @@ private val bottomTabs = listOf(
 
 @Composable
 fun AppNavigation(
-    appViewModel: AppViewModel = viewModel(),
-    dashViewModel: DashViewModel = viewModel(),
-    routeViewModel: RouteViewModel = viewModel(),
-    ridesViewModel: RidesViewModel = viewModel(),
+    appViewModel: AppViewModel = viewModel(factory = NavBeamViewModelFactory),
+    dashViewModel: DashViewModel = viewModel(factory = NavBeamViewModelFactory),
+    routeViewModel: RouteViewModel = viewModel(factory = NavBeamViewModelFactory),
+    ridesViewModel: RidesViewModel = viewModel(factory = NavBeamViewModelFactory),
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -133,6 +135,21 @@ fun AppNavigation(
     LaunchedEffect(routeState.destination?.lat, routeState.destination?.lng) {
         val d = routeState.destination
         if (d != null) dashViewModel.prefetchTiles(d.lat, d.lng)
+    }
+
+    // Forward decoupled offline route prefetch/load commands from RouteViewModel to DashViewModel
+    LaunchedEffect(routeViewModel, dashViewModel) {
+        routeViewModel.prefetchCommands.collect { cmd ->
+            when (cmd) {
+                is RoutePrefetchCommand.PrefetchCorridors -> {
+                    cmd.geometries.forEach { dashViewModel.prefetchRoute(it) }
+                }
+                is RoutePrefetchCommand.SetDestinationAndPrefetch -> {
+                    dashViewModel.setDestination(name = cmd.name, lat = cmd.lat, lng = cmd.lng)
+                    dashViewModel.prefetchRoute(cmd.geometry)
+                }
+            }
+        }
     }
 
     // Auto-navigate to Route when a Maps share arrives
@@ -336,6 +353,7 @@ fun AppNavigation(
 
                     composable(Screen.Rides.route) {
                         RidesScreen(
+                            ridesViewModel = ridesViewModel,
                             onBack = { navController.popBackStack() },
                         )
                     }

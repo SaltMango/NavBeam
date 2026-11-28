@@ -2,7 +2,7 @@ package io.github.saltmango.navbeam.dash
 
 import android.util.Log
 import io.github.saltmango.navbeam.core.AppLog
-import io.github.saltmango.navbeam.dash.nav.NavigationState
+import io.github.saltmango.navbeam.nav.engine.NavigationState
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.dash.profile.TlvSpec

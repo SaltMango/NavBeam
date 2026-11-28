@@ -1,8 +1,8 @@
 package io.github.saltmango.navbeam.dash.protocol
 
-import io.github.saltmango.navbeam.dash.nav.Maneuver
-import io.github.saltmango.navbeam.dash.nav.ManeuverType
 import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
 
 /**
  * Pure-Kotlin mapper from domain navigation [Maneuver]s to hardware glyph codes defined

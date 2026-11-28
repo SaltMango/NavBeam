@@ -1,7 +1,7 @@
-package io.github.saltmango.navbeam.dash.map
+package io.github.saltmango.navbeam.nav.location
 
 import android.location.Location
-import io.github.saltmango.navbeam.dash.render.MotionProfile
+import io.github.saltmango.navbeam.core.MotionProfile
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
  *
  * Two implementations exist:
  *   • [FusedLocationProvider]   — Google Play Services (preferred)
- *   • [DefaultLocationProvider] — platform LocationManager fallback
+ *   • [AndroidLocationProvider] — platform LocationManager fallback
  *
  * The active provider is selected once in [LocationTracker] based on
  * Play Services availability and never swapped at runtime.
@@ -25,12 +25,10 @@ interface LocationProvider {
     fun stop()
 
     /**
-     * Switch to the pre-configured [LocationRequest] for [profile].
+     * Switch to the pre-configured request parameters for [profile].
      *
      * Implementations MUST be idempotent: if [profile] == currentProfile,
      * return immediately without re-registering the listener.
-     * This is the ONLY path that changes the underlying request parameters;
-     * no raw interval/accuracy values are ever passed in.
      */
     fun setProfile(profile: MotionProfile)
 }

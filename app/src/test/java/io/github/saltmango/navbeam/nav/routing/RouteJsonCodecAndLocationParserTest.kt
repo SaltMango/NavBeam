@@ -1,7 +1,6 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.nav.routing
 
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.nav.routing.LocationParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -100,7 +99,6 @@ class RouteJsonCodecAndLocationParserTest {
         )
         assertNull(LocationParser.extractCoords("@91.5000,77.5946"))
 
-        // Coordinates past MAX_INPUT_CHARS should not be scanned
         val pad = "a".repeat(LocationParser.MAX_INPUT_CHARS + 50)
         assertNull(LocationParser.extractCoords("$pad@12.9716,77.5946"))
     }

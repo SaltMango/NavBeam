@@ -4,6 +4,7 @@ import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

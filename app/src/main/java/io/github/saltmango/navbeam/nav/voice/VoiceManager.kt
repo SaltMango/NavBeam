@@ -1,10 +1,13 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.nav.voice
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.speech.tts.TextToSpeech
-import android.util.Log
+import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
@@ -12,16 +15,10 @@ import java.util.Locale
 enum class VoiceMode { OFF, TONE, FULL }
 
 /**
- * Turn-by-turn voice guidance. We own this layer (AGENTS.md feature 2), so it's a plain
- * per-trip setting: OFF (silent), TONE (a beep before each turn), or FULL (spoken
- * directions). Singleton so the RouteScreen toggle and the nav loop in [DashViewModel]
- * share one engine + persisted mode.
- *
- * Announcements run through [maybeAnnounce]: as the rider approaches a maneuver it fires
- * once at a FAR range ("in 400 m, turn left onto X") and once NEAR it ("turn left now"),
- * de-duped per maneuver so it never nags.
+ * Turn-by-turn voice guidance controller (OFF, TONE beep, or FULL spoken TTS).
+ * Routes audio through `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` so prompts reach connected Bluetooth helmets.
  */
-class VoiceManager private constructor(context: Context) {
+class VoiceManager(context: Context) {
 
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("voice", Context.MODE_PRIVATE)
@@ -35,11 +32,13 @@ class VoiceManager private constructor(context: Context) {
     fun setMode(m: VoiceMode) {
         prefs.edit().putString(KEY_MODE, m.name).apply()
         _mode.value = m
-        if (m == VoiceMode.OFF) tts?.stop()
-        else if (m == VoiceMode.FULL) ensureTts()  // warm up so the first turn isn't silent
+        if (m == VoiceMode.OFF) {
+            tts?.stop()
+        } else if (m == VoiceMode.FULL) {
+            ensureTts()
+        }
     }
 
-    // ── TTS engine (lazy; created only when FULL is actually used) ──────────────
     @Volatile private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
     private var tone: ToneGenerator? = null
@@ -50,16 +49,15 @@ class VoiceManager private constructor(context: Context) {
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
                 tts?.language = Locale.getDefault()
-                // Without explicit attributes the nav voice can land on the earpiece/phone speaker
-                // instead of the connected BT helmet. NAVIGATION_GUIDANCE routes to the active media
-                // output (BT A2DP / speaker) and ducks music while speaking — exactly what we want.
                 tts?.setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-            } else Log.w(TAG, "TextToSpeech init failed: $status")
+            } else {
+                AppLog.w(TAG, "TextToSpeech init failed: $status")
+            }
         }
     }
 
@@ -67,14 +65,10 @@ class VoiceManager private constructor(context: Context) {
         runCatching {
             if (tone == null) tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
             tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 180)
-        }.onFailure { Log.w(TAG, "playTone failed: ${it.message}") }
+        }.onFailure { AppLog.w(TAG, "playTone failed: ${it.message}") }
     }
 
-    /**
-     * One-off spoken status alert (e.g. "Dash disconnected") — distinct from turn guidance. Speaks
-     * a real phrase even in TONE mode (a status alert needs words), routed to BT via the TTS audio
-     * attributes; stays silent only when voice is fully OFF.
-     */
+    /** One-off spoken status alert (e.g. "Dash disconnected") even in TONE mode; silent when OFF. */
     fun alert(text: String) {
         if (_mode.value == VoiceMode.OFF) return
         speak(text)
@@ -83,23 +77,17 @@ class VoiceManager private constructor(context: Context) {
     private fun speak(text: String) {
         ensureTts()
         if (ttsReady) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, text.hashCode().toString())
-        else playTone() // engine not ready yet → at least beep
+        else playTone()
     }
 
-    // ── Announcement scheduling ────────────────────────────────────────────────
-    private var lastManeuverKey = -1.0   // cumulativeMeters of the maneuver we're tracking
+    private var lastManeuverKey = -1.0
     private var farDone = false
     private var nearDone = false
     private var arrived = false
 
-    /**
-     * Call every nav tick. [maneuver] is the upcoming turn (null = none), [distanceM] the
-     * distance to it, [remainingM] distance to the destination.
-     */
     fun maybeAnnounce(maneuver: Maneuver?, distanceM: Double, remainingM: Double) {
         if (_mode.value == VoiceMode.OFF) return
 
-        // Arrival (announced once).
         if (remainingM in 0.0..ARRIVE_M && !arrived) {
             arrived = true
             if (_mode.value == VoiceMode.FULL) speak("You have arrived at your destination") else playTone()
@@ -108,14 +96,15 @@ class VoiceManager private constructor(context: Context) {
         if (remainingM > ARRIVE_M) arrived = false
 
         if (maneuver == null) return
-        // New maneuver → reset the per-turn de-dupe flags.
         if (maneuver.cumulativeMeters != lastManeuverKey) {
             lastManeuverKey = maneuver.cumulativeMeters
-            farDone = false; nearDone = false
+            farDone = false
+            nearDone = false
         }
         when {
             distanceM < NEAR_M && !nearDone -> {
-                nearDone = true; farDone = true
+                nearDone = true
+                farDone = true
                 if (_mode.value == VoiceMode.FULL) speak("Now, ${turnPhrase(maneuver)}") else playTone()
             }
             distanceM in NEAR_M..FAR_M && !farDone -> {
@@ -125,33 +114,39 @@ class VoiceManager private constructor(context: Context) {
         }
     }
 
-    /** Reset trip state when nav starts/stops so the next route announces cleanly. */
-    fun resetTrip() { lastManeuverKey = -1.0; farDone = false; nearDone = false; arrived = false }
+    fun resetTrip() {
+        lastManeuverKey = -1.0
+        farDone = false
+        nearDone = false
+        arrived = false
+    }
 
     fun shutdown() {
         runCatching { tts?.stop(); tts?.shutdown() }
-        tts = null; ttsReady = false
-        runCatching { tone?.release() }; tone = null
+        tts = null
+        ttsReady = false
+        runCatching { tone?.release() }
+        tone = null
     }
 
     private fun turnPhrase(m: Maneuver): String = when (m.type) {
-        ManeuverType.TURN_LEFT    -> "turn left"
-        ManeuverType.TURN_RIGHT   -> "turn right"
-        ManeuverType.SLIGHT_LEFT  -> "keep left"
+        ManeuverType.TURN_LEFT -> "turn left"
+        ManeuverType.TURN_RIGHT -> "turn right"
+        ManeuverType.SLIGHT_LEFT -> "keep left"
         ManeuverType.SLIGHT_RIGHT -> "keep right"
-        ManeuverType.SHARP_LEFT   -> "sharp left"
-        ManeuverType.SHARP_RIGHT  -> "sharp right"
-        ManeuverType.UTURN        -> "make a U-turn"
-        ManeuverType.ROUNDABOUT   -> "enter the roundabout"
-        ManeuverType.ARRIVE       -> "you have arrived"
-        else                      -> "continue straight"
+        ManeuverType.SHARP_LEFT -> "sharp left"
+        ManeuverType.SHARP_RIGHT -> "sharp right"
+        ManeuverType.UTURN -> "make a U-turn"
+        ManeuverType.ROUNDABOUT -> "enter the roundabout"
+        ManeuverType.ARRIVE -> "you have arrived"
+        else -> "continue straight"
     }
 
     private fun roundDist(m: Double): String = when {
         m >= 1000 -> "%.1f kilometers".format(m / 1000.0)
-        m >= 500  -> "500 meters"
-        m >= 200  -> "200 meters"
-        else      -> "${(m / 50).toInt() * 50} meters"
+        m >= 500 -> "500 meters"
+        m >= 200 -> "200 meters"
+        else -> "${(m / 50).toInt() * 50} meters"
     }
 
     companion object {

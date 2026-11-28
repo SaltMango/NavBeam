@@ -27,9 +27,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.dash.nav.PolylineCodec
+import io.github.saltmango.navbeam.nav.routing.PolylineCodec
 import io.github.saltmango.navbeam.rides.Ride
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -41,8 +40,8 @@ import java.util.Locale
 
 @Composable
 fun RidesScreen(
+    ridesViewModel: RidesViewModel,
     onBack: () -> Unit,
-    ridesViewModel: RidesViewModel = viewModel(),
 ) {
     val rides by ridesViewModel.rides.collectAsState()
     val colors = NavBeamTheme.colors

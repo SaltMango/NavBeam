@@ -1,9 +1,14 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.nav.engine
 
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
-import org.junit.Assert.*
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavigationEngineTest {
@@ -23,10 +28,10 @@ class NavigationEngineTest {
             GeoPoint(0.0, 0.0),
             GeoPoint(0.0, 0.001),
             GeoPoint(0.0, 0.002),
-            GeoPoint(0.0, 0.003)
+            GeoPoint(0.0, 0.003),
         )
         val cumulative = doubleArrayOf(0.0, 111.0, 222.0, 333.0)
-        
+
         val maneuvers = listOf(
             Maneuver(ManeuverType.CONTINUE, "Go straight", GeoPoint(0.0, 0.002), 222.0)
         )
@@ -36,13 +41,13 @@ class NavigationEngineTest {
             maneuvers = maneuvers,
             totalMeters = 333.0,
             totalSeconds = 60.0,
-            cumulative = cumulative
+            cumulative = cumulative,
         )
 
         engine.setDestination(Destination("Home", 0.0, 0.003))
         engine.setRoute(route)
 
-        var state = engine.currentState()
+        val state = engine.currentState()
         assertEquals(333.0, state.progress.remainingDistance ?: 0.0, 0.5)
 
         val loc1 = NavigationLocation(
@@ -52,7 +57,7 @@ class NavigationEngineTest {
             bearing = 90f,
             accuracy = 5f,
             timeMs = 1000L,
-            elapsedRealtimeNanos = 1_000_000_000L
+            elapsedRealtimeNanos = 1_000_000_000L,
         )
 
         var result = engine.onLocation(loc1)
@@ -66,7 +71,7 @@ class NavigationEngineTest {
             bearing = 90f,
             accuracy = 5f,
             timeMs = 6000L,
-            elapsedRealtimeNanos = 6_000_000_000L
+            elapsedRealtimeNanos = 6_000_000_000L,
         )
         timeSource.timeMs = 6000L
 
@@ -90,7 +95,7 @@ class NavigationEngineTest {
             maneuvers = emptyList(),
             totalMeters = 111.0,
             totalSeconds = 20.0,
-            cumulative = cumulative
+            cumulative = cumulative,
         )
 
         val dest = Destination("Office", 0.0, 0.001)
@@ -104,7 +109,7 @@ class NavigationEngineTest {
             bearing = 0f,
             accuracy = 5f,
             timeMs = 10000L,
-            elapsedRealtimeNanos = 10_000_000_000L
+            elapsedRealtimeNanos = 10_000_000_000L,
         )
         timeSource.timeMs = 10000L
         var result = engine.onLocation(offLoc1)
@@ -118,12 +123,12 @@ class NavigationEngineTest {
             bearing = 0f,
             accuracy = 5f,
             timeMs = 13000L,
-            elapsedRealtimeNanos = 13_000_000_000L
+            elapsedRealtimeNanos = 13_000_000_000L,
         )
         timeSource.timeMs = 13000L
         result = engine.onLocation(offLoc2)
         assertTrue(result.state.progress.offRoute)
-        
+
         assertNotNull(result.event)
         assertTrue(result.event is NavigationEvent.RequestReroute)
         val rr = result.event as NavigationEvent.RequestReroute

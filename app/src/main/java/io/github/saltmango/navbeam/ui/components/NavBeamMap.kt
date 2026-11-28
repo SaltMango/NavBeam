@@ -34,7 +34,7 @@ fun NavBeamMap(
     riderLat: Double?,
     riderLng: Double?,
     dest: Pair<Double, Double>?,
-    stops: List<io.github.saltmango.navbeam.data.SharedLocation> = emptyList(),
+    stops: List<io.github.saltmango.navbeam.nav.routing.SharedLocation> = emptyList(),
     routePoints: List<GeoPoint>,
     hasLocationPermission: Boolean,
     modifier: Modifier = Modifier,

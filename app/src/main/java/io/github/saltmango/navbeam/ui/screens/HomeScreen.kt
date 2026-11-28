@@ -49,8 +49,8 @@ import io.github.saltmango.navbeam.core.DeviceReadiness
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.core.SettingsStore
-import io.github.saltmango.navbeam.dash.nav.VoiceManager
-import io.github.saltmango.navbeam.dash.nav.VoiceMode
+import io.github.saltmango.navbeam.nav.voice.VoiceManager
+import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -678,13 +678,13 @@ fun HomeScreen(
                                         .padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
                                     Text(
-                                        text = prediction.getPrimaryText(null).toString(),
+                                        text = prediction.primaryText,
                                         color = colors.textHi,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         fontFamily = GeistFamily
                                     )
-                                    val secondary = prediction.getSecondaryText(null).toString()
+                                    val secondary = prediction.secondaryText
                                     if (secondary.isNotEmpty()) {
                                         Text(
                                             text = secondary,

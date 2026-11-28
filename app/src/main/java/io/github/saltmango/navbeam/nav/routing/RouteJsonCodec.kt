@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.nav.routing
 
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * JSON Serializer / Deserializer for [Route] instances.
- * Enables saving complete road routes to SQLite for 100% offline navigation.
+ * Enables saving complete road routes to SQLite for offline navigation.
  */
 object RouteJsonCodec {
     private const val TAG = "RouteJsonCodec"
@@ -100,7 +100,7 @@ object RouteJsonCodec {
                             instruction = instruction,
                             location = GeoPoint(lat, lng),
                             cumulativeMeters = cumulativeMeters,
-                            rawGoogleManeuver = rawGoogle
+                            rawGoogleManeuver = rawGoogle,
                         )
                     )
                 }
@@ -112,7 +112,7 @@ object RouteJsonCodec {
                 totalMeters = if (totalMeters > 0) totalMeters else cum.last(),
                 totalSeconds = totalSeconds,
                 staticSeconds = staticSeconds,
-                cumulative = cum
+                cumulative = cum,
             )
         } catch (e: Exception) {
             AppLog.e(TAG, "Failed to parse saved route JSON", e)
@@ -123,10 +123,7 @@ object RouteJsonCodec {
     private fun isValidCoord(lat: Double, lng: Double): Boolean =
         lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0
 
-    /**
-     * Fallback for return route if online fetch is unavailable: reverses the polyline
-     * and generates return maneuver hints.
-     */
+    /** Fallback for return route if online fetch is unavailable: reverses geometry with hint maneuvers. */
     fun createReverseRoute(outbound: Route): Route {
         val revGeom = outbound.geometry.reversed()
         val cum = DoubleArray(revGeom.size)
@@ -148,7 +145,7 @@ object RouteJsonCodec {
             totalMeters = outbound.totalMeters,
             totalSeconds = outbound.totalSeconds,
             staticSeconds = outbound.staticSeconds,
-            cumulative = cum
+            cumulative = cum,
         )
     }
 }

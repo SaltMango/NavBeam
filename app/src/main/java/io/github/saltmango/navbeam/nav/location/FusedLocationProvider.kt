@@ -1,19 +1,18 @@
-package io.github.saltmango.navbeam.dash.map
+package io.github.saltmango.navbeam.nav.location
 
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.os.Looper
-import android.util.Log
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import kotlinx.coroutines.channels.awaitClose
 import io.github.saltmango.navbeam.core.AppLog
-import io.github.saltmango.navbeam.dash.render.MotionProfile
+import io.github.saltmango.navbeam.core.MotionProfile
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
@@ -21,14 +20,8 @@ import kotlinx.coroutines.flow.callbackFlow
  * [LocationProvider] implementation backed by Google's FusedLocationProviderClient.
  *
  * Five [LocationRequest] instances are built at construction time — one per
- * [MotionProfile] — and never rebuilt at runtime.  [setProfile] swaps the
- * active request by removing the old callback and re-registering with the
- * pre-built one for the new profile.  If the profile is unchanged the call
- * is a no-op (zero allocation, zero driver interaction).
- *
- * For BALANCED_POWER / PASSIVE profiles, [LocationRequest.Builder.setWaitForAccurateLocation]
- * is set to `false` to prevent the system from stalling updates while it
- * waits for a high-precision GPS fix that isn't needed.
+ * [MotionProfile] — and never rebuilt at runtime. [setProfile] swaps the
+ * active request cleanly and is idempotent when the profile is unchanged.
  */
 class FusedLocationProvider(context: Context) : LocationProvider {
 
@@ -39,7 +32,6 @@ class FusedLocationProvider(context: Context) : LocationProvider {
     private val client: FusedLocationProviderClient =
         LocationServices.getFusedLocationProviderClient(context)
 
-    // ── Pre-built request map ─────────────────────────────────────────────────
     private val requests: Map<MotionProfile, LocationRequest> = mapOf(
         MotionProfile.HIGHWAY to buildRequest(
             intervalMs      = 500L,
@@ -83,11 +75,9 @@ class FusedLocationProvider(context: Context) : LocationProvider {
         ),
     )
 
-    // ── Mutable state ─────────────────────────────────────────────────────────
     @Volatile private var currentProfile: MotionProfile? = null
     @Volatile private var activeCallback: LocationCallback? = null
 
-    // ── Flow ──────────────────────────────────────────────────────────────────
     override val locations: Flow<Location> = callbackFlow {
         val cb = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
@@ -106,30 +96,28 @@ class FusedLocationProvider(context: Context) : LocationProvider {
 
     override fun start() {
         val cb = activeCallback ?: return
-        Log.i(TAG, "Starting updates (profile=${currentProfile ?: MotionProfile.STOPPED})")
+        AppLog.i(TAG) { "Starting updates (profile=${currentProfile ?: MotionProfile.STOPPED})" }
         registerCallback(cb, currentProfile ?: MotionProfile.STOPPED)
     }
 
     override fun stop() {
         activeCallback?.let {
-            Log.i(TAG, "Stopping updates")
+            AppLog.i(TAG) { "Stopping updates" }
             client.removeLocationUpdates(it)
         }
         currentProfile = null
     }
 
     override fun setProfile(profile: MotionProfile) {
-        if (profile == currentProfile) return          // idempotent — no driver interaction
-        val cb = activeCallback ?: return              // not yet started
+        if (profile == currentProfile) return
+        val cb = activeCallback ?: return
         currentProfile = profile
         client.removeLocationUpdates(cb)
         if (profile != MotionProfile.DISCONNECTED) {
             registerCallback(cb, profile)
         }
-        Log.d(TAG, "Profile → $profile")
+        AppLog.d(TAG) { "Profile -> $profile" }
     }
-
-    // ── Internal helpers ──────────────────────────────────────────────────────
 
     @SuppressLint("MissingPermission")
     private fun registerCallback(cb: LocationCallback, profile: MotionProfile) {
@@ -137,7 +125,7 @@ class FusedLocationProvider(context: Context) : LocationProvider {
         runCatching {
             client.requestLocationUpdates(request, cb, Looper.getMainLooper())
         }.onFailure {
-            Log.w(TAG, "requestLocationUpdates failed for $profile: ${it.message}")
+            AppLog.w(TAG, "requestLocationUpdates failed for $profile: ${it.message}")
         }
     }
 

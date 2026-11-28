@@ -33,7 +33,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.core.SettingsStore
-import io.github.saltmango.navbeam.dash.nav.VoiceMode
+import io.github.saltmango.navbeam.nav.voice.VoiceManager
+import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.diagnostics.DiagExporter
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
@@ -92,7 +93,7 @@ fun MenuScreen(
         routesApiKey = SettingsStore.getApiKey(ctx, MapProviderMode.ROUTES)
     }
 
-    val voiceManager = remember { io.github.saltmango.navbeam.dash.nav.VoiceManager.get(ctx) }
+    val voiceManager = remember { VoiceManager.get(ctx) }
     val voiceMode by voiceManager.mode.collectAsState()
     val voice = when (voiceMode) {
         VoiceMode.OFF -> "Off"

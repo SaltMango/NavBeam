@@ -1,14 +1,13 @@
-package io.github.saltmango.navbeam.dash.map
+package io.github.saltmango.navbeam.nav.location
 
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
-import android.util.Log
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import io.github.saltmango.navbeam.core.AppLog
-import io.github.saltmango.navbeam.dash.render.MotionProfile
+import io.github.saltmango.navbeam.core.MotionProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,18 +17,8 @@ import kotlinx.coroutines.launch
  * GPS position wrapper that selects the best available provider at construction
  * time and applies a two-layer jitter filter before publishing fixes:
  *
- *   1. Legacy outlier gate (physics-based teleport / impossible-speed check).
- *   2. **Adaptive accuracy-scaled displacement gate** — skips updates whose
- *      displacement is below `max(profileThreshold, accuracy × 0.5)`, suppressing
- *      GPS noise that would trigger redundant redraws without any visible motion.
- *
- * The active [MotionProfile] is forwarded to the underlying provider via
- * [setProfile], which switches the GPS request parameters without allocating
- * new objects.
- *
- * Provider selection (evaluated once at construction):
- *   • [FusedLocationProvider] if Google Play Services is available and connected.
- *   • [DefaultLocationProvider] (platform LocationManager) otherwise.
+ *   1. Physics-based outlier gate (teleport / impossible-speed check).
+ *   2. Adaptive accuracy-scaled displacement gate to suppress stationary GPS noise.
  */
 class LocationTracker(
     private val context: Context,
@@ -37,35 +26,27 @@ class LocationTracker(
 ) {
     companion object {
         private const val TAG = "LocationTracker"
-        /** Coarse GPS timestamp freshness threshold used by the legacy outlier gate. */
         private const val GPS_STALE_MS = 10_000L
     }
 
-    // ── Provider selection ────────────────────────────────────────────────────
     private val provider: LocationProvider = run {
         val available = GoogleApiAvailability.getInstance()
             .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
         if (available) {
-            Log.i(TAG, "Using FusedLocationProvider")
+            AppLog.i(TAG) { "Using FusedLocationProvider" }
             FusedLocationProvider(context)
         } else {
-            Log.i(TAG, "Play Services unavailable — using DefaultLocationProvider")
-            DefaultLocationProvider(context)
+            AppLog.i(TAG) { "Play Services unavailable — using AndroidLocationProvider" }
+            AndroidLocationProvider(context)
         }
     }
 
-    // ── Published state ───────────────────────────────────────────────────────
     private val _location = MutableStateFlow<Location?>(null)
     val location = _location.asStateFlow()
 
-    // ── Outlier gate state ────────────────────────────────────────────────────
     private var rejectStreak = 0
+    @Volatile private var profileThresholdM = 5.0f
 
-    // ── Jitter filter state ───────────────────────────────────────────────────
-    /** Profile-driven base threshold; updated on every [setProfile] call. */
-    @Volatile private var profileThresholdM = 5.0f  // STOPPED default
-
-    // ── Collection ────────────────────────────────────────────────────────────
     init {
         scope.launch {
             provider.locations.collect { loc ->
@@ -78,24 +59,17 @@ class LocationTracker(
         }
     }
 
-    // ── Public API ────────────────────────────────────────────────────────────
-
     fun start() {
-        android.util.Log.i("Location", "Location START")
+        AppLog.i("Location") { "Location START" }
         seedLastKnown()
         provider.start()
     }
 
     fun stop() {
-        android.util.Log.i("Location", "Location STOP")
+        AppLog.i("Location") { "Location STOP" }
         provider.stop()
     }
 
-    /**
-     * Forward a profile transition to the underlying provider.
-     * Also updates the displacement gate threshold for the new profile.
-     * Idempotent — multiple calls with the same profile are free.
-     */
     fun setProfile(profile: MotionProfile) {
         profileThresholdM = when (profile) {
             MotionProfile.HIGHWAY,
@@ -116,26 +90,13 @@ class LocationTracker(
                     ?: getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                     ?: getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
             }
-    } catch (_: Exception) { null }
+    } catch (_: Exception) {
+        null
+    }
 
-    // ── Private helpers ───────────────────────────────────────────────────────
-
-    /**
-     * Adaptive accuracy-scaled displacement gate.
-     *
-     * Skips updates whose displacement from the last accepted fix is below:
-     *   threshold = max(profileThresholdM, location.accuracy × 0.5)
-     *
-     * This prevents GPS noise from triggering redraws when the bike is
-     * stationary, AND protects against reacting to phantom fixes when GPS
-     * accuracy suddenly degrades to 15–20 m.
-     *
-     * Returns `true` (accept) if no previous fix exists (cold start).
-     */
     private fun passesJitterGate(cur: Location?, loc: Location): Boolean {
         if (cur == null) return true
-        // Allow updates at least once every 4 seconds to prevent the navigation engine/dash
-        // from timing out and displaying "GPS lost" while the rider is stationary.
+        // Allow updates every 4s so the engine/dash do not time out to "GPS lost" while stationary.
         val timeSinceLastMs = loc.time - cur.time
         if (timeSinceLastMs >= 4000L) {
             AppLog.d(TAG) { "jitter gate: allow update due to time freshness (${timeSinceLastMs}ms)" }
@@ -150,15 +111,6 @@ class LocationTracker(
         return true
     }
 
-    /**
-     * Physics-based outlier gate (unchanged from original LocationTracker).
-     *
-     * Rejects:
-     *   • Stale NETWORK fixes while a fresh GPS fix is in hand.
-     *   • Backwards-in-time fixes.
-     *   • Impossibly fast jumps (> 85 m/s sustained).
-     *   • Statistically implausible jumps given the fix speeds and accuracy radii.
-     */
     private fun acceptFix(cur: Location?, loc: Location): Boolean {
         if (cur == null) { rejectStreak = 0; return true }
         val isGps = loc.provider == LocationManager.GPS_PROVIDER

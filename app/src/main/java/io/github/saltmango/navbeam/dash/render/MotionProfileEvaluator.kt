@@ -1,24 +1,7 @@
 package io.github.saltmango.navbeam.dash.render
 
+import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.dash.profile.DisplayConfig
-
-/**
- * Motion profile for the projection session.
- *
- * Hysteresis entry/exit thresholds (enforced by [MotionProfileEvaluator]):
- *   HIGHWAY      → enter >= 40 km/h / exit < 35 km/h
- *   CITY         → enter >= 10 km/h / exit < 8 km/h
- *   SLOW         → enter >= 2 km/h  / exit < 2 km/h for >= 10 s
- *   STOPPED      → enter < 2 km/h for >= 10 s / exit >= 2 km/h
- *   DISCONNECTED → projection link is down (no stream, passive GPS only)
- */
-enum class MotionProfile {
-    HIGHWAY,
-    CITY,
-    SLOW,
-    STOPPED,
-    DISCONNECTED,
-}
 
 /**
  * Pure-Kotlin speed hysteresis, transition cooldown, frame cadence, and bitrate policy

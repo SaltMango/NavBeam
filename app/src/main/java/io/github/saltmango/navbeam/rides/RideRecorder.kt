@@ -5,7 +5,7 @@ import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.NavBeamDb
 import io.github.saltmango.navbeam.core.TimeSource
-import io.github.saltmango.navbeam.dash.nav.PolylineCodec
+import io.github.saltmango.navbeam.nav.routing.PolylineCodec
 
 /**
  * Accumulates GPS fixes for one ride (a connect→disconnect dash session) and produces a

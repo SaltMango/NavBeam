@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.dash.render
 
+import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

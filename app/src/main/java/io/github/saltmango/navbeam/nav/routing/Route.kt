@@ -1,27 +1,37 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.nav.routing
 
 import io.github.saltmango.navbeam.core.GeoPoint
 
-/** Maneuver glyph codes are dynamically mapped by the active profile. */
-enum class ManeuverType { CONTINUE, TURN_LEFT, TURN_RIGHT, SLIGHT_LEFT, SLIGHT_RIGHT,
-    SHARP_LEFT, SHARP_RIGHT, UTURN, ROUNDABOUT, DEPART, ARRIVE;
+/** Maneuver glyph codes are mapped to hardware profile bytes in `dash/protocol/ManeuverDashMapper.kt`. */
+enum class ManeuverType {
+    CONTINUE,
+    TURN_LEFT,
+    TURN_RIGHT,
+    SLIGHT_LEFT,
+    SLIGHT_RIGHT,
+    SHARP_LEFT,
+    SHARP_RIGHT,
+    UTURN,
+    ROUNDABOUT,
+    DEPART,
+    ARRIVE;
 
     companion object {
         /** Map an OSRM or Google step maneuver (type + modifier) to our enum. */
         fun fromOsrm(type: String?, modifier: String?): ManeuverType = when (type) {
-            "depart"   -> DEPART
-            "arrive"   -> ARRIVE
+            "depart" -> DEPART
+            "arrive" -> ARRIVE
             "roundabout", "rotary" -> ROUNDABOUT
             "fork", "end of road", "turn", "new name", "continue", "merge", "on ramp", "off ramp" ->
                 when (modifier) {
-                    "left"         -> TURN_LEFT
-                    "right"        -> TURN_RIGHT
-                    "slight left"  -> SLIGHT_LEFT
+                    "left" -> TURN_LEFT
+                    "right" -> TURN_RIGHT
+                    "slight left" -> SLIGHT_LEFT
                     "slight right" -> SLIGHT_RIGHT
-                    "sharp left"   -> SHARP_LEFT
-                    "sharp right"  -> SHARP_RIGHT
-                    "uturn"        -> UTURN
-                    else           -> CONTINUE
+                    "sharp left" -> SHARP_LEFT
+                    "sharp right" -> SHARP_RIGHT
+                    "uturn" -> UTURN
+                    else -> CONTINUE
                 }
             else -> CONTINUE
         }
@@ -50,7 +60,6 @@ enum class ManeuverType { CONTINUE, TURN_LEFT, TURN_RIGHT, SLIGHT_LEFT, SLIGHT_R
                 if (matched != null) return matched
             }
 
-            // Fallback: parse instruction string
             if (instruction != null) {
                 val lower = instruction.lowercase()
                 return when {
@@ -78,7 +87,7 @@ data class Maneuver(
     val location: GeoPoint,
     /** Cumulative distance (m) from the route start to this maneuver's location. */
     val cumulativeMeters: Double,
-    val rawGoogleManeuver: String? = null
+    val rawGoogleManeuver: String? = null,
 )
 
 /** A computed road route from origin to destination. */
@@ -86,8 +95,8 @@ data class Route(
     val geometry: List<GeoPoint>,
     val maneuvers: List<Maneuver>,
     val totalMeters: Double,
-    val totalSeconds: Double,      // actual travel time (with traffic if available)
-    val staticSeconds: Double = totalSeconds, // baseline travel time (no traffic)
+    val totalSeconds: Double,
+    val staticSeconds: Double = totalSeconds,
     /** Cumulative distance (m) at each geometry vertex — same length as [geometry]. */
     val cumulative: DoubleArray,
 ) {

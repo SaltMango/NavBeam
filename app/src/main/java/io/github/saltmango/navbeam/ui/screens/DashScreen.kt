@@ -36,7 +36,7 @@ import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.core.DeviceReadiness
 import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.core.SettingsStore
-import io.github.saltmango.navbeam.dash.nav.VoiceManager
+import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.BottomSheetDefaults

@@ -13,7 +13,6 @@ import io.github.saltmango.navbeam.dash.DashSession
 import io.github.saltmango.navbeam.dash.DashState
 import io.github.saltmango.navbeam.dash.DashWifiManager
 import io.github.saltmango.navbeam.dash.WifiConnStatus
-import io.github.saltmango.navbeam.dash.map.LocationTracker
 import io.github.saltmango.navbeam.dash.render.ArrowModeController
 import io.github.saltmango.navbeam.dash.render.CameraController
 import io.github.saltmango.navbeam.dash.render.CameraPosition
@@ -22,7 +21,6 @@ import io.github.saltmango.navbeam.dash.render.DefaultCameraController
 import io.github.saltmango.navbeam.dash.render.MapModeController
 import io.github.saltmango.navbeam.dash.render.MapRenderer
 import io.github.saltmango.navbeam.dash.render.Mercator
-import io.github.saltmango.navbeam.dash.render.MotionProfile
 import io.github.saltmango.navbeam.dash.render.MotionProfileEvaluator
 import io.github.saltmango.navbeam.dash.render.NavigationModeContext
 import io.github.saltmango.navbeam.dash.render.NavigationModeController
@@ -33,19 +31,25 @@ import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.DeviceIdentity
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapsKeyManager
+import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.core.TimeSource
-import io.github.saltmango.navbeam.dash.nav.Route
-import io.github.saltmango.navbeam.dash.nav.Router
-import io.github.saltmango.navbeam.dash.nav.NavigationEngine
-import io.github.saltmango.navbeam.dash.nav.DefaultNavigationEngine
-import io.github.saltmango.navbeam.dash.nav.Destination
-import io.github.saltmango.navbeam.dash.nav.CompiledRoute
-import io.github.saltmango.navbeam.dash.nav.NavigationState
-import io.github.saltmango.navbeam.dash.nav.NavigationEvent
-import io.github.saltmango.navbeam.dash.nav.NavigationResult
-import io.github.saltmango.navbeam.dash.nav.NavigationGpsStatus
+import io.github.saltmango.navbeam.nav.engine.CompiledRoute
+import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
+import io.github.saltmango.navbeam.nav.engine.Destination
+import io.github.saltmango.navbeam.nav.engine.NavigationEngine
+import io.github.saltmango.navbeam.nav.engine.NavigationEvent
+import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
+import io.github.saltmango.navbeam.nav.engine.NavigationResult
+import io.github.saltmango.navbeam.nav.engine.NavigationState
+import io.github.saltmango.navbeam.nav.location.LocationTracker
+import io.github.saltmango.navbeam.nav.routing.Route
+import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import io.github.saltmango.navbeam.nav.routing.SharedLocation
+import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import io.github.saltmango.navbeam.dash.protocol.DashCommands
@@ -156,12 +160,17 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     private val _previewFrame = MutableStateFlow<Bitmap?>(null)
     val previewFrame = _previewFrame.asStateFlow()
 
+    private val container   = (app as? NavBeamApplication)?.container
     private val session     = DashSession(viewModelScope)
     private val wifiManager = DashWifiManager(app, viewModelScope)
     private val dashConfig  = io.github.saltmango.navbeam.dash.DashConfig.get(app)
-    private val voice        = io.github.saltmango.navbeam.dash.nav.VoiceManager.get(app)
+    private val voice       = container?.voiceManager ?: VoiceManager.get(app)
     private val rideRepo: RideRepository =
-        (app as? NavBeamApplication)?.container?.rideRepository ?: RideRepository.createFallback(app)
+        container?.rideRepository ?: RideRepository.createFallback(app)
+    private val routeRouter: RouteRouter = container?.routeRouter ?: RouteRouter(
+        activeModeProvider = { MapsKeyManager.activeMode(app) },
+        apiKeyProvider = { mode -> MapsKeyManager.getKey(app, mode) },
+    )
     private val recorder     = RideRecorder()
     private var recordJob: Job? = null
     internal val tilesLazy  = lazy { TileProvider(app, viewModelScope, AppDispatchers, timeSource) }
@@ -173,7 +182,6 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     internal val mapRendererLazy = lazy { MapRenderer(tiles) }
     private val mapRenderer: MapRenderer get() = mapRendererLazy.value
 
-    private val container   = (app as? NavBeamApplication)?.container
     private val mediaInfo   = container?.mediaInfoProvider ?: io.github.saltmango.navbeam.media.MediaInfoProvider(app)
     private val callController = container?.callController ?: io.github.saltmango.navbeam.media.CallController(app)
     private var mediaObserveJob: Job? = null
@@ -255,7 +263,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     @Volatile private var frameRiderLng: Double? = null
 
     private var rerouting = false
-    private var currentStops: List<io.github.saltmango.navbeam.data.SharedLocation> = emptyList()
+    private var currentStops: List<SharedLocation> = emptyList()
 
     // Frame cache (avoid the expensive redraw when nothing changed)
     private var frameBitmap: Bitmap? = null
@@ -922,7 +930,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         activeModeController?.onLocationUpdated(lat, lng)
     }
 
-    fun setDestination(name: String, lat: Double?, lng: Double?, stops: List<io.github.saltmango.navbeam.data.SharedLocation> = emptyList()) {
+    fun setDestination(name: String, lat: Double?, lng: Double?, stops: List<SharedLocation> = emptyList()) {
         currentStops = stops
         _ui.update { it.copy(
             destinationName = name, hasRoute = false,
@@ -965,7 +973,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     }
 
     /** Compute the road route now (while internet is reachable) and cache it. */
-    private fun fetchRoute(destLatV: Double, destLngV: Double, stops: List<io.github.saltmango.navbeam.data.SharedLocation> = emptyList()) {
+    private fun fetchRoute(destLatV: Double, destLngV: Double, stops: List<SharedLocation> = emptyList()) {
         val loc = location.lastKnown()
         if (loc == null) {
             android.util.Log.w("DashViewModel", "fetchRoute: no origin location yet")
@@ -977,8 +985,8 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             } else {
                 listOf(GeoPoint(destLatV, destLngV))
             }
-            when (val outcome = Router.routeWithOutcome(getApplication(), GeoPoint(loc.latitude, loc.longitude), stopPoints)) {
-                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Success -> {
+            when (val outcome = routeRouter.routeWithOutcome(GeoPoint(loc.latitude, loc.longitude), stopPoints)) {
+                is RouteOutcome.Success -> {
                     val r = outcome.route
                     val compRoute = CompiledRoute(
                         geometry = r.geometry,
@@ -993,7 +1001,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                     _ui.update { it.copy(hasRoute = true, routePoints = r.geometry) }
                     android.util.Log.i("DashViewModel", "Route ready: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m")
                 }
-                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Failure -> {
+                is RouteOutcome.Failure -> {
                     android.util.Log.w("DashViewModel", "Router failed (${outcome.error}): ${outcome.message}")
                     DiagLogStore.log("route", "FAILED (${outcome.error}): ${outcome.message}")
                 }
@@ -1369,10 +1377,10 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             } else {
                 listOf(GeoPoint(dest.latitude, dest.longitude))
             }
-            val outcome = Router.routeWithOutcome(getApplication(), GeoPoint(loc.latitude, loc.longitude), stopPoints)
+            val outcome = routeRouter.routeWithOutcome(GeoPoint(loc.latitude, loc.longitude), stopPoints)
             val took = System.currentTimeMillis() - startMs
             when (outcome) {
-                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Success -> {
+                is RouteOutcome.Success -> {
                     val r = outcome.route
                     val compRoute = CompiledRoute(
                         geometry = r.geometry,
@@ -1388,7 +1396,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                     android.util.Log.i("DashViewModel", "Reroute ok: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m")
                     DiagLogStore.log("reroute", "new route in ${took}ms (${r.geometry.size} pts, ${r.totalMeters.toInt()} m)")
                 }
-                is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Failure -> {
+                is RouteOutcome.Failure -> {
                     android.util.Log.w("DashViewModel", "Reroute failed (${outcome.error}): ${outcome.message}")
                     DiagLogStore.log("reroute", "FAILED after ${took}ms (${outcome.error})")
                 }

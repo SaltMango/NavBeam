@@ -1,9 +1,11 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.nav.engine
 
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
 
 private const val BEARING_MIN_SPEED = 2.0f
 
@@ -19,12 +21,11 @@ interface NavigationEngine {
 }
 
 class DefaultNavigationEngine(
-    private val timeSource: TimeSource
+    private val timeSource: TimeSource,
 ) : NavigationEngine {
     @Volatile private var state = NavigationState()
     @Volatile private var route: CompiledRoute? = null
 
-    // Mutable internal progress/smooth variables
     private var progressM = 0.0
     private var smoothSpeedMps = 0.0
     private var smoothEtaSec = 0.0
@@ -32,7 +33,6 @@ class DefaultNavigationEngine(
     private var lastArrivalCalcMs = 0L
     private var displayedEtaMin: Int? = null
 
-    // Rerouting tracking
     private var offRouteSince = 0L
     private var lastRerouteAt = 0L
     private var rerouting = false
@@ -40,13 +40,11 @@ class DefaultNavigationEngine(
     private var recalcHoldUntil = 0L
     private var lastSnapDist = -1.0
 
-    // Voice announcements tracking
     private var lastManeuverKey = -1.0
     private var farDone = false
     private var nearDone = false
     private var arrivedAnnounced = false
 
-    // GPS status
     private var lastHeading = 0f
     private var lastFixTimeMs = 0L
     private var lastLocationReceivedTimeMs = 0L
@@ -71,7 +69,6 @@ class DefaultNavigationEngine(
 
         var currentProgress = state.progress
         var currentManeuver = state.maneuver
-        var currentDestination = state.destination
 
         if (location != null) {
             lastFixTimeMs = location.timeMs
@@ -80,7 +77,6 @@ class DefaultNavigationEngine(
             currentMatchedLat = location.latitude
             currentMatchedLng = location.longitude
 
-            // Heading calculation
             val heading = if (location.speedMps >= BEARING_MIN_SPEED) {
                 location.bearing
             } else {
@@ -91,30 +87,25 @@ class DefaultNavigationEngine(
             }
             currentRiderBearing = heading
 
-            // GPS status
             currentGpsStatus = if (location.accuracy > 80f) {
                 NavigationGpsStatus.WEAK
             } else {
                 NavigationGpsStatus.GOOD
             }
 
-            var remainingMeters: Double? = null
-            var etaSec: Double? = null
-
             if (r != null) {
                 val ns = trackProgress(r, GeoPoint(location.latitude, location.longitude))
-                remainingMeters = ns.remainingM
+                val remainingMeters = ns.remainingM
                 lastSnapDist = ns.snapDist
 
                 val headingKnown = location.speedMps >= BEARING_MIN_SPEED
                 val headingOff = headingKnown && angleDelta(location.bearing, ns.heading) > 50f
                 val isOffRoute = when {
                     ns.snapDist > 150.0 -> true
-                    ns.snapDist > 70.0  -> headingOff
+                    ns.snapDist > 70.0 -> headingOff
                     else -> false
                 }
 
-                // Recalculating state
                 if (isOffRoute) {
                     if (offRouteStreakStart == 0L) offRouteStreakStart = nowMs
                 } else {
@@ -127,7 +118,7 @@ class DefaultNavigationEngine(
                 if (!recalculating) {
                     if (location.speedMps > 0.5f) {
                         smoothSpeedMps = if (smoothSpeedMps <= 0.0) location.speedMps.toDouble()
-                                         else smoothSpeedMps + (location.speedMps - smoothSpeedMps) * 0.05
+                        else smoothSpeedMps + (location.speedMps - smoothSpeedMps) * 0.05
                     }
                     val speed = smoothSpeedMps.coerceAtLeast(3.0)
                     val rawEta = ns.remainingM / speed
@@ -138,7 +129,7 @@ class DefaultNavigationEngine(
                         lastArrivalCalcMs = nowMs
                     }
                 }
-                etaSec = if (smoothEtaSec > 0.0) smoothEtaSec else null
+                val etaSec = if (smoothEtaSec > 0.0) smoothEtaSec else null
 
                 currentProgress = RouteProgress(
                     progress = progressM,
@@ -146,15 +137,14 @@ class DefaultNavigationEngine(
                     etaSeconds = etaSec?.toInt(),
                     etaArrivalMs = etaArrivalMs,
                     offRoute = isOffRoute,
-                    recalculating = recalculating
+                    recalculating = recalculating,
                 )
 
                 currentManeuver = ManeuverState(
                     nextManeuver = ns.nextManeuver,
-                    secondaryManeuver = ns.secondaryManeuver
+                    secondaryManeuver = ns.secondaryManeuver,
                 )
 
-                // Check voice / maneuver events
                 if (remainingMeters in 0.0..30.0 && !arrivedAnnounced) {
                     arrivedAnnounced = true
                     event = NavigationEvent.Arrived(remainingMeters)
@@ -183,7 +173,6 @@ class DefaultNavigationEngine(
                     }
                 }
 
-                // Check for reroute event
                 if (isOffRoute) {
                     if (offRouteSince == 0L) {
                         offRouteSince = nowMs
@@ -196,10 +185,10 @@ class DefaultNavigationEngine(
                 } else {
                     offRouteSince = 0L
                 }
-
             } else if (dLat != null && dLng != null) {
-                remainingMeters = GeoPoint.distMeters(
-                    GeoPoint(location.latitude, location.longitude), GeoPoint(dLat, dLng)
+                val remainingMeters = GeoPoint.distMeters(
+                    GeoPoint(location.latitude, location.longitude),
+                    GeoPoint(dLat, dLng),
                 )
                 currentProgress = RouteProgress(
                     progress = 0.0,
@@ -207,11 +196,10 @@ class DefaultNavigationEngine(
                     etaSeconds = null,
                     etaArrivalMs = 0L,
                     offRoute = false,
-                    recalculating = false
+                    recalculating = false,
                 )
             }
         } else {
-            // Null location checks for timeout
             if (lastLocationReceivedTimeMs > 0L && nowMs - lastLocationReceivedTimeMs > 6000L) {
                 currentGpsStatus = NavigationGpsStatus.LOST
             }
@@ -221,9 +209,9 @@ class DefaultNavigationEngine(
             currentProgress.remainingDistance != null && currentProgress.remainingDistance <= 30.0
         } ?: false
 
-        currentDestination = DestinationState(
+        val currentDestination = DestinationState(
             destination = dState.destination,
-            arrived = currentArrived
+            arrived = currentArrived,
         )
 
         state = NavigationState(
@@ -233,9 +221,9 @@ class DefaultNavigationEngine(
                 matchedLat = currentMatchedLat,
                 matchedLng = currentMatchedLng,
                 riderBearing = currentRiderBearing,
-                gpsStatus = currentGpsStatus
+                gpsStatus = currentGpsStatus,
             ),
-            destination = currentDestination
+            destination = currentDestination,
         )
 
         return NavigationResult(state, event)
@@ -244,7 +232,7 @@ class DefaultNavigationEngine(
     override fun setDestination(destination: Destination) {
         state = state.copy(
             destination = DestinationState(destination = destination, arrived = false),
-            progress = RouteProgress()
+            progress = RouteProgress(),
         )
         route = null
         progressM = 0.0
@@ -291,12 +279,12 @@ class DefaultNavigationEngine(
                 etaSeconds = displayedEtaMin?.let { it * 60 },
                 etaArrivalMs = etaArrivalMs,
                 offRoute = false,
-                recalculating = false
+                recalculating = false,
             ),
             maneuver = ManeuverState(
                 nextManeuver = nextMan,
-                secondaryManeuver = secondaryMan
-            )
+                secondaryManeuver = secondaryMan,
+            ),
         )
     }
 
@@ -309,7 +297,7 @@ class DefaultNavigationEngine(
         rerouting = false
         state = state.copy(
             progress = RouteProgress(),
-            maneuver = ManeuverState()
+            maneuver = ManeuverState(),
         )
     }
 
@@ -338,8 +326,12 @@ class DefaultNavigationEngine(
     }
 
     private data class EngineNavState(
-        val remainingM: Double, val nextTurnM: Double, val heading: Float, val offRoute: Boolean,
-        val snapped: GeoPoint, val snapDist: Double,
+        val remainingM: Double,
+        val nextTurnM: Double,
+        val heading: Float,
+        val offRoute: Boolean,
+        val snapped: GeoPoint,
+        val snapDist: Double,
         val nextManeuver: Maneuver?,
         val secondaryManeuver: Maneuver?,
     )
@@ -351,7 +343,10 @@ class DefaultNavigationEngine(
         val cum = r.cumulative
 
         fun search(lo: Double, hi: Double): Match {
-            var bestDist = Double.MAX_VALUE; var bestCum = progressM; var bestBearing = 0f; var bestProj = pos
+            var bestDist = Double.MAX_VALUE
+            var bestCum = progressM
+            var bestBearing = 0f
+            var bestProj = pos
             for (i in 0 until geom.size - 1) {
                 if (cum[i + 1] < lo || cum[i] > hi) continue
                 val (proj, t) = GeoPoint.projectOnSegment(pos, geom[i], geom[i + 1])

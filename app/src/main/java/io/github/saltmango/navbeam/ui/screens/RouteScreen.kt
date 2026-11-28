@@ -80,12 +80,12 @@ fun RouteScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val voiceManager = remember { io.github.saltmango.navbeam.dash.nav.VoiceManager.get(ctx) }
+    val voiceManager = remember { io.github.saltmango.navbeam.nav.voice.VoiceManager.get(ctx) }
     val voiceMode by voiceManager.mode.collectAsState()
     val voice = when (voiceMode) {
-        io.github.saltmango.navbeam.dash.nav.VoiceMode.OFF   -> "Off"
-        io.github.saltmango.navbeam.dash.nav.VoiceMode.TONE  -> "Tone"
-        io.github.saltmango.navbeam.dash.nav.VoiceMode.FULL  -> "Voice"
+        io.github.saltmango.navbeam.nav.voice.VoiceMode.OFF   -> "Off"
+        io.github.saltmango.navbeam.nav.voice.VoiceMode.TONE  -> "Tone"
+        io.github.saltmango.navbeam.nav.voice.VoiceMode.FULL  -> "Voice"
     }
     var sent by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
@@ -447,7 +447,7 @@ fun RouteScreen(
                                         ) {
                                             NavBeamButton(
                                                 label = "${item.fromName} → ${item.toName}",
-                                                onClick = { routeViewModel.loadSavedRoute(item, isReturn = false, dashViewModel = dashViewModel) },
+                                                onClick = { routeViewModel.loadSavedRoute(item, isReturn = false) },
                                                 variant = BtnVariant.Primary,
                                                 size = BtnSize.Sm,
                                                 modifier = Modifier.weight(1f)
@@ -455,7 +455,7 @@ fun RouteScreen(
                                             if (item.returnRouteJson.isNotBlank()) {
                                                 NavBeamButton(
                                                     label = "Return (${item.toName} → ${item.fromName})",
-                                                    onClick = { routeViewModel.loadSavedRoute(item, isReturn = true, dashViewModel = dashViewModel) },
+                                                    onClick = { routeViewModel.loadSavedRoute(item, isReturn = true) },
                                                     variant = BtnVariant.Secondary,
                                                     size = BtnSize.Sm,
                                                     modifier = Modifier.weight(1f)
@@ -659,7 +659,7 @@ fun RouteScreen(
                         NavBeamButton(
                             label = "Save Route Offline (Both Directions)",
                             onClick = {
-                                routeViewModel.saveActiveRouteOffline(dashViewModel = dashViewModel)
+                                routeViewModel.saveActiveRouteOffline()
                                 android.widget.Toast.makeText(ctx, "Route & Return directions saved for offline ride!", android.widget.Toast.LENGTH_SHORT).show()
                             },
                             icon = NavBeamIcons.Save,
@@ -689,9 +689,9 @@ fun RouteScreen(
                             selected = voice,
                             onSelect = {
                                 voiceManager.setMode(when (it) {
-                                    "Off"   -> io.github.saltmango.navbeam.dash.nav.VoiceMode.OFF
-                                    "Voice" -> io.github.saltmango.navbeam.dash.nav.VoiceMode.FULL
-                                    else    -> io.github.saltmango.navbeam.dash.nav.VoiceMode.TONE
+                                    "Off"   -> io.github.saltmango.navbeam.nav.voice.VoiceMode.OFF
+                                    "Voice" -> io.github.saltmango.navbeam.nav.voice.VoiceMode.FULL
+                                    else    -> io.github.saltmango.navbeam.nav.voice.VoiceMode.TONE
                                 })
                             },
                             modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
@@ -1169,13 +1169,13 @@ fun RouteScreen(
                                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                                         ) {
                                             Text(
-                                                text = prediction.getPrimaryText(null).toString(),
+                                                text = prediction.primaryText,
                                                 color = colors.textHi,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontFamily = GeistFamily
                                             )
-                                            val secondary = prediction.getSecondaryText(null).toString()
+                                            val secondary = prediction.secondaryText
                                             if (secondary.isNotEmpty()) {
                                                 Text(
                                                     text = secondary,

@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.dash.render
 
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import kotlinx.coroutines.CoroutineScope
 

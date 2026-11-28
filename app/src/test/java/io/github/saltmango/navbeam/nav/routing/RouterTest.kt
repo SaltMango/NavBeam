@@ -1,6 +1,12 @@
-package io.github.saltmango.navbeam.dash.nav
+package io.github.saltmango.navbeam.nav.routing
 
+import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapProviderMode
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,13 +14,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RouterTest {
 
-    // Encodes (12.97160, 77.59460) -> (12.97500, 77.59900)
     private val step1Polyline = PolylineCodec.encode(
         listOf(GeoPoint(12.9716, 77.5946), GeoPoint(12.9730, 77.5965))
     )
-    // Shares junction vertex (12.9730, 77.5965) to verify deduplication
     private val step2Polyline = PolylineCodec.encode(
         listOf(GeoPoint(12.9730, 77.5965), GeoPoint(12.9750, 77.5990))
     )
@@ -22,13 +27,23 @@ class RouterTest {
         listOf(GeoPoint(12.9716, 77.5946), GeoPoint(12.9750, 77.5990))
     )
 
+    private fun testDispatchers(d: CoroutineDispatcher): AppDispatchers = object : AppDispatchers {
+        override val main: CoroutineDispatcher = d
+        override val io: CoroutineDispatcher = d
+        override val default: CoroutineDispatcher = d
+        override val location: CoroutineDispatcher = d
+        override val rendering: CoroutineDispatcher = d
+        override val encoder: CoroutineDispatcher = d
+        override val networking: CoroutineDispatcher = d
+    }
+
     @Test
     fun buildDirectionsUrl_singleStopAndWaypoints() {
         val from = GeoPoint(12.9716, 77.5946)
         val stop1 = GeoPoint(12.9800, 77.6000)
         val dest = GeoPoint(13.0100, 77.6200)
 
-        val singleUrl = Router.buildDirectionsUrl("AIzaSyTestKey", from, listOf(dest))
+        val singleUrl = GoogleDirectionsRouter.buildUrl("AIzaSyTestKey", from, listOf(dest))
         assertTrue(singleUrl.startsWith("https://maps.googleapis.com/maps/api/directions/json?"))
         assertTrue(singleUrl.contains("mode=two_wheeler"))
         assertTrue(singleUrl.contains("departure_time=now"))
@@ -36,7 +51,7 @@ class RouterTest {
         assertTrue(singleUrl.contains("key=AIzaSyTestKey"))
         assertFalse(singleUrl.contains("waypoints="))
 
-        val multiUrl = Router.buildDirectionsUrl("AIzaSyTestKey", from, listOf(stop1, dest), travelMode = "driving")
+        val multiUrl = GoogleDirectionsRouter.buildUrl("AIzaSyTestKey", from, listOf(stop1, dest), travelMode = "driving")
         assertTrue(multiUrl.contains("mode=driving"))
         assertTrue(multiUrl.contains("waypoints=12.98%2C77.6"))
         assertTrue(multiUrl.contains("destination=13.01%2C77.62"))
@@ -75,11 +90,10 @@ class RouterTest {
             }
         """.trimIndent()
 
-        val outcome = Router.parseDirectionsOutcome(json)
+        val outcome = GoogleDirectionsRouter.parseOutcome(json)
         assertTrue(outcome is RouteOutcome.Success)
         val route = (outcome as RouteOutcome.Success).route
 
-        // 2 + 2 vertices with 1 shared vertex deduplicated => 3 vertices
         assertEquals(3, route.geometry.size)
         assertEquals(3, route.cumulative.size)
         assertEquals(640.0, route.totalMeters, 0.01)
@@ -122,7 +136,7 @@ class RouterTest {
             }
         """.trimIndent()
 
-        val outcome = Router.parseDirectionsOutcome(json)
+        val outcome = GoogleDirectionsRouter.parseOutcome(json)
         assertTrue(outcome is RouteOutcome.Success)
         val route = (outcome as RouteOutcome.Success).route
         assertEquals(2, route.geometry.size)
@@ -137,30 +151,30 @@ class RouterTest {
               "error_message": "API key AIzaSySecretKeyValue1234567890 is not authorized."
             }
         """.trimIndent()
-        val denied = Router.parseDirectionsOutcome(deniedJson)
+        val denied = GoogleDirectionsRouter.parseOutcome(deniedJson)
         assertTrue(denied is RouteOutcome.Failure)
         denied as RouteOutcome.Failure
         assertEquals(RouteError.REQUEST_DENIED, denied.error)
         assertFalse(denied.message.contains("AIzaSySecretKeyValue1234567890"))
         assertTrue(denied.message.contains("[redacted-api-key]"))
 
-        val zero = Router.parseDirectionsOutcome("""{"status":"ZERO_RESULTS","routes":[]}""")
+        val zero = GoogleDirectionsRouter.parseOutcome("""{"status":"ZERO_RESULTS","routes":[]}""")
         assertEquals(RouteError.ZERO_RESULTS, (zero as RouteOutcome.Failure).error)
 
-        val quota = Router.parseDirectionsOutcome("""{"status":"OVER_QUERY_LIMIT"}""")
+        val quota = GoogleDirectionsRouter.parseOutcome("""{"status":"OVER_QUERY_LIMIT"}""")
         assertEquals(RouteError.OVER_QUERY_LIMIT, (quota as RouteOutcome.Failure).error)
 
-        val invalid = Router.parseDirectionsOutcome("""{"status":"INVALID_REQUEST"}""")
+        val invalid = GoogleDirectionsRouter.parseOutcome("""{"status":"INVALID_REQUEST"}""")
         assertEquals(RouteError.INVALID_REQUEST, (invalid as RouteOutcome.Failure).error)
 
-        val malformed = Router.parseDirectionsOutcome("{not-json")
+        val malformed = GoogleDirectionsRouter.parseOutcome("{not-json")
         assertEquals(RouteError.PARSE_ERROR, (malformed as RouteOutcome.Failure).error)
     }
 
     @Test
     fun buildRoutesBodyAndParseRoutesOutcome_roundTrip() {
         val body = JSONObject(
-            Router.buildRoutesBody(
+            GoogleRoutesRouter.buildBody(
                 GeoPoint(12.9716, 77.5946),
                 listOf(GeoPoint(12.98, 77.60), GeoPoint(13.01, 77.62)),
             )
@@ -195,7 +209,7 @@ class RouterTest {
             }
         """.trimIndent()
 
-        val outcome = Router.parseRoutesOutcome(routesJson)
+        val outcome = GoogleRoutesRouter.parseOutcome(routesJson)
         assertTrue(outcome is RouteOutcome.Success)
         val route = (outcome as RouteOutcome.Success).route
         assertEquals(720.0, route.totalMeters, 0.01)
@@ -217,17 +231,59 @@ class RouterTest {
               }
             }
         """.trimIndent()
-        val outcome = Router.parseRoutesOutcome(errJson)
+        val outcome = GoogleRoutesRouter.parseOutcome(errJson)
         assertTrue(outcome is RouteOutcome.Failure)
         assertEquals(RouteError.REQUEST_DENIED, (outcome as RouteOutcome.Failure).error)
 
-        val empty = Router.parseRoutesOutcome("""{"routes":[]}""")
+        val empty = GoogleRoutesRouter.parseOutcome("""{"routes":[]}""")
         assertEquals(RouteError.ZERO_RESULTS, (empty as RouteOutcome.Failure).error)
+    }
+
+    @Test
+    fun routeRouter_validatesInputsMissingKeysAndDispatchesProvider() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val router = RouteRouter(
+            activeModeProvider = { MapProviderMode.DIRECTIONS },
+            apiKeyProvider = { mode -> if (mode == MapProviderMode.ROUTES) "routes-key" else "" },
+            dispatchers = testDispatchers(dispatcher),
+            directionsFetcher = { _, _, _ -> RouteOutcome.Failure(RouteError.ZERO_RESULTS, "none") },
+            routesFetcher = { _, from, stops ->
+                RouteOutcome.Success(
+                    Route(
+                        geometry = listOf(from, stops.last()),
+                        maneuvers = emptyList(),
+                        totalMeters = 500.0,
+                        totalSeconds = 60.0,
+                        cumulative = doubleArrayOf(0.0, 500.0),
+                    )
+                )
+            },
+        )
+
+        val missingKey = router.routeWithOutcome(GeoPoint(12.9, 77.5), listOf(GeoPoint(13.0, 77.6)))
+        assertEquals(RouteError.MISSING_API_KEY, (missingKey as RouteOutcome.Failure).error)
+
+        val invalidCoord = router.routeWithOutcome(GeoPoint(95.0, 77.5), listOf(GeoPoint(13.0, 77.6)))
+        assertEquals(RouteError.INVALID_REQUEST, (invalidCoord as RouteOutcome.Failure).error)
+
+        val routesSuccess = router.routeWithOutcome(
+            GeoPoint(12.9, 77.5),
+            listOf(GeoPoint(13.0, 77.6)),
+            mode = MapProviderMode.ROUTES,
+        )
+        assertTrue(routesSuccess is RouteOutcome.Success)
+
+        val osmOutcome = router.routeWithOutcome(
+            GeoPoint(12.9, 77.5),
+            listOf(GeoPoint(13.0, 77.6)),
+            mode = MapProviderMode.OSM,
+        )
+        assertEquals(RouteError.PROVIDER_UNAVAILABLE, (osmOutcome as RouteOutcome.Failure).error)
     }
 
     @Test(expected = SecurityException::class)
     fun readBoundedUtf8_rejectsOversizedPayloads() {
         val stream = ByteArrayInputStream(ByteArray(128))
-        Router.readBoundedUtf8(stream, maxBytes = 64)
+        RouterSupport.readBoundedUtf8(stream, maxBytes = 64)
     }
 }

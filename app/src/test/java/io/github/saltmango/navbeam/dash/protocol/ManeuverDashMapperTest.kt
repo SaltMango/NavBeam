@@ -1,8 +1,8 @@
 package io.github.saltmango.navbeam.dash.protocol
 
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.dash.nav.Maneuver
-import io.github.saltmango.navbeam.dash.nav.ManeuverType
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
