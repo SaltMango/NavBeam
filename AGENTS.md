@@ -73,7 +73,6 @@ link is isolated:
 
 - `@docs/ARCHITECTURE.md` — architecture overview (navigation engine, camera, frame streaming).
 - `@docs/TESTING.md` — test pyramid, coverage tooling, and priority roadmap.
-- `@docs/REFACTORING_AUDIT.md` — target package layout, dependency DAG, and migration batches.
 - `@docs/TODO.md` — active roadmap and backlog.
 
 ## Production Engineering Rules (for AI Agents)
