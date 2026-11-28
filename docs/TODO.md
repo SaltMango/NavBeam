@@ -2,6 +2,20 @@
 
 ---
 
+## 🔑 P0 — Google Routes API Key & Verification
+
+- [ ] **Get Google Routes API Key & Enable Cloud APIs:**
+  - Create/configure a Google Cloud API key with **Routes API** (plus **Maps SDK for Android** and **Places API** if sharing the project) enabled and restricted appropriately.
+  - Enter and verify the key under **Menu → Map & Routing → Routes API**.
+- [ ] **Finish Google Routes API (`v2:computeRoutes`) Implementation:**
+  - Verify live `routes.googleapis.com/directions/v2:computeRoutes` payloads end-to-end (check `duration` / `staticDuration` response format, `TWO_WHEELER` travel mode & fallback when unsupported, multi-stop `intermediates`, maneuver tokens, and HTTP/API error handling).
+  - Verify switching between `Directions` and `Routes` modes updates `MapsKeyManager` / Places / Map initialization cleanly without app restart issues.
+- [ ] **Test Google Routes End-to-End:**
+  - Run live route calculation, multi-stop, off-route reroute, and traffic ETA checks on device / dash stream.
+  - Update/expand `RouterTest` and `MapProviderAndSettingsTest` against real captured `computeRoutes` response payloads.
+
+---
+
 ## 🟢 P1 — Map & Routing Independence
 
 - [ ] **Keyless Open Vector Basemap (In-App & Streamed Dash):**
