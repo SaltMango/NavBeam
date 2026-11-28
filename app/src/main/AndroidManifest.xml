@@ -124,7 +124,7 @@
         </activity>
 
         <service
-            android:name=".dash.DashKeepAliveService"
+            android:name=".dash.link.DashKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
 

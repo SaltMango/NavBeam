@@ -1,0 +1,174 @@
+package io.github.saltmango.navbeam.dash.coordinator
+
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.core.NavigationLocation
+import io.github.saltmango.navbeam.core.TimeSource
+import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
+import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
+import io.github.saltmango.navbeam.nav.engine.NavigationState
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
+import io.github.saltmango.navbeam.nav.routing.Route
+import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DashNavigationCoordinatorTest {
+
+    private class FakeTimeSource : TimeSource {
+        var nowMs = 10_000L
+        override fun wallTimeMs(): Long = nowMs
+        override fun monotonicNanos(): Long = nowMs * 1_000_000L
+    }
+
+    private fun testDispatchers(dispatcher: CoroutineDispatcher): AppDispatchers = object : AppDispatchers {
+        override val main: CoroutineDispatcher = dispatcher
+        override val io: CoroutineDispatcher = dispatcher
+        override val default: CoroutineDispatcher = dispatcher
+        override val location: CoroutineDispatcher = dispatcher
+        override val rendering: CoroutineDispatcher = dispatcher
+        override val encoder: CoroutineDispatcher = dispatcher
+        override val networking: CoroutineDispatcher = dispatcher
+    }
+
+    private fun sampleRoute(): Route {
+        val geometry = listOf(
+            GeoPoint(12.9716, 77.5946),
+            GeoPoint(12.9726, 77.5956),
+            GeoPoint(12.9736, 77.5966),
+        )
+        return Route(
+            geometry = geometry,
+            maneuvers = listOf(
+                Maneuver(ManeuverType.TURN_LEFT, "Turn left onto MG Rd", geometry[1], 150.0),
+            ),
+            totalMeters = 300.0,
+            totalSeconds = 60.0,
+            cumulative = doubleArrayOf(0.0, 150.0, 300.0),
+        )
+    }
+
+    @Test
+    fun locationSample_updatesRouteProgressCuesAndWatchdogTracksGpsDrops() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val timeSource = FakeTimeSource()
+        var currentLoc: NavigationLocation? = NavigationLocation(12.9716, 77.5946, 5f, 45f, 5f, timeSource.nowMs, timeSource.monotonicNanos())
+        val announcedCues = mutableListOf<Pair<Maneuver?, Double>>()
+        val navStates = mutableListOf<NavigationState>()
+        var locationUpdateCalls = 0
+
+        val router = RouteRouter(
+            activeModeProvider = { MapProviderMode.DIRECTIONS },
+            apiKeyProvider = { "test-key" },
+            dispatchers = dispatchers,
+            directionsFetcher = { _, _, _ -> RouteOutcome.Success(sampleRoute()) },
+        )
+
+        val coordinator = DashNavigationCoordinator(
+            navEngine = DefaultNavigationEngine(timeSource),
+            routeRouter = router,
+            announceCue = { m, dist, _ -> announcedCues += m to dist },
+            lastKnownLocationProvider = { currentLoc },
+            timeSource = timeSource,
+            dispatchers = dispatchers,
+            scope = backgroundScope,
+        )
+        coordinator.onNavigationState = { navStates += it }
+        coordinator.onLocationUpdated = { locationUpdateCalls++ }
+
+        coordinator.setDestination("Office", 12.9736, 77.5966)
+        runCurrent()
+
+        assertTrue(coordinator.state.value.hasDestination)
+        assertTrue(coordinator.state.value.hasRoute)
+
+        coordinator.onLocationSample(currentLoc)
+        assertEquals(NavigationGpsStatus.GOOD, coordinator.state.value.gpsStatus)
+        assertEquals(1, locationUpdateCalls)
+        assertTrue(navStates.isNotEmpty())
+
+        // Advance near turn so ManeuverAnnounce fires.
+        timeSource.nowMs += 2_000L
+        currentLoc = NavigationLocation(12.9725, 77.5955, 8f, 45f, 5f, timeSource.nowMs, timeSource.monotonicNanos())
+        coordinator.onLocationSample(currentLoc)
+        assertTrue("Expected voice maneuver cue", announcedCues.any { it.first?.type == ManeuverType.TURN_LEFT })
+
+        // Silence > 5s causes watchdog to transition GOOD -> WEAK/LOST and increment drop counter.
+        timeSource.nowMs += 15_000L
+        coordinator.onWatchdogTick()
+        assertEquals(NavigationGpsStatus.LOST, coordinator.state.value.gpsStatus)
+        assertTrue(coordinator.telemetryStats().gpsDropsCount >= 1)
+
+        coordinator.exitNavigation()
+        assertFalse(coordinator.state.value.hasDestination)
+        assertFalse(coordinator.state.value.hasRoute)
+    }
+
+    @Test
+    fun offRouteFixes_deduplicateInFlightRerouteRequests() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val timeSource = FakeTimeSource()
+        var routeFetchCount = 0
+
+        val router = RouteRouter(
+            activeModeProvider = { MapProviderMode.DIRECTIONS },
+            apiKeyProvider = { "test-key" },
+            dispatchers = dispatchers,
+            directionsFetcher = { _, _, _ ->
+                routeFetchCount++
+                if (routeFetchCount == 1) {
+                    RouteOutcome.Success(sampleRoute())
+                } else {
+                    RouteOutcome.Failure(RouteError.NETWORK_ERROR, "offline")
+                }
+            },
+        )
+
+        val origin = NavigationLocation(12.9716, 77.5946, 5f, 45f, 5f, timeSource.nowMs, timeSource.monotonicNanos())
+        val coordinator = DashNavigationCoordinator(
+            navEngine = DefaultNavigationEngine(timeSource),
+            routeRouter = router,
+            announceCue = { _, _, _ -> },
+            lastKnownLocationProvider = { origin },
+            timeSource = timeSource,
+            dispatchers = dispatchers,
+            scope = backgroundScope,
+        )
+
+        coordinator.setDestination("Office", 12.9736, 77.5966)
+        runCurrent()
+        assertEquals(1, routeFetchCount)
+
+        // Feed consecutive far-off-route samples (>45m off route for >=5s) before running launched reroute job.
+        val farLoc1 = NavigationLocation(13.0500, 77.7000, 10f, 0f, 5f, timeSource.nowMs + 1_000L, (timeSource.nowMs + 1_000L) * 1_000_000L)
+        timeSource.nowMs += 1_000L
+        coordinator.onLocationSample(farLoc1)
+
+        val farLoc2 = NavigationLocation(13.0510, 77.7010, 10f, 0f, 5f, timeSource.nowMs + 6_000L, (timeSource.nowMs + 6_000L) * 1_000_000L)
+        timeSource.nowMs += 6_000L
+        coordinator.onLocationSample(farLoc2)
+
+        val farLoc3 = NavigationLocation(13.0520, 77.7020, 10f, 0f, 5f, timeSource.nowMs + 6_000L, (timeSource.nowMs + 6_000L) * 1_000_000L)
+        timeSource.nowMs += 6_000L
+        coordinator.onLocationSample(farLoc3)
+
+        runCurrent()
+        // Initial fetch (1) + single debounced reroute (1) = 2 total fetches.
+        assertEquals(2, routeFetchCount)
+        assertEquals(1, coordinator.telemetryStats().rerouteCount)
+    }
+}

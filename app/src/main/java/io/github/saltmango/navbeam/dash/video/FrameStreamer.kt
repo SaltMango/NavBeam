@@ -1,7 +1,7 @@
 package io.github.saltmango.navbeam.dash.video
 
 import android.graphics.Bitmap
-import io.github.saltmango.navbeam.dash.DashSession
+import io.github.saltmango.navbeam.dash.link.DashSession
 
 data class StreamerConfig(
     val session: DashSession,

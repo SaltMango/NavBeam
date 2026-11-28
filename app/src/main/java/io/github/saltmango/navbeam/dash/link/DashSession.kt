@@ -1,38 +1,67 @@
-package io.github.saltmango.navbeam.dash
+package io.github.saltmango.navbeam.dash.link
 
-import android.util.Log
+import android.net.Network
+import io.github.saltmango.navbeam.core.AndroidTimeSource
+import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
-import io.github.saltmango.navbeam.nav.engine.NavigationState
+import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
+import io.github.saltmango.navbeam.dash.profile.NetworkConfig
+import io.github.saltmango.navbeam.dash.profile.ProtocolConfig
 import io.github.saltmango.navbeam.dash.profile.TlvSpec
 import io.github.saltmango.navbeam.dash.protocol.AuthEvent
 import io.github.saltmango.navbeam.dash.protocol.DashAuth
 import io.github.saltmango.navbeam.dash.protocol.DashCommands
 import io.github.saltmango.navbeam.dash.protocol.DashPacket
-import io.github.saltmango.navbeam.dash.protocol.ManeuverDashMapper
 import io.github.saltmango.navbeam.dash.protocol.Tlv
-import kotlinx.coroutines.*
+import io.github.saltmango.navbeam.nav.engine.NavigationState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.BindException
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 enum class DashState { IDLE, CONNECTING, AUTHENTICATING, CONNECTED, PROJECTING, STREAMING, ERROR }
+
+/** Diagnostic overrides passed into [DashSession] so transport never reads ViewModel constants. */
+data class DashSessionDebugOptions(
+    val forceUnknownManeuver: Boolean = false,
+    val suppressNavInfo: Boolean = false,
+)
 
 /**
  * Hardware dash session control flow driven by the active [DashProfile]:
  *   1. Open sockets (RX bound first).
  *   2. Send initial burst on control TX port.
- *   3. If auth is enabled, RX loop ingests pubkey TLVs → sends encrypted session key → waits for confirm.
- *   4. Nav entry: route-card ×4 → projectionFrame → navPlaceholder → navStart → route-card.
+ *   3. If auth is enabled, RX loop ingests pubkey TLVs -> sends encrypted session key -> waits for confirm.
+ *   4. Nav entry: route-card x4 -> projectionFrame -> navPlaceholder -> navStart -> route-card.
  *   5. Start RTP + projection keep-alive + route-card keep-alive.
- * The RX loop runs the WHOLE time, answering auth, frame-decoded acks, and button events.
+ * The RX loop runs continuously to handle auth, frame-decoded acks, and button events.
  */
-class DashSession(private val scope: CoroutineScope) {
+class DashSession(
+    private val scope: CoroutineScope,
+    private val profileProvider: () -> DashProfile = { DashProfileRepository.activeProfile.value },
+    private val dispatchers: AppDispatchers = AppDispatchers,
+    private val timeSource: TimeSource = AndroidTimeSource,
+    private val debugOptions: DashSessionDebugOptions = DashSessionDebugOptions(),
+    private val socketFactory: (Network?, NetworkConfig, ProtocolConfig) -> DashTransport = { net, netCfg, protoCfg ->
+        DashSocket(net, netCfg, protoCfg, dispatchers)
+    },
+) {
     companion object {
         private const val TAG = "DashSession"
     }
 
-    private val activeProfile: DashProfile get() = DashProfileRepository.activeProfile.value
+    private val activeProfile: DashProfile get() = profileProvider()
     private val activeProtocol get() = activeProfile.protocol
     private val authTimeoutMs get() = activeProtocol.authTimeoutMs
     private val projHbMs get() = activeProtocol.projKeepAliveMs
@@ -50,7 +79,7 @@ class DashSession(private val scope: CoroutineScope) {
         return s == DashState.PROJECTING || s == DashState.STREAMING
     }
 
-    private var socket: DashSocket? = null
+    private var socket: DashTransport? = null
     private var auth: DashAuth? = null
     @Volatile private var authConfirmed = false
     @Volatile private var authRetries = 0
@@ -75,6 +104,11 @@ class DashSession(private val scope: CoroutineScope) {
     @Volatile private var npArtist = ""
     @Volatile private var caller: String? = null
 
+    @Volatile private var navSnapshot: NavInfoSnapshot = NavInfoSnapshot()
+
+    fun currentNavSnapshot(): NavInfoSnapshot = navSnapshot
+    fun isVideoProjectionEnabled(): Boolean = videoProjectionEnabled
+
     /** Push the latest now-playing metadata; sent to the dash while streaming (null title = hide). */
     fun updateNowPlaying(title: String?, album: String, artist: String) {
         npTitle = title?.takeIf { it.isNotBlank() }
@@ -83,37 +117,22 @@ class DashSession(private val scope: CoroutineScope) {
     }
 
     /** Push the current incoming-call caller name (null clears it). */
-    fun updateCall(callerName: String?) { caller = callerName?.takeIf { it.isNotBlank() } }
-
-    @Volatile private var navManeuver: Int = 0
-    @Volatile private var navSecondaryManeuver: Int = 0
-    @Volatile private var navSecondaryDist: Int = 0
-    @Volatile private var navSecondaryUnit: Int = 0
-    @Volatile private var navPrimaryDist: Int = 0
-    @Volatile private var navPrimaryUnit: Int = 0
-    @Volatile private var navTotalDist: Int = 0
-    @Volatile private var navTotalUnit: Int = 0
-    @Volatile private var navEta: String? = null
-    @Volatile private var navInstruction: String? = null
-    @Volatile private var navActive: Boolean = false
-
-    /**
-     * Called when a brand-new route is loaded — resets the nav glyph back to DEPART so
-     * the dash shows the departure icon in the gap before the first GPS fix arrives.
-     */
-    fun resetNavForNewRoute() {
-        val profile = activeProfile
-        val metersUnit = DashCommands.unitMeters(profile)
-        navManeuver = DashCommands.maneuverCode(profile, "DEPART")
-        navSecondaryManeuver = DashCommands.maneuverCode(profile, "BLANK")
-        navSecondaryDist = 0
-        navSecondaryUnit = metersUnit
-        navPrimaryDist = 0
-        navActive = false
-        Log.d(TAG, "resetNavForNewRoute: primary=0x%02X, secondary=0x%02X".format(navManeuver, navSecondaryManeuver))
+    fun updateCall(callerName: String?) {
+        caller = callerName?.takeIf { it.isNotBlank() }
     }
 
-    /** Push the latest turn-by-turn figures; sent to the dash at 1 Hz. */
+    /** Reset nav glyph back to DEPART when loading a fresh route before the first GPS fix arrives. */
+    fun resetNavForNewRoute() {
+        navSnapshot = DashNavFormatter.initialSnapshot(activeProfile)
+        AppLog.d(TAG) {
+            "resetNavForNewRoute: primary=0x%02X, secondary=0x%02X".format(
+                navSnapshot.maneuver,
+                navSnapshot.secondaryManeuver,
+            )
+        }
+    }
+
+    /** Push explicit turn-by-turn figures; sent to the dash at 1 Hz. */
     fun updateNavInfo(
         maneuver: Int,
         primaryDist: Int,
@@ -122,69 +141,51 @@ class DashSession(private val scope: CoroutineScope) {
         totalUnit: Int,
         etaHHMM: String? = null,
     ) {
-        navManeuver = maneuver
-        navPrimaryDist = primaryDist
-        navPrimaryUnit = primaryUnit
-        navTotalDist = totalDist
-        navTotalUnit = totalUnit
-        navEta = etaHHMM
-        navActive = true
+        navSnapshot = navSnapshot.copy(
+            maneuver = maneuver,
+            primaryDist = primaryDist,
+            primaryUnit = primaryUnit,
+            totalDist = totalDist,
+            totalUnit = totalUnit,
+            etaHHMM = etaHHMM,
+            active = true,
+        )
     }
 
-    private fun liveRouteCard(projectionOn: Boolean): ByteArray {
-        val profile = activeProfile
-        val maneuver = if (io.github.saltmango.navbeam.viewmodel.DashViewModel.DEBUG_FORCE_MANEUVER)
-            DashCommands.maneuverCode(profile, "UNKNOWN", navManeuver) else navManeuver
-        val titleText = navInstruction ?: destinationName
-        return if (navActive) DashCommands.routeCard(
-            profile = profile,
-            title = titleText,
+    private fun liveRouteCard(projectionOn: Boolean): ByteArray =
+        DashNavFormatter.buildRouteCardPacket(
+            profile = activeProfile,
+            destinationName = destinationName,
+            snapshot = navSnapshot,
             projectionOn = projectionOn,
-            maneuver = maneuver,
-            secondaryManeuver = navSecondaryManeuver,
-            secondaryDist = navSecondaryDist,
-            secondaryUnit = navSecondaryUnit,
-            primaryDist = navPrimaryDist,
-            primaryUnit = navPrimaryUnit,
-            totalDist = navTotalDist,
-            totalUnit = navTotalUnit,
-            etaHHMM = navEta,
+            forceUnknownManeuver = debugOptions.forceUnknownManeuver,
         )
-        else DashCommands.routeCard(profile, destinationName, projectionOn)
-    }
 
     // ── Public API ────────────────────────────────────────────────────────
 
-    fun connect(ssid: String, network: android.net.Network? = null, hostname: String = "NavBeam") {
+    fun connect(ssid: String, network: Network? = null, hostname: String = "NavBeam") {
         if (_state.value != DashState.IDLE && _state.value != DashState.ERROR) return
-        Log.i(TAG, "connect() — network=$network")
+        AppLog.i(TAG) { "connect() — network=$network" }
         AppLog.diag("session", "connect(hostnameLen=${hostname.length})")
-        sessionJob = scope.launch(Dispatchers.IO) { runSession(ssid, network, hostname) }
+        sessionJob = scope.launch(dispatchers.networking) { runSession(ssid, network, hostname) }
     }
 
     fun enableVideoProjection() {
         if (videoProjectionEnabled) return
         videoProjectionEnabled = true
-        Log.i(TAG, "Video projection enabled")
+        AppLog.i(TAG) { "Video projection enabled" }
         if (isNavigationRunning()) {
             launchProjectionHeartbeat()
-            scope.launch(Dispatchers.IO) {
+            scope.launch(dispatchers.networking) {
                 socket?.let { sock ->
                     sock.send(liveRouteCard(projectionOn = true))
-                    if (navActive) {
+                    if (navSnapshot.active) {
                         sock.send(
-                            DashCommands.activeNavPacket(
+                            DashNavFormatter.buildActiveNavPacket(
                                 profile = activeProfile,
-                                maneuver = navManeuver,
-                                primaryDist = navPrimaryDist,
-                                primaryUnit = navPrimaryUnit,
-                                totalDist = navTotalDist,
-                                totalUnit = navTotalUnit,
-                                secondaryManeuver = navSecondaryManeuver,
-                                secondaryDist = navSecondaryDist,
-                                secondaryUnit = navSecondaryUnit,
+                                snapshot = navSnapshot,
                                 projectionOn = true,
-                                roadName = navInstruction
+                                forceUnknownManeuver = debugOptions.forceUnknownManeuver,
                             )
                         )
                     }
@@ -196,31 +197,24 @@ class DashSession(private val scope: CoroutineScope) {
     fun disableVideoProjection() {
         if (!videoProjectionEnabled) return
         videoProjectionEnabled = false
-        Log.i(TAG, "Video projection disabled")
+        AppLog.i(TAG) { "Video projection disabled" }
         projHbJob?.cancel()
         projHbJob = null
 
-        scope.launch(Dispatchers.IO) {
+        scope.launch(dispatchers.networking) {
             val profile = activeProfile
             socket?.let { sock ->
                 runCatching { sock.send(DashCommands.projectionStop(profile)) }
                 runCatching { sock.send(DashCommands.projectionOff(profile)) }
                 if (isNavigationRunning()) {
                     sock.send(liveRouteCard(projectionOn = false))
-                    if (navActive) {
+                    if (navSnapshot.active) {
                         sock.send(
-                            DashCommands.activeNavPacket(
+                            DashNavFormatter.buildActiveNavPacket(
                                 profile = profile,
-                                maneuver = navManeuver,
-                                primaryDist = navPrimaryDist,
-                                primaryUnit = navPrimaryUnit,
-                                totalDist = navTotalDist,
-                                totalUnit = navTotalUnit,
-                                secondaryManeuver = navSecondaryManeuver,
-                                secondaryDist = navSecondaryDist,
-                                secondaryUnit = navSecondaryUnit,
+                                snapshot = navSnapshot,
                                 projectionOn = false,
-                                roadName = navInstruction
+                                forceUnknownManeuver = debugOptions.forceUnknownManeuver,
                             )
                         )
                     }
@@ -234,11 +228,7 @@ class DashSession(private val scope: CoroutineScope) {
         if (_state.value == DashState.IDLE || _state.value == DashState.ERROR) return
 
         if (isNavigationRunning()) {
-            if (projection) {
-                enableVideoProjection()
-            } else {
-                disableVideoProjection()
-            }
+            if (projection) enableVideoProjection() else disableVideoProjection()
             return
         }
 
@@ -255,16 +245,18 @@ class DashSession(private val scope: CoroutineScope) {
 
     private fun startVideoProjection() {
         val sock = socket ?: return
-        navActive = true
+        navSnapshot = navSnapshot.copy(active = true)
         sessionJob?.cancel()
-        sessionJob = scope.launch(Dispatchers.IO) {
+        sessionJob = scope.launch(dispatchers.networking) {
             try {
                 enterNavMode(sock)
                 _state.value = DashState.PROJECTING
-                Log.i(TAG, "PROJECTING ✓")
+                AppLog.i(TAG) { "PROJECTING" }
                 AppLog.diag("session", "nav-mode kick sent — PROJECTING (waiting for video pipeline)")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Projection start failed", e)
+                AppLog.e(TAG, "Projection start failed", e)
                 fail("Failed to start projection: ${e.message}")
             }
         }
@@ -272,21 +264,23 @@ class DashSession(private val scope: CoroutineScope) {
 
     private fun startNavigationOnly() {
         val sock = socket ?: return
-        navActive = true
+        navSnapshot = navSnapshot.copy(active = true)
         sessionJob?.cancel()
-        sessionJob = scope.launch(Dispatchers.IO) {
+        sessionJob = scope.launch(dispatchers.networking) {
             try {
                 enterNavMode(sock)
                 _state.value = DashState.STREAMING
-                Log.i(TAG, "STREAMING ✓ (Navigation only)")
+                AppLog.i(TAG) { "STREAMING (Navigation only)" }
                 AppLog.diag("session", "nav-mode kick sent — STREAMING (Navigation only)")
-                withContext(Dispatchers.Main) {
+                withContext(dispatchers.main) {
                     launchRouteCardKeepAlive()
                     launchNavInfo()
                     launchMediaInfo()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Navigation start failed", e)
+                AppLog.e(TAG, "Navigation start failed", e)
                 fail("Failed to start navigation: ${e.message}")
             }
         }
@@ -301,9 +295,9 @@ class DashSession(private val scope: CoroutineScope) {
         routeCardJob?.cancel(); routeCardJob = null
         navInfoJob?.cancel(); navInfoJob = null
         mediaInfoJob?.cancel(); mediaInfoJob = null
-        navActive = false
+        navSnapshot = navSnapshot.copy(active = false)
 
-        scope.launch(Dispatchers.IO) {
+        scope.launch(dispatchers.networking) {
             val profile = activeProfile
             socket?.let {
                 runCatching { it.send(DashCommands.projectionStop(profile)) }
@@ -321,7 +315,9 @@ class DashSession(private val scope: CoroutineScope) {
         launchMediaInfo()
     }
 
-    fun sendRtp(data: ByteArray, length: Int) { socket?.sendRtp(data, length) }
+    fun sendRtp(data: ByteArray, length: Int) {
+        socket?.sendRtp(data, length)
+    }
 
     fun setReceiveTimeout(ms: Int) {
         socket?.setReceiveTimeout(ms)
@@ -331,9 +327,9 @@ class DashSession(private val scope: CoroutineScope) {
 
     fun updateRouteCard(name: String) {
         destinationName = name.ifBlank { "NavBeam" }
-        navActive = false
+        navSnapshot = navSnapshot.copy(active = false)
         if (isNavigationRunning()) {
-            scope.launch(Dispatchers.IO) {
+            scope.launch(dispatchers.networking) {
                 val sock = socket ?: return@launch
                 val profile = activeProfile
                 sock.send(liveRouteCard(projectionOn = videoProjectionEnabled))
@@ -349,8 +345,9 @@ class DashSession(private val scope: CoroutineScope) {
 
     fun disconnect() {
         sessionJob?.cancel(); sessionJob = null
-        rxJob?.cancel(); projHbJob?.cancel(); routeCardJob?.cancel(); heartbeatJob?.cancel(); navInfoJob?.cancel(); mediaInfoJob?.cancel()
-        navActive = false
+        rxJob?.cancel(); projHbJob?.cancel(); routeCardJob?.cancel()
+        heartbeatJob?.cancel(); navInfoJob?.cancel(); mediaInfoJob?.cancel()
+        navSnapshot = navSnapshot.copy(active = false)
         val profile = activeProfile
         socket?.let {
             runCatching { it.send(DashCommands.projectionStop(profile)) }
@@ -359,18 +356,18 @@ class DashSession(private val scope: CoroutineScope) {
         }
         socket = null
         _state.value = DashState.IDLE
-        Log.i(TAG, "Disconnected")
+        AppLog.i(TAG) { "Disconnected" }
     }
 
     // ── Internal ──────────────────────────────────────────────────────────
 
-    private suspend fun runSession(ssid: String, network: android.net.Network? = null, hostname: String = "NavBeam") {
+    private suspend fun runSession(ssid: String, network: Network? = null, hostname: String = "NavBeam") {
         try {
             _state.value = DashState.CONNECTING
             val profile = activeProfile
             val sock = try {
-                DashSocket(network, profile.network, profile.protocol).also { socket = it }
-            } catch (e: java.net.BindException) {
+                socketFactory(network, profile.network, profile.protocol).also { socket = it }
+            } catch (e: BindException) {
                 fail("Port in use (${e.message})")
                 return
             }
@@ -384,7 +381,7 @@ class DashSession(private val scope: CoroutineScope) {
             launchReceiveLoop(sock)
 
             _state.value = DashState.AUTHENTICATING
-            Log.i(TAG, "Starting session handshake…")
+            AppLog.i(TAG) { "Starting session handshake..." }
 
             val burst = DashCommands.initialBurst(profile, hostname)
             for ((idx, pkt) in burst.withIndex()) {
@@ -395,15 +392,15 @@ class DashSession(private val scope: CoroutineScope) {
             val requiresAuth = activeProtocol.authType != "NONE"
             if (requiresAuth) {
                 AppLog.diag("auth", "burst sent — waiting up to ${authTimeoutMs}ms for confirmation")
-                Log.i(TAG, "Waiting up to ${authTimeoutMs}ms for auth confirmation…")
-                val deadline = System.currentTimeMillis() + authTimeoutMs
-                while (!authConfirmed && System.currentTimeMillis() < deadline) delay(100)
+                AppLog.i(TAG) { "Waiting up to ${authTimeoutMs}ms for auth confirmation..." }
+                val deadline = timeSource.wallTimeMs() + authTimeoutMs
+                while (!authConfirmed && timeSource.wallTimeMs() < deadline) delay(100)
 
                 if (!authConfirmed) {
                     fail("Auth timed out — no confirmation from display. Check SSID matches '$ssid'.")
                     return
                 }
-                Log.i(TAG, "Authenticated ✓")
+                AppLog.i(TAG) { "Authenticated" }
                 AppLog.diag("auth", "authenticated — entering nav mode")
 
                 sock.send(DashCommands.hostnameAnnounce(profile, hostname))
@@ -415,16 +412,17 @@ class DashSession(private val scope: CoroutineScope) {
 
             launchStatusHeartbeat(sock)
             _state.value = DashState.CONNECTED
-            Log.i(TAG, "CONNECTED ✓")
+            AppLog.i(TAG) { "CONNECTED" }
             AppLog.diag("session", "CONNECTED (heartbeat only)")
-
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Session error", e)
+            AppLog.e(TAG, "Session error", e)
             fail("${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
-    private suspend fun enterNavMode(sock: DashSocket) {
+    private suspend fun enterNavMode(sock: DashTransport) {
         val profile = activeProfile
         if (profile.commands.navContext.isNotEmpty()) {
             sock.send(DashCommands.navContext(profile)); delay(40)
@@ -445,29 +443,29 @@ class DashSession(private val scope: CoroutineScope) {
         }
         sock.send(DashCommands.navStart(profile)); delay(40)
         sock.send(DashCommands.routeCard(profile, destinationName, projectionOn = videoProjectionEnabled))
-        Log.i(TAG, "Nav mode kick sent")
+        AppLog.i(TAG) { "Nav mode kick sent" }
     }
 
-    private fun launchReceiveLoop(sock: DashSocket) {
-        rxJob = scope.launch(Dispatchers.IO) {
+    private fun launchReceiveLoop(sock: DashTransport) {
+        rxJob = scope.launch(dispatchers.networking) {
             while (isActive) {
                 val pkt = try {
                     sock.receive()
-                } catch (e: kotlinx.coroutines.CancellationException) {
+                } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "RX loop stopped — socket error: ${e.message}")
+                    AppLog.w(TAG, "RX loop stopped — socket error: ${e.message}")
                     AppLog.diag("error", "RX loop stopped — socket error: ${e.message}")
                     fail("Lost connection to dash")
                     break
                 } ?: continue
-                lastRxMs = System.currentTimeMillis()
+                lastRxMs = timeSource.wallTimeMs()
                 dispatchIncoming(pkt, sock)
             }
         }
     }
 
-    private fun dispatchIncoming(pkt: ByteArray, sock: DashSocket) {
+    private fun dispatchIncoming(pkt: ByteArray, sock: DashTransport) {
         val profile = activeProfile
         val cmd = profile.commands
         val tlvs = DashPacket.parseIncoming(pkt, profile.protocol.incomingHeaderOffset)
@@ -495,14 +493,14 @@ class DashSession(private val scope: CoroutineScope) {
             if (isAuthPacketType(tlv)) {
                 when (val ev = auth?.ingest(tlv)) {
                     is AuthEvent.SendKey -> {
-                        Log.i(TAG, "Got RSA pubkey — sending session key")
-                        AppLog.diag("auth", "RSA pubkey received → sending session key")
+                        AppLog.i(TAG) { "Got RSA pubkey — sending session key" }
+                        AppLog.diag("auth", "RSA pubkey received -> sending session key")
                         sock.send(ev.packet)
                     }
-                    AuthEvent.Confirmed -> { authConfirmed = true }
+                    AuthEvent.Confirmed -> authConfirmed = true
                     AuthEvent.Rejected -> {
                         authRetries++
-                        Log.w(TAG, "Auth rejected — retry #$authRetries")
+                        AppLog.w(TAG, "Auth rejected — retry #$authRetries")
                         AppLog.diag("auth", "REJECTED — retry #$authRetries")
                         auth?.reset()
                         if (authRetries <= maxAuthRetries) sock.send(DashCommands.authRequest(profile))
@@ -516,7 +514,7 @@ class DashSession(private val scope: CoroutineScope) {
                     idrAckSent = true
                     if (!loggedFirstAck) {
                         loggedFirstAck = true
-                        AppLog.diag("dash", "display DECODED first IDR — video accepted ✓")
+                        AppLog.diag("dash", "display DECODED first IDR — video accepted")
                     }
                     sock.send(DashCommands.frameDecodedIdr(profile))
                 }
@@ -533,9 +531,11 @@ class DashSession(private val scope: CoroutineScope) {
                 if (!buttonHandled) {
                     buttonHandled = true
                     val btn = tlv.value.last()
-                    AppLog.i(TAG) { "INPUT EVENT → code 0x${(btn.toInt() and 0xFF).toString(16).uppercase()}  full=${tlv.value.toHexFull()}" }
+                    AppLog.i(TAG) {
+                        "INPUT EVENT -> code 0x${(btn.toInt() and 0xFF).toString(16).uppercase()}  full=${tlv.value.toHexFull()}"
+                    }
                     sock.send(DashCommands.buttonAck(profile, btn))
-                    scope.launch(Dispatchers.Main) { onButton?.invoke(btn) }
+                    scope.launch(dispatchers.main) { onButton?.invoke(btn) }
                 }
                 continue
             }
@@ -544,8 +544,10 @@ class DashSession(private val scope: CoroutineScope) {
                 val plain = key?.let { aesDecryptCbc(tlv.value, it) }
                 AppLog.i(TAG) {
                     "DASH TELEMETRY (enc) sub=0x%02X enc(%dB)=%s  dec=%s".format(
-                        tlv.sub, tlv.value.size, tlv.value.toHexFull(),
-                        plain?.toHexFull() ?: "<key=${key != null}; decrypt failed>"
+                        tlv.sub,
+                        tlv.value.size,
+                        tlv.value.toHexFull(),
+                        plain?.toHexFull() ?: "<key=${key != null}; decrypt failed>",
                     )
                 }
                 continue
@@ -570,20 +572,21 @@ class DashSession(private val scope: CoroutineScope) {
         return true
     }
 
-    private fun launchStatusHeartbeat(sock: DashSocket) {
+    private fun launchStatusHeartbeat(sock: DashTransport) {
         heartbeatJob?.cancel()
-        heartbeatJob = scope.launch(Dispatchers.IO) {
+        heartbeatJob = scope.launch(dispatchers.networking) {
             var n = 0
             while (isActive) {
                 val profile = activeProfile
                 runCatching { sock.send(DashCommands.heartbeat(profile)) }
                 if (n++ % 30 == 0) runCatching { sock.send(DashCommands.timeSync(profile)) }
+                val now = timeSource.wallTimeMs()
                 if ((_state.value == DashState.STREAMING || _state.value == DashState.CONNECTED) &&
-                    lastRxMs > 0L && System.currentTimeMillis() - lastRxMs > rxWatchdogMs
+                    lastRxMs > 0L && now - lastRxMs > rxWatchdogMs
                 ) {
-                    val silent = (System.currentTimeMillis() - lastRxMs) / 1000
-                    Log.w(TAG, "RX watchdog: no display packets for ${silent}s — link lost")
-                    AppLog.diag("error", "RX watchdog: display silent ${silent}s → link lost")
+                    val silent = (now - lastRxMs) / 1000
+                    AppLog.w(TAG, "RX watchdog: no display packets for ${silent}s — link lost")
+                    AppLog.diag("error", "RX watchdog: display silent ${silent}s -> link lost")
                     fail("Display stopped responding — connection lost")
                     break
                 }
@@ -592,92 +595,30 @@ class DashSession(private val scope: CoroutineScope) {
         }
     }
 
-    private fun toDashDistance(profile: DashProfile, meters: Double): Pair<Int, Int> =
-        if (meters < 1000.0) meters.toInt().coerceIn(0, 0xFFFF) to DashCommands.unitMeters(profile)
-        else (meters / 100.0).toInt().coerceIn(0, 0xFFFF) to DashCommands.unitKmTenths(profile)
-
     fun updateNavigation(state: NavigationState) {
-        val s = _state.value
-        if (s != DashState.STREAMING) return
+        if (_state.value != DashState.STREAMING) return
+        val formatted = DashNavFormatter.formatNavSnapshot(
+            state = state,
+            profile = activeProfile,
+            nowWallMs = timeSource.wallTimeMs(),
+        ) ?: return
 
-        val profile = activeProfile
-        val progress = state.progress
-        val remainingDistance = progress.remainingDistance ?: return
-
-        val nextManeuver = state.maneuver.nextManeuver
-        val secondaryManeuver = state.maneuver.secondaryManeuver
-        val nextTurnM = if (nextManeuver != null) {
-            (nextManeuver.cumulativeMeters - progress.progress).coerceAtLeast(0.0)
-        } else {
-            remainingDistance
-        }
-        val secondaryTurnM = if (secondaryManeuver != null) {
-            (secondaryManeuver.cumulativeMeters - progress.progress).coerceAtLeast(0.0)
-        } else {
-            0.0
-        }
-
-        val (pv, pu) = toDashDistance(profile, nextTurnM)
-        val (tv, tu) = toDashDistance(profile, remainingDistance)
-        val etaHHMM = progress.etaSeconds?.let {
-            val arrival = java.util.Calendar.getInstance().apply { add(java.util.Calendar.SECOND, it) }
-            "%02d%02d".format(arrival.get(java.util.Calendar.HOUR_OF_DAY), arrival.get(java.util.Calendar.MINUTE))
-        }
-
-        val (sv, su) = toDashDistance(profile, secondaryTurnM)
-
-        navManeuver = nextManeuver?.let { ManeuverDashMapper.dashCode(it, profile) }
-            ?: DashCommands.maneuverCode(profile, "STRAIGHT")
-
-        if (secondaryManeuver != null) {
-            navSecondaryManeuver = ManeuverDashMapper.dashCode(secondaryManeuver, profile)
-            var finalSv = sv
-            if (su == pu && finalSv <= pv) {
-                finalSv = pv + 1
-            }
-            navSecondaryDist = finalSv
-            navSecondaryUnit = su
-        } else {
-            navSecondaryManeuver = DashCommands.maneuverCode(profile, "BLANK")
-            navSecondaryDist = 0
-            navSecondaryUnit = DashCommands.unitMeters(profile)
-        }
-
-        navPrimaryDist = pv
-        navPrimaryUnit = pu
-        navTotalDist = tv
-        navTotalUnit = tu
-        navEta = etaHHMM
-        navInstruction = nextManeuver?.instruction?.let { instr ->
-            val ontoIndex = instr.indexOf("onto ", ignoreCase = true)
-            var road = if (ontoIndex != -1) instr.substring(ontoIndex + 5).trim() else instr
-            val parenIndex = road.indexOf("(")
-            if (parenIndex != -1) {
-                road = road.substring(0, parenIndex).trim()
-            }
-            val slashIndex = road.indexOf("/")
-            if (slashIndex != -1) {
-                road = road.substring(0, slashIndex).trim()
-            }
-            if (road.length > 25) {
-                road.take(22).trim() + "..."
-            } else {
-                road
-            }
-        }
+        val nextM = state.maneuver.nextManeuver
         val secM = state.maneuver.secondaryManeuver
         AppLog.d(TAG) {
             "Navigation Update: " +
-                "Primary: {type=${nextManeuver?.type}, raw=${nextManeuver?.rawGoogleManeuver}, instr=\"${nextManeuver?.instruction}\"} -> dashCode=0x%02X (dist=$pv). ".format(navManeuver) +
-                "Secondary: {type=${secM?.type}, raw=${secM?.rawGoogleManeuver}, instr=\"${secM?.instruction}\"} -> dashCode=0x%02X (dist=$navSecondaryDist, unit=$navSecondaryUnit)".format(navSecondaryManeuver)
+                "Primary: {type=${nextM?.type}, raw=${nextM?.rawGoogleManeuver}, instr=\"${nextM?.instruction}\"} -> dashCode=0x%02X (dist=${formatted.primaryDist}). "
+                    .format(formatted.maneuver) +
+                "Secondary: {type=${secM?.type}, raw=${secM?.rawGoogleManeuver}, instr=\"${secM?.instruction}\"} -> dashCode=0x%02X (dist=${formatted.secondaryDist}, unit=${formatted.secondaryUnit})"
+                    .format(formatted.secondaryManeuver)
         }
-        navActive = true
+        navSnapshot = formatted
     }
 
     private fun launchProjectionHeartbeat() {
         projHbJob?.cancel()
         if (!videoProjectionEnabled) return
-        projHbJob = scope.launch(Dispatchers.IO) {
+        projHbJob = scope.launch(dispatchers.networking) {
             while (isActive && _state.value == DashState.STREAMING && videoProjectionEnabled) {
                 socket?.send(DashCommands.projectionFrame(activeProfile))
                 delay(projHbMs)
@@ -687,7 +628,7 @@ class DashSession(private val scope: CoroutineScope) {
 
     private fun launchRouteCardKeepAlive() {
         routeCardJob?.cancel()
-        routeCardJob = scope.launch(Dispatchers.IO) {
+        routeCardJob = scope.launch(dispatchers.networking) {
             while (isActive && _state.value == DashState.STREAMING) {
                 socket?.send(liveRouteCard(projectionOn = videoProjectionEnabled))
                 delay(routeCardMs)
@@ -697,25 +638,16 @@ class DashSession(private val scope: CoroutineScope) {
 
     private fun launchNavInfo() {
         navInfoJob?.cancel()
-        navInfoJob = scope.launch(Dispatchers.IO) {
+        navInfoJob = scope.launch(dispatchers.networking) {
             while (isActive && _state.value == DashState.STREAMING) {
-                if (!io.github.saltmango.navbeam.viewmodel.DashViewModel.DEBUG_SUPPRESS_NAV_INFO && navActive) {
-                    val profile = activeProfile
-                    val maneuver = if (io.github.saltmango.navbeam.viewmodel.DashViewModel.DEBUG_FORCE_MANEUVER)
-                        DashCommands.maneuverCode(profile, "UNKNOWN", navManeuver) else navManeuver
+                val snap = navSnapshot
+                if (!debugOptions.suppressNavInfo && snap.active) {
                     socket?.send(
-                        DashCommands.activeNavPacket(
-                            profile = profile,
-                            maneuver = maneuver,
-                            primaryDist = navPrimaryDist,
-                            primaryUnit = navPrimaryUnit,
-                            totalDist = navTotalDist,
-                            totalUnit = navTotalUnit,
-                            secondaryManeuver = navSecondaryManeuver,
-                            secondaryDist = navSecondaryDist,
-                            secondaryUnit = navSecondaryUnit,
+                        DashNavFormatter.buildActiveNavPacket(
+                            profile = activeProfile,
+                            snapshot = snap,
                             projectionOn = videoProjectionEnabled,
-                            roadName = navInstruction
+                            forceUnknownManeuver = debugOptions.forceUnknownManeuver,
                         )
                     )
                 }
@@ -726,7 +658,7 @@ class DashSession(private val scope: CoroutineScope) {
 
     private fun launchMediaInfo() {
         mediaInfoJob?.cancel()
-        mediaInfoJob = scope.launch(Dispatchers.IO) {
+        mediaInfoJob = scope.launch(dispatchers.networking) {
             var prevCaller: String? = null
             var loggedNp = false
             var loggedCall = false
@@ -736,16 +668,23 @@ class DashSession(private val scope: CoroutineScope) {
                 when {
                     c != null -> {
                         runCatching { socket?.send(DashCommands.callNotify(profile, c)) }
-                        if (!loggedCall) { loggedCall = true
-                            AppLog.diag("media", "TX call card (active)") }
+                        if (!loggedCall) {
+                            loggedCall = true
+                            AppLog.diag("media", "TX call card (active)")
+                        }
                     }
-                    prevCaller != null -> { runCatching { socket?.send(DashCommands.callClear(profile)) }; loggedCall = false }
+                    prevCaller != null -> {
+                        runCatching { socket?.send(DashCommands.callClear(profile)) }
+                        loggedCall = false
+                    }
                 }
                 prevCaller = c
                 npTitle?.let {
                     runCatching { socket?.send(DashCommands.nowPlaying(profile, it, npAlbum, npArtist)) }
-                    if (!loggedNp) { loggedNp = true
-                        AppLog.diag("media", "TX now-playing (active)") }
+                    if (!loggedNp) {
+                        loggedNp = true
+                        AppLog.diag("media", "TX now-playing (active)")
+                    }
                 }
                 delay(routeCardMs)
             }
@@ -753,10 +692,12 @@ class DashSession(private val scope: CoroutineScope) {
     }
 
     private fun fail(msg: String) {
-        Log.e(TAG, "ERROR — $msg")
+        AppLog.e(TAG, "ERROR — $msg")
         AppLog.diag("error", "session fail: $msg")
-        rxJob?.cancel(); heartbeatJob?.cancel()
-        socket?.close(); socket = null
+        rxJob?.cancel()
+        heartbeatJob?.cancel()
+        socket?.close()
+        socket = null
         _state.value = DashState.ERROR
         onError?.invoke(msg)
     }
@@ -766,11 +707,11 @@ class DashSession(private val scope: CoroutineScope) {
 
     private fun aesDecryptCbc(ivAndCt: ByteArray, key: ByteArray): ByteArray? = runCatching {
         if (key.size != 32 || ivAndCt.size <= 16 || (ivAndCt.size - 16) % 16 != 0) return null
-        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
         cipher.init(
-            javax.crypto.Cipher.DECRYPT_MODE,
-            javax.crypto.spec.SecretKeySpec(key, "AES"),
-            javax.crypto.spec.IvParameterSpec(ivAndCt.copyOfRange(0, 16)),
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(key, "AES"),
+            IvParameterSpec(ivAndCt.copyOfRange(0, 16)),
         )
         cipher.doFinal(ivAndCt.copyOfRange(16, ivAndCt.size))
     }.getOrNull()

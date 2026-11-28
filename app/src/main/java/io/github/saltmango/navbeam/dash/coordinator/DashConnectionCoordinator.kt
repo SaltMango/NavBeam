@@ -1,0 +1,539 @@
+package io.github.saltmango.navbeam.dash.coordinator
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.AndroidTimeSource
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.DeviceIdentity
+import io.github.saltmango.navbeam.core.TimeSource
+import io.github.saltmango.navbeam.dash.link.DashKeepAliveService
+import io.github.saltmango.navbeam.dash.link.DashSession
+import io.github.saltmango.navbeam.dash.link.DashState
+import io.github.saltmango.navbeam.dash.link.DashWifiConfig
+import io.github.saltmango.navbeam.dash.link.DashWifiManager
+import io.github.saltmango.navbeam.dash.link.WifiConnStatus
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
+import io.github.saltmango.navbeam.dash.video.StreamerMetrics
+import io.github.saltmango.navbeam.nav.location.LocationTracker
+import io.github.saltmango.navbeam.nav.voice.VoiceManager
+import io.github.saltmango.navbeam.rides.RideRecorder
+import io.github.saltmango.navbeam.rides.RideRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Connection lifecycle snapshot exposed by [DashConnectionCoordinator]. */
+enum class LinkConnectionStage { OFFLINE, WIFI, AUTH, CONNECTED, STREAMING, ERROR }
+
+data class ConnectionCoordinatorState(
+    val stage: LinkConnectionStage = LinkConnectionStage.OFFLINE,
+    val ssid: String = "",
+    val wifiPassword: String = "",
+    val errorMessage: String? = null,
+    val retryAttempt: Int = 0,
+    val needsWifiOn: Boolean = false,
+)
+
+/**
+ * Coordinates Wi-Fi discovery, [DashSession] auth retries, reconnect-giveup & sustained link-loss
+ * rider alerts, [DashKeepAliveService] wake/wifi locks, and [RideRecorder] telemetry persistence.
+ */
+class DashConnectionCoordinator(
+    context: Context,
+    private val wifiManager: DashWifiManager,
+    private val session: DashSession,
+    private val dashConfig: DashWifiConfig,
+    private val locationTracker: LocationTracker,
+    private val voiceManager: VoiceManager,
+    private val rideRepo: RideRepository,
+    private val scope: CoroutineScope,
+    private val dispatchers: AppDispatchers = AppDispatchers,
+    private val timeSource: TimeSource = AndroidTimeSource,
+    private val apkShaProvider: (Context) -> String = { "" },
+    private val onDiagLifecycle: (action: String, reason: String) -> Unit = { _, _ -> },
+    private val onStartProjection: () -> Unit,
+    private val onStartActiveModeController: () -> Unit,
+    private val onTeardownPipeline: () -> Unit,
+    private val destinationNameProvider: () -> String?,
+    private val stopNamesProvider: () -> List<String>,
+    private val navTelemetryProvider: () -> NavigationTelemetryStats,
+    private val onResetNavTelemetry: () -> Unit,
+    private val streamerMetricsProvider: () -> StreamerMetrics?,
+    private val navModeProvider: () -> String,
+    private val streamQualityProvider: () -> String,
+    private val thermalThrottledProvider: () -> Boolean,
+) {
+    companion object {
+        private const val TAG = "DashConnCoordinator"
+        private const val RECONNECT_GIVEUP_MS = 120_000L
+        private const val CONN_LOST_ALERT_MS = 12_000L
+        private const val MISSING_PROFILE_ERROR =
+            "No hardware profile loaded. Upload a dash profile JSON in Settings first."
+    }
+
+    private val appContext = context.applicationContext
+    private val recorder = RideRecorder()
+
+    private val _state = MutableStateFlow(
+        ConnectionCoordinatorState(
+            ssid = dashConfig.ssid,
+            wifiPassword = dashConfig.password,
+        )
+    )
+    val state: StateFlow<ConnectionCoordinatorState> = _state.asStateFlow()
+
+    @Volatile var userWantsConnection: Boolean = false
+        private set
+    @Volatile var userWantsProjection: Boolean = false
+        private set
+    private var autoStartProjectionOnConnect = false
+    private var authAttempts = 0
+    private var reconnectCount = 0
+
+    private var giveupJob: Job? = null
+    private var connLostAlertJob: Job? = null
+    private var connLostAlerted = false
+    private var recordJob: Job? = null
+    private var jobsStarted = false
+
+    fun bind() {
+        if (jobsStarted) return
+        jobsStarted = true
+
+        wifiManager.onSsidResolved = { learned ->
+            dashConfig.ssid = learned
+            _state.update { it.copy(ssid = learned) }
+        }
+
+        session.onError = { msg ->
+            AppLog.diag("error", msg)
+            _state.update { it.copy(errorMessage = msg) }
+            refreshStage()
+        }
+
+        scope.launch(dispatchers.main) {
+            var prevId = DashProfileRepository.activeProfile.value.id
+            DashProfileRepository.activeProfile.collect { profile ->
+                if (prevId.isNotBlank() && profile.isConfigured && prevId != profile.id) {
+                    dashConfig.forgetDash()
+                }
+                prevId = profile.id
+                _state.update { s ->
+                    val clearMissingProfileErr = profile.isConfigured &&
+                        s.stage == LinkConnectionStage.ERROR &&
+                        s.errorMessage == MISSING_PROFILE_ERROR
+                    s.copy(
+                        ssid = dashConfig.ssid,
+                        wifiPassword = dashConfig.password,
+                        errorMessage = if (clearMissingProfileErr) null else s.errorMessage,
+                    )
+                }
+                if (profile.isConfigured &&
+                    _state.value.stage == LinkConnectionStage.ERROR &&
+                    _state.value.errorMessage == null
+                ) {
+                    refreshStage()
+                }
+            }
+        }
+
+        scope.launch(dispatchers.main) {
+            wifiManager.isWifiEnabledFlow.collect { enabled ->
+                if (enabled && _state.value.needsWifiOn) {
+                    _state.update { it.copy(needsWifiOn = false) }
+                    if (userWantsConnection) connect()
+                }
+            }
+        }
+
+        scope.launch(dispatchers.main) {
+            wifiManager.state.collect { ws ->
+                AppLog.diag(
+                    "wifi",
+                    ws.status.toString() +
+                        (if (ws.ssid.isNotBlank()) " hasSsid=true" else "") +
+                        (ws.error?.let { " err=$it" } ?: ""),
+                )
+                when (ws.status) {
+                    WifiConnStatus.CONNECTED -> {
+                        refreshStage()
+                        if (userWantsConnection &&
+                            session.state.value in listOf(DashState.IDLE, DashState.ERROR)
+                        ) {
+                            delay(1_200L)
+                            if (userWantsConnection &&
+                                wifiManager.state.value.status == WifiConnStatus.CONNECTED
+                            ) {
+                                session.connect(
+                                    _state.value.ssid,
+                                    wifiManager.network,
+                                    DeviceIdentity.getDeviceLabel(appContext),
+                                )
+                            }
+                        }
+                    }
+                    WifiConnStatus.ERROR -> {
+                        stopRecording()
+                        userWantsConnection = false
+                        releaseBackgroundResources("wifi error: ${ws.error}")
+                        session.disconnect()
+                        _state.update { it.copy(errorMessage = ws.error) }
+                        refreshStage()
+                        onDiagLifecycle("stop", "wifi error / dash gone")
+                    }
+                    else -> refreshStage()
+                }
+            }
+        }
+
+        scope.launch(dispatchers.main) {
+            session.state.collect { sessionState ->
+                AppLog.diag("session", "-> $sessionState")
+                refreshStage()
+                if (sessionState == DashState.STREAMING || sessionState == DashState.CONNECTED) {
+                    cancelReconnectGiveup()
+                    cancelConnLostAlert()
+                } else if (userWantsConnection) {
+                    armReconnectGiveup()
+                    armConnLostAlert()
+                }
+                when (sessionState) {
+                    DashState.CONNECTED -> {
+                        authAttempts = 0
+                        _state.update { it.copy(retryAttempt = 0, errorMessage = null) }
+                        if (userWantsProjection || autoStartProjectionOnConnect) {
+                            autoStartProjectionOnConnect = false
+                            onStartProjection()
+                        } else {
+                            onTeardownPipeline()
+                        }
+                    }
+                    DashState.PROJECTING -> {
+                        authAttempts = 0
+                        _state.update { it.copy(retryAttempt = 0) }
+                        onStartActiveModeController()
+                    }
+                    DashState.STREAMING -> {
+                        authAttempts = 0
+                        _state.update { it.copy(retryAttempt = 0, errorMessage = null) }
+                        AppLog.event("dash_streaming")
+                    }
+                    DashState.ERROR -> {
+                        val maxAuthAttempts = DashProfileRepository
+                            .activeProfile.value.protocol.maxAuthAttempts.coerceAtLeast(1)
+                        if (userWantsConnection &&
+                            wifiManager.state.value.status == WifiConnStatus.CONNECTED &&
+                            authAttempts < maxAuthAttempts
+                        ) {
+                            authAttempts++
+                            _state.update { it.copy(retryAttempt = authAttempts, errorMessage = null) }
+                            delay(1_500L)
+                            if (userWantsConnection &&
+                                wifiManager.state.value.status == WifiConnStatus.CONNECTED
+                            ) {
+                                session.connect(
+                                    _state.value.ssid,
+                                    wifiManager.network,
+                                    DeviceIdentity.getDeviceLabel(appContext),
+                                )
+                            }
+                        } else {
+                            _state.update { it.copy(retryAttempt = 0) }
+                            if (userWantsConnection &&
+                                authAttempts >= maxAuthAttempts &&
+                                wifiManager.state.value.status == WifiConnStatus.CONNECTED
+                            ) {
+                                AppLog.e(TAG, "Auth retries exhausted ($authAttempts attempts)")
+                                giveUp("auth exhausted after $authAttempts attempts")
+                            }
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
+
+    fun connect(autoStartProj: Boolean = false) {
+        if (!DashProfileRepository.hasProfile()) {
+            userWantsConnection = false
+            autoStartProjectionOnConnect = false
+            authAttempts = 0
+            _state.update {
+                it.copy(
+                    stage = LinkConnectionStage.ERROR,
+                    errorMessage = MISSING_PROFILE_ERROR,
+                    retryAttempt = 0,
+                    needsWifiOn = false,
+                )
+            }
+            return
+        }
+        userWantsConnection = true
+        autoStartProjectionOnConnect = autoStartProj
+        authAttempts = 0
+        _state.update { it.copy(errorMessage = null, retryAttempt = 0, needsWifiOn = false) }
+
+        if (!wifiManager.isWifiEnabled()) {
+            _state.update { it.copy(needsWifiOn = true) }
+            return
+        }
+
+        onDiagLifecycle("init", "")
+        onDiagLifecycle("start", "connect")
+        AppLog.diag(
+            "build",
+            "apk=${apkShaProvider(appContext)} vc=${BuildConfig.VERSION_CODE} name=${BuildConfig.VERSION_NAME}",
+        )
+        AppLog.diag(
+            "connect",
+            "hasSsid=${dashConfig.ssid.isNotBlank()} needsDiscovery=${dashConfig.needsDiscovery} " +
+                "hasDest=${!destinationNameProvider().isNullOrBlank()}",
+        )
+
+        DashKeepAliveService.start(appContext)
+
+        if (dashConfig.needsDiscovery) {
+            wifiManager.findDashSsid(dashConfig.ssidPrefix)?.let { found ->
+                dashConfig.ssid = found
+                _state.update { it.copy(ssid = found) }
+            }
+        }
+
+        when {
+            wifiManager.state.value.status == WifiConnStatus.CONNECTED ->
+                session.connect(_state.value.ssid, wifiManager.network, DeviceIdentity.getDeviceLabel(appContext))
+            dashConfig.ssid.isNotBlank() ->
+                wifiManager.connect(dashConfig.ssid, dashConfig.password)
+            else ->
+                wifiManager.connect(dashConfig.ssidPrefix, dashConfig.password, prefixMatch = true)
+        }
+    }
+
+    fun startProjection() {
+        val s = session.state.value
+        if (s == DashState.PROJECTING || s == DashState.STREAMING) return
+        if (s != DashState.CONNECTED) {
+            AppLog.w(TAG, "Cannot start projection: state is $s")
+            return
+        }
+        userWantsProjection = true
+        locationTracker.start()
+        startRecording()
+        onStartActiveModeController()
+    }
+
+    fun stopProjection() {
+        userWantsProjection = false
+        locationTracker.stop()
+        stopRecording()
+        onTeardownPipeline()
+        refreshStage()
+    }
+
+    fun disconnect() {
+        userWantsConnection = false
+        cancelReconnectGiveup()
+        AppLog.diag("connect", "user disconnect")
+        stopProjection()
+        session.disconnect()
+        wifiManager.disconnect()
+        releaseBackgroundResources("user disconnect")
+        refreshStage()
+        onDiagLifecycle("stop", "disconnect")
+        AppLog.event("dash_disconnected")
+    }
+
+    fun shutdown() {
+        stopRecording()
+        session.disconnect()
+        wifiManager.disconnect()
+        releaseBackgroundResources("viewModel cleared")
+        onDiagLifecycle("stop", "app closed")
+    }
+
+    fun setSsid(s: String) {
+        val trimmed = s.trim()
+        dashConfig.ssid = trimmed
+        _state.update { it.copy(ssid = trimmed) }
+    }
+
+    fun setWifiPassword(p: String) {
+        dashConfig.password = p
+        _state.update { it.copy(wifiPassword = p) }
+    }
+
+    fun forgetDash() {
+        dashConfig.forgetDash()
+        _state.update { it.copy(ssid = "") }
+    }
+
+    fun incrementReconnectCount() {
+        reconnectCount++
+    }
+
+    private fun refreshStage() {
+        val wifi = wifiManager.state.value.status
+        val dash = session.state.value
+        val stage = when {
+            dash == DashState.STREAMING -> LinkConnectionStage.STREAMING
+            dash == DashState.CONNECTED -> LinkConnectionStage.CONNECTED
+            dash == DashState.ERROR || wifi == WifiConnStatus.ERROR -> LinkConnectionStage.ERROR
+            dash == DashState.AUTHENTICATING || dash == DashState.CONNECTING || dash == DashState.PROJECTING -> LinkConnectionStage.AUTH
+            wifi == WifiConnStatus.REQUESTING || wifi == WifiConnStatus.CONNECTED -> LinkConnectionStage.WIFI
+            _state.value.stage == LinkConnectionStage.ERROR && _state.value.errorMessage == MISSING_PROFILE_ERROR ->
+                LinkConnectionStage.ERROR
+            else -> LinkConnectionStage.OFFLINE
+        }
+        _state.update { it.copy(stage = stage) }
+    }
+
+    private fun releaseBackgroundResources(reason: String) {
+        AppLog.i(TAG) { "releaseBackgroundResources: $reason" }
+        userWantsProjection = false
+        autoStartProjectionOnConnect = false
+        onTeardownPipeline()
+        locationTracker.stop()
+        DashKeepAliveService.stop(appContext)
+    }
+
+    private fun giveUp(reason: String) {
+        cancelReconnectGiveup()
+        userWantsConnection = false
+        session.disconnect()
+        wifiManager.disconnect()
+        releaseBackgroundResources("gave up: $reason")
+        refreshStage()
+        AppLog.diag("error", "gave up: $reason — background released")
+        onDiagLifecycle("stop", reason)
+    }
+
+    private fun armReconnectGiveup() {
+        if (giveupJob?.isActive == true) return
+        giveupJob = scope.launch(dispatchers.main) {
+            delay(RECONNECT_GIVEUP_MS)
+            if (session.state.value != DashState.STREAMING) giveUp("reconnect window elapsed")
+        }
+    }
+
+    private fun cancelReconnectGiveup() {
+        giveupJob?.cancel()
+        giveupJob = null
+    }
+
+    private fun armConnLostAlert() {
+        if (connLostAlertJob?.isActive == true || connLostAlerted) return
+        connLostAlertJob = scope.launch(dispatchers.main) {
+            delay(CONN_LOST_ALERT_MS)
+            if (session.state.value != DashState.STREAMING && userWantsConnection) {
+                connLostAlerted = true
+                AppLog.diag("connect", "sustained link loss -> rider alert (vibrate + voice)")
+                runCatching {
+                    val v = appContext.getSystemService(Vibrator::class.java)
+                    v?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 300, 200, 300, 200, 300), -1))
+                }
+                voiceManager.alert("Dash disconnected. Restart the dash to reconnect.")
+            }
+        }
+    }
+
+    private fun cancelConnLostAlert() {
+        connLostAlertJob?.cancel()
+        connLostAlertJob = null
+        if (connLostAlerted) {
+            connLostAlerted = false
+            voiceManager.alert("Dash reconnected")
+        }
+    }
+
+    private fun startRecording() {
+        if (recorder.isRecording) return
+        onResetNavTelemetry()
+        reconnectCount = 0
+        val bState = getBatteryState()
+        recorder.start(
+            startBattery = bState.level,
+            startBatteryTemp = bState.temp,
+            destinationName = destinationNameProvider(),
+            stopNames = stopNamesProvider(),
+        )
+        recordJob = scope.launch(dispatchers.default) {
+            locationTracker.location.collect { loc ->
+                if (loc != null) {
+                    recorder.add(loc.latitude, loc.longitude, loc.speed, loc.accuracy, loc.time)
+                }
+            }
+        }
+    }
+
+    private fun stopRecording() {
+        recordJob?.cancel()
+        recordJob = null
+        if (!recorder.isRecording) return
+
+        val bState = getBatteryState()
+        val metrics = streamerMetricsProvider()
+        val navStats = navTelemetryProvider()
+
+        val avgFps = if (metrics != null) {
+            val durationS = ((timeSource.wallTimeMs() - recorder.startPointTimeMs) / 1000.0).coerceAtLeast(1.0)
+            metrics.encoderTimeCount.toDouble() / durationS
+        } else 0.0
+
+        val avgEncodeTimeMs = if (metrics != null && metrics.encoderTimeCount > 0) {
+            metrics.encoderTimeSum.toDouble() / metrics.encoderTimeCount
+        } else 0.0
+
+        val avgNetworkLatencyMs = if (metrics != null && metrics.rtpLatencyCount > 0) {
+            metrics.rtpLatencySum.toDouble() / metrics.rtpLatencyCount
+        } else 0.0
+
+        val ride = recorder.stop(
+            endBattery = bState.level,
+            endBatteryTemp = bState.temp,
+            thermalThrottled = thermalThrottledProvider(),
+            reconnectCount = reconnectCount,
+            gpsAccuracyAvg = navStats.gpsAccuracyAvg,
+            gpsFixCount = navStats.gpsFixCount,
+            gpsIntervalAvgMs = navStats.gpsIntervalAvgMs,
+            gpsDropsCount = navStats.gpsDropsCount,
+            recalcCount = navStats.rerouteCount,
+            avgFps = avgFps,
+            skippedFrames = metrics?.encoderSkippedCount ?: 0,
+            totalBytesSent = metrics?.totalBytesSent ?: 0L,
+            avgEncodeTimeMs = avgEncodeTimeMs,
+            avgNetworkLatencyMs = avgNetworkLatencyMs,
+            encoderMode = metrics?.encoderMode ?: "",
+            navMode = navModeProvider(),
+            streamQuality = streamQualityProvider(),
+        ) ?: return
+
+        rideRepo.addRide(ride)
+        AppLog.i(TAG) { "Ride saved: ${"%.1f".format(ride.distanceKm)} km, ${ride.durationSec}s" }
+    }
+
+    private data class BatteryState(val level: Int, val temp: Double)
+
+    private fun getBatteryState(): BatteryState {
+        val intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (intent != null) {
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
+            val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+            return BatteryState(pct, tempTenths / 10.0)
+        }
+        return BatteryState(-1, 0.0)
+    }
+}

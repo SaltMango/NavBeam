@@ -1,6 +1,6 @@
 package io.github.saltmango.navbeam.dash.protocol
 
-import io.github.saltmango.navbeam.dash.DashSocket
+import io.github.saltmango.navbeam.dash.link.DashSocket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

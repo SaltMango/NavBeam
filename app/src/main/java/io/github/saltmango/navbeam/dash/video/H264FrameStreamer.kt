@@ -5,8 +5,8 @@ import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.TimeSource
-import io.github.saltmango.navbeam.dash.DashSession
-import io.github.saltmango.navbeam.dash.DashState
+import io.github.saltmango.navbeam.dash.link.DashSession
+import io.github.saltmango.navbeam.dash.link.DashState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob

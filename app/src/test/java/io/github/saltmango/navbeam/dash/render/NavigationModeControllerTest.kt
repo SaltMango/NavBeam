@@ -4,25 +4,22 @@ import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
-import io.github.saltmango.navbeam.dash.DashSession
-import io.github.saltmango.navbeam.dash.DashState
+import io.github.saltmango.navbeam.dash.link.DashSession
+import io.github.saltmango.navbeam.dash.link.DashState
+import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import io.github.saltmango.navbeam.nav.engine.CompiledRoute
 import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
 import io.github.saltmango.navbeam.nav.engine.Destination
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
-import io.github.saltmango.navbeam.dash.profile.DashProfile
-import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
-import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.reflect.Field
 
 class NavigationModeControllerTest {
 
@@ -32,26 +29,13 @@ class NavigationModeControllerTest {
         override fun monotonicNanos() = timeMs * 1_000_000L
     }
 
-    private fun getPrivateField(obj: Any, fieldName: String): Any? {
-        val field: Field = obj.javaClass.getDeclaredField(fieldName)
-        field.isAccessible = true
-        return field.get(obj)
-    }
-
-    @After
-    fun tearDown() {
-        DashProfileRepository.setActiveProfileForTest(DashProfile())
-    }
-
     @Test
     @Suppress("UNCHECKED_CAST")
     fun testArrowModeSymmetricRegression() {
-        DashProfileRepository.setActiveProfileForTest(
-            DashProfile(
-                id = "test",
-                name = "Test",
-                maneuvers = mapOf("TURN_LEFT" to 0x11, "STRAIGHT" to 0x10, "BLANK" to 0x40),
-            )
+        val profile = DashProfile(
+            id = "test",
+            name = "Test",
+            maneuvers = mapOf("TURN_LEFT" to 0x11, "STRAIGHT" to 0x10, "BLANK" to 0x40),
         )
 
         val timeSourceMap = FakeTimeSource()
@@ -88,8 +72,8 @@ class NavigationModeControllerTest {
         engineArrow.setRoute(route)
 
         val scope = CoroutineScope(SupervisorJob())
-        val sessionMap = DashSession(scope)
-        val sessionArrow = DashSession(scope)
+        val sessionMap = DashSession(scope, profileProvider = { profile }, timeSource = timeSourceMap)
+        val sessionArrow = DashSession(scope, profileProvider = { profile }, timeSource = timeSourceArrow)
 
         val stateField = DashSession::class.java.getDeclaredField("_state")
         stateField.isAccessible = true
@@ -128,16 +112,18 @@ class NavigationModeControllerTest {
             sessionMap.updateNavigation(resultMap.state)
             sessionArrow.updateNavigation(resultArrow.state)
 
-            assertEquals("Step $i navManeuver mismatch", getPrivateField(sessionMap, "navManeuver"), getPrivateField(sessionArrow, "navManeuver"))
-            assertEquals("Step $i navPrimaryDist mismatch", getPrivateField(sessionMap, "navPrimaryDist"), getPrivateField(sessionArrow, "navPrimaryDist"))
-            assertEquals("Step $i navPrimaryUnit mismatch", getPrivateField(sessionMap, "navPrimaryUnit"), getPrivateField(sessionArrow, "navPrimaryUnit"))
-            assertEquals("Step $i navTotalDist mismatch", getPrivateField(sessionMap, "navTotalDist"), getPrivateField(sessionArrow, "navTotalDist"))
-            assertEquals("Step $i navTotalUnit mismatch", getPrivateField(sessionMap, "navTotalUnit"), getPrivateField(sessionArrow, "navTotalUnit"))
-            assertEquals("Step $i navEta mismatch", getPrivateField(sessionMap, "navEta"), getPrivateField(sessionArrow, "navEta"))
+            val mapSnap = sessionMap.currentNavSnapshot()
+            val arrowSnap = sessionArrow.currentNavSnapshot()
+            assertEquals("Step $i navManeuver mismatch", mapSnap.maneuver, arrowSnap.maneuver)
+            assertEquals("Step $i navPrimaryDist mismatch", mapSnap.primaryDist, arrowSnap.primaryDist)
+            assertEquals("Step $i navPrimaryUnit mismatch", mapSnap.primaryUnit, arrowSnap.primaryUnit)
+            assertEquals("Step $i navTotalDist mismatch", mapSnap.totalDist, arrowSnap.totalDist)
+            assertEquals("Step $i navTotalUnit mismatch", mapSnap.totalUnit, arrowSnap.totalUnit)
+            assertEquals("Step $i navEta mismatch", mapSnap.etaHHMM, arrowSnap.etaHHMM)
         }
 
-        assertEquals(true, getPrivateField(sessionMap, "videoProjectionEnabled"))
-        assertEquals(false, getPrivateField(sessionArrow, "videoProjectionEnabled"))
+        assertEquals(true, sessionMap.isVideoProjectionEnabled())
+        assertEquals(false, sessionArrow.isVideoProjectionEnabled())
     }
 
     @Test

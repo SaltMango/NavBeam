@@ -1,0 +1,530 @@
+package io.github.saltmango.navbeam.dash.coordinator
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.SystemClock
+import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.AndroidTimeSource
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MotionProfile
+import io.github.saltmango.navbeam.core.NavigationLocation
+import io.github.saltmango.navbeam.core.TimeSource
+import io.github.saltmango.navbeam.dash.link.DashSession
+import io.github.saltmango.navbeam.dash.link.DashState
+import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.dash.profile.DisplayConfig
+import io.github.saltmango.navbeam.dash.render.ArrowModeController
+import io.github.saltmango.navbeam.dash.render.CameraController
+import io.github.saltmango.navbeam.dash.render.CameraPosition
+import io.github.saltmango.navbeam.dash.render.CameraTarget
+import io.github.saltmango.navbeam.dash.render.MapModeController
+import io.github.saltmango.navbeam.dash.render.MapRenderer
+import io.github.saltmango.navbeam.dash.render.Mercator
+import io.github.saltmango.navbeam.dash.render.MotionProfileEvaluator
+import io.github.saltmango.navbeam.dash.render.NavigationModeContext
+import io.github.saltmango.navbeam.dash.render.NavigationModeController
+import io.github.saltmango.navbeam.dash.render.PrefetchProgress
+import io.github.saltmango.navbeam.dash.render.RenderingContext
+import io.github.saltmango.navbeam.dash.render.TileProvider
+import io.github.saltmango.navbeam.dash.video.FrameStreamer
+import io.github.saltmango.navbeam.dash.video.StreamFailureListener
+import io.github.saltmango.navbeam.dash.video.StreamerConfig
+import io.github.saltmango.navbeam.dash.video.StreamerMetrics
+import io.github.saltmango.navbeam.nav.engine.CompiledRoute
+import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
+import io.github.saltmango.navbeam.nav.engine.NavigationState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class RenderState(
+    val centerLatBucket: Long,
+    val centerLngBucket: Long,
+    val zoom: Int,
+    val bearingBucket: Int,
+    val trafficEnabled: Boolean = false,
+    val mapStyle: String = "",
+    val routePointsSize: Int,
+    val panX: Float,
+    val panY: Float,
+    val cameraAnimating: Boolean = false,
+    val riderLat: Double? = null,
+    val riderLng: Double? = null,
+    val destLat: Double? = null,
+    val destLng: Double? = null,
+)
+
+/**
+ * Owns off-screen bitmap reuse, [RenderState] dirty hashing, camera updates, [MapRenderer] draws,
+ * [MotionProfileEvaluator] adaptive bitrate/FPS control, and H.264 submission via [FrameStreamer].
+ */
+class DashFramePipeline(
+    private val session: DashSession,
+    private val tiles: TileProvider,
+    private val mapRenderer: MapRenderer,
+    private val cameraController: CameraController,
+    private val frameStreamer: FrameStreamer,
+    private val scope: CoroutineScope,
+    private val dispatchers: AppDispatchers = AppDispatchers,
+    private val timeSource: TimeSource = AndroidTimeSource,
+    private val profileProvider: () -> DashProfile,
+    private val streamQualityProvider: () -> String,
+    private val navModeProvider: () -> String,
+    private val routeColorProvider: () -> Int,
+    private val routeWidthProvider: () -> Float,
+    private val customFpsProvider: (String) -> Int,
+    private val customBitrateProvider: (String) -> Int,
+    private val navigationStateProvider: () -> NavigationState,
+    private val navigationRouteProvider: () -> CompiledRoute?,
+    private val navSnapshotProvider: () -> NavCoordinatorSnapshot,
+    private val locationProvider: () -> NavigationLocation?,
+    private val lastKnownLocationProvider: () -> NavigationLocation?,
+    private val incomingCallCallerProvider: () -> String?,
+    private val userWantsProjectionProvider: () -> Boolean,
+    private val onStartMediaForwarding: () -> Unit,
+    private val onStopMediaForwarding: () -> Unit,
+    private val onLocationProfileChanged: (MotionProfile) -> Unit,
+    private val onFollowModeChanged: (Boolean) -> Unit,
+    private val onZoomChanged: (Int) -> Unit,
+    private val onHeadingUpChanged: (Boolean) -> Unit,
+    private val onReconnectCounted: () -> Unit,
+    private val onFatalStreamFailure: () -> Unit,
+    private val debugBlackFrameMode: Boolean = false,
+) : NavigationModeContext, RenderingContext {
+
+    companion object {
+        private const val TAG = "DashFramePipeline"
+        private val FORCE_REDRAW_MS = if (BuildConfig.DEBUG) 3_000L else 10_000L
+    }
+
+    private val _previewFrame = MutableStateFlow<Bitmap?>(null)
+    val previewFrame: StateFlow<Bitmap?> = _previewFrame.asStateFlow()
+
+    private val _motionProfile = MutableStateFlow(MotionProfile.DISCONNECTED)
+    val motionProfile: StateFlow<MotionProfile> = _motionProfile.asStateFlow()
+
+    val prefetchProgress: StateFlow<PrefetchProgress> get() = tiles.prefetchProgress
+
+    private val mapModeController = MapModeController(this, this, dispatchers, timeSource)
+    private val arrowModeController = ArrowModeController(this)
+    @Volatile private var activeModeController: NavigationModeController = mapModeController
+
+    private var useSoftwareEncoder = false
+    private var thermalThrottled = false
+    private var stoppedTimeMs = 0L
+    private var lastProfileTransitionTime = 0L
+
+    private var frameBitmap: Bitmap? = null
+    private var previousRenderState: RenderState? = null
+    private var previousRenderStateHash = 0
+    private var lastRedrawAt = 0L
+
+    @Volatile private var frameRiderLat: Double? = null
+    @Volatile private var frameRiderLng: Double? = null
+
+    init {
+        frameStreamer.setFailureListener(object : StreamFailureListener {
+            override fun onStreamingFailed(cause: Throwable) {
+                scope.launch(dispatchers.main) {
+                    AppLog.e(TAG, "Fatal streaming error reported by FrameStreamer", cause)
+                    onFatalStreamFailure()
+                }
+            }
+        })
+        syncNavMode(navModeProvider(), streaming = false)
+    }
+
+    fun startActiveController() {
+        activeModeController.start(scope)
+    }
+
+    fun teardown() {
+        activeModeController.stop()
+        onStopMediaForwarding()
+        useSoftwareEncoder = false
+    }
+
+    fun syncNavMode(mode: String, streaming: Boolean) {
+        val next = if (mode == "Arrow") arrowModeController else mapModeController
+        val prev = activeModeController
+        if (prev != next) {
+            if (streaming) {
+                scope.launch(dispatchers.default) {
+                    activeModeController = next
+                    prev.stop()
+                    next.start(scope)
+                }
+            } else {
+                activeModeController = next
+            }
+        }
+    }
+
+    fun resetCamera() {
+        cameraController.recenter()
+        invalidateFrameSignature()
+    }
+
+    fun invalidateFrameSignature() {
+        previousRenderState = null
+        previousRenderStateHash = 0
+    }
+
+    fun onLocationUpdated(lat: Double, lng: Double) {
+        activeModeController.onLocationUpdated(lat, lng)
+    }
+
+    fun onRouteUpdated(geometry: List<GeoPoint>) {
+        activeModeController.onRouteUpdated(geometry)
+    }
+
+    fun onDestinationUpdated(lat: Double, lng: Double) {
+        activeModeController.onDestinationUpdated(lat, lng)
+    }
+
+    fun zoomIn() {
+        cameraController.zoomIn()
+        val pos = cameraController.getPosition()
+        onZoomChanged(pos.zoom)
+        invalidateFrameSignature()
+        if (pos.center.lat != 0.0) tiles.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
+    }
+
+    fun zoomOut() {
+        cameraController.zoomOut()
+        val pos = cameraController.getPosition()
+        onZoomChanged(pos.zoom)
+        invalidateFrameSignature()
+        if (pos.center.lat != 0.0) tiles.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
+    }
+
+    fun panBy(dx: Float, dy: Float) {
+        cameraController.panBy(dx, dy)
+        onFollowModeChanged(false)
+    }
+
+    fun recenter() {
+        cameraController.recenter()
+        onFollowModeChanged(true)
+    }
+
+    fun toggleHeadingUp() {
+        val next = !cameraController.isHeadingUp()
+        cameraController.setHeadingUp(next)
+        onHeadingUpChanged(next)
+    }
+
+    fun evaluateMotionProfile(loc: NavigationLocation?) {
+        val current = _motionProfile.value
+        if (loc == null) {
+            updateMotionProfile(MotionProfile.STOPPED)
+            return
+        }
+        val (nextProfile, updatedStoppedSince) = MotionProfileEvaluator.stepHysteresis(
+            current = current,
+            speedMps = loc.speedMps,
+            stoppedSinceMs = stoppedTimeMs,
+            nowMs = timeSource.wallTimeMs(),
+        )
+        stoppedTimeMs = updatedStoppedSince
+        updateMotionProfile(nextProfile)
+    }
+
+    fun updateMotionProfile(newProfile: MotionProfile) {
+        val turnNear = isTurnNear()
+        val effectiveProfile = MotionProfileEvaluator.resolveEffectiveProfile(newProfile, turnNear)
+        val current = _motionProfile.value
+        val now = timeSource.wallTimeMs()
+        if (!MotionProfileEvaluator.shouldApplyTransition(current, effectiveProfile, lastProfileTransitionTime, now, thermalThrottled)) {
+            return
+        }
+
+        val oldProfile = current
+        _motionProfile.value = effectiveProfile
+        lastProfileTransitionTime = now
+        AppLog.i(TAG) { "MotionProfile: $oldProfile -> $effectiveProfile (thermalThrottled=$thermalThrottled, turnNear=$turnNear)" }
+
+        onLocationProfileChanged(MotionProfileEvaluator.resolveLocationProfile(effectiveProfile, thermalThrottled))
+        session.setReceiveTimeout(MotionProfileEvaluator.resolveSocketTimeoutMs(effectiveProfile, thermalThrottled))
+
+        val disp = profileProvider().display
+        val quality = streamQualityProvider()
+        val targetBitrate = MotionProfileEvaluator.resolveBitrateBps(
+            profile = effectiveProfile,
+            display = disp,
+            quality = quality,
+            isTurnNear = turnNear,
+            thermalThrottled = thermalThrottled,
+            customBitrateKbps = customBitrateProvider,
+        )
+        if (targetBitrate > 0) {
+            frameStreamer.updateBitrate(targetBitrate)
+        }
+        AppLog.diag("profile", "$oldProfile -> $effectiveProfile (quality=$quality, targetBitrate=${targetBitrate / 1000}Kbps, turnNear=$turnNear)")
+    }
+
+    fun getStreamerMetricsOrNull(): StreamerMetrics? =
+        runCatching { frameStreamer.getMetrics() }.getOrNull()
+
+    // ── NavigationModeContext ─────────────────────────────────────────────
+
+    override fun enterNavigation(projection: Boolean) {
+        session.enterNavigation(projection)
+    }
+
+    override fun stopNavigation() {
+        session.stopNavigation()
+    }
+
+    override fun isNavigationRunning(): Boolean = session.isNavigationRunning()
+
+    // ── RenderingContext ──────────────────────────────────────────────────
+
+    override suspend fun startStreamPipeline(initialBitrate: Int, forceSoftware: Boolean) {
+        AppLog.i(TAG) { "startStreamPipeline — frameStreamer starting" }
+        val disp = profileProvider().display
+        if (disp.width <= 0 || disp.height <= 0) {
+            throw IllegalStateException("Cannot start stream: invalid display dimensions (${disp.width}x${disp.height})")
+        }
+        onReconnectCounted()
+        frameBitmap = Bitmap.createBitmap(disp.width, disp.height, Bitmap.Config.ARGB_8888)
+        invalidateFrameSignature()
+        cameraController.reset()
+
+        val config = StreamerConfig(
+            session = session,
+            initialBitrate = initialBitrate,
+            initialFrameDurationMs = disp.frameDurationActiveMs,
+            width = disp.width,
+            height = disp.height,
+            h264Level = disp.h264Level,
+            prependSpsPpsToIdr = disp.prependSpsPpsToIdr,
+            forceSpsBaseline = disp.forceSpsBaseline,
+            dropSeiAndAud = disp.dropSeiAndAud,
+            rtpMaxPayloadBytes = disp.rtpMaxPayloadBytes,
+            rtpPayloadType = disp.rtpPayloadType,
+            forceSoftware = forceSoftware,
+        )
+        frameStreamer.start(config)
+    }
+
+    override fun stopStreamPipeline() {
+        frameStreamer.stop()
+        frameBitmap?.recycle()
+        frameBitmap = null
+        _previewFrame.value = null
+    }
+
+    override fun updateBitrate(bitrate: Int) {
+        frameStreamer.updateBitrate(bitrate)
+    }
+
+    override fun setFrameDuration(durationMs: Long) {
+        frameStreamer.setFrameDuration(durationMs)
+    }
+
+    override suspend fun renderAndSubmitFrame() {
+        if (!userWantsProjectionProvider()) return
+
+        if (frameBitmap == null) {
+            val disp = profileProvider().display
+            if (disp.width <= 0 || disp.height <= 0) return
+            frameBitmap = Bitmap.createBitmap(disp.width, disp.height, Bitmap.Config.ARGB_8888)
+            invalidateFrameSignature()
+        }
+
+        if (debugBlackFrameMode || navModeProvider() == "Arrow") {
+            frameBitmap?.eraseColor(Color.BLACK)
+        } else {
+            tick()
+        }
+
+        frameBitmap?.let { bmp -> frameStreamer.submitFrame(bmp) }
+        if (session.state.value == DashState.PROJECTING) {
+            session.startStreaming()
+        }
+    }
+
+    override fun prefetch(lat: Double, lng: Double) {
+        val loc = locationProvider()
+        if (lat == 0.0 && lng == 0.0) {
+            loc?.let { tiles.prefetch(it.latitude, it.longitude) }
+        } else {
+            tiles.prefetch(lat, lng, loc?.latitude, loc?.longitude)
+        }
+    }
+
+    override fun prefetchRoute(geometry: List<GeoPoint>) {
+        tiles.prefetchRoute(geometry)
+    }
+
+    override fun getDisplayConfig(): DisplayConfig = profileProvider().display
+
+    override fun getStreamQuality(): String = streamQualityProvider()
+
+    override fun useSoftwareEncoder(): Boolean = useSoftwareEncoder
+
+    override fun isStreamingActive(): Boolean = frameStreamer.isRunning()
+
+    override fun isThermalThrottled(): Boolean = thermalThrottled
+
+    override fun currentMotionProfile(): MotionProfile = _motionProfile.value
+
+    override fun startMediaForwarding() {
+        onStartMediaForwarding()
+    }
+
+    override fun getCustomFps(profile: String): Int = customFpsProvider(profile)
+
+    override fun getCustomBitrate(profile: String): Int = customBitrateProvider(profile)
+
+    override fun isTurnNear(): Boolean =
+        MotionProfileEvaluator.isTurnNear(navSnapshotProvider().nextTurnDistanceM)
+
+    // ── Offscreen frame tick & draw ───────────────────────────────────────
+
+    private fun tick(): Boolean {
+        val loc = locationProvider()
+        val navState = navigationStateProvider()
+        val r = navigationRouteProvider()
+        val dState = navState.destination
+        val dLat = dState.destination?.latitude
+        val dLng = dState.destination?.longitude
+        val snap = navSnapshotProvider()
+
+        val bestLoc = loc ?: lastKnownLocationProvider()
+        val rawTarget = when {
+            bestLoc != null -> bestLoc
+            dLat != null && dLng != null -> NavigationLocation(
+                latitude = dLat,
+                longitude = dLng,
+                speedMps = 0f,
+                bearing = 0f,
+                accuracy = 10f,
+                timeMs = timeSource.wallTimeMs(),
+                elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos(),
+            )
+            else -> null
+        }
+
+        val target = CameraTarget(
+            raw = rawTarget,
+            matchedLat = navState.gps.matchedLat,
+            matchedLng = navState.gps.matchedLng,
+            nextTurnDistanceM = snap.nextTurnDistanceM,
+        )
+
+        val camPos = cameraController.update(target)
+        onFollowModeChanged(camPos.followMode)
+
+        frameRiderLat = if (loc != null) camPos.center.lat else null
+        frameRiderLng = if (loc != null) camPos.center.lng else null
+
+        val newState = RenderState(
+            centerLatBucket = (Mercator.latToTileY(camPos.center.lat, 19) * 25.6).toLong(),
+            centerLngBucket = (Mercator.lngToTileX(camPos.center.lng, 19) * 25.6).toLong(),
+            zoom = camPos.zoom,
+            bearingBucket = Math.round(camPos.heading * 2f),
+            routePointsSize = r?.geometry?.size ?: 0,
+            panX = camPos.panX,
+            panY = camPos.panY,
+            riderLat = if (loc != null) camPos.center.lat else null,
+            riderLng = if (loc != null) camPos.center.lng else null,
+            destLat = dLat,
+            destLng = dLng,
+        )
+        val newHash = newState.hashCode()
+        val contentChanged = newHash != previousRenderStateHash || newState != previousRenderState
+
+        val now = timeSource.wallTimeMs()
+        if (contentChanged || now - lastRedrawAt > FORCE_REDRAW_MS) {
+            previousRenderStateHash = newHash
+            previousRenderState = newState
+            lastRedrawAt = now
+            redrawFrame(
+                centerLat = camPos.center.lat,
+                centerLng = camPos.center.lng,
+                heading = camPos.heading,
+                remainingM = navState.progress.remainingDistance,
+                camPos = camPos,
+                locPresent = loc != null,
+                navState = navState,
+                route = r,
+                snap = snap,
+            )
+        }
+        return contentChanged
+    }
+
+    private fun redrawFrame(
+        centerLat: Double,
+        centerLng: Double,
+        heading: Float,
+        remainingM: Double?,
+        camPos: CameraPosition,
+        locPresent: Boolean,
+        navState: NavigationState,
+        route: CompiledRoute?,
+        snap: NavCoordinatorSnapshot,
+    ) {
+        val bmp = frameBitmap ?: return
+        val mins = snap.etaMinutes
+        val arriving = mins != null && mins <= 0
+        val recalculating = snap.recalculating
+        val etaPrimary = when {
+            recalculating && route != null -> "Recalculating"
+            mins != null && navState.progress.etaArrivalMs > 0L -> when {
+                arriving -> "Arriving"
+                mins >= 60 -> "${mins / 60}h ${mins % 60}m"
+                else -> "$mins min"
+            }
+            else -> null
+        }
+        val etaSecondary = if (etaPrimary != null && !arriving && !recalculating) {
+            SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(navState.progress.etaArrivalMs))
+        } else {
+            null
+        }
+        val frame = MapRenderer.Frame(
+            centerLat = centerLat,
+            centerLng = centerLng,
+            zoom = camPos.zoom,
+            panX = camPos.panX,
+            panY = camPos.panY,
+            headingUp = cameraController.isHeadingUp() && locPresent,
+            heading = heading,
+            riderLat = frameRiderLat,
+            riderLng = frameRiderLng,
+            destLat = navState.destination.destination?.latitude,
+            destLng = navState.destination.destination?.longitude,
+            destName = snap.destinationName,
+            route = route?.geometry ?: emptyList(),
+            maneuverText = null,
+            remainingText = remainingM?.let { fmtDist(it) },
+            tilt3d = false,
+            etaPrimary = etaPrimary,
+            etaSecondary = etaSecondary,
+            gpsWeak = navState.gps.gpsStatus == NavigationGpsStatus.WEAK,
+            gpsLost = navState.gps.gpsStatus == NavigationGpsStatus.LOST,
+            routeColor = routeColorProvider(),
+            routeWidth = routeWidthProvider(),
+            incomingCallCaller = incomingCallCallerProvider(),
+        )
+        val canvas = Canvas(bmp)
+        mapRenderer.draw(canvas, frame)
+        if (_previewFrame.subscriptionCount.value > 0) {
+            _previewFrame.value = bmp.copy(Bitmap.Config.ARGB_8888, false)
+        }
+    }
+
+    private fun fmtDist(m: Double): String =
+        if (m < 1000) "${m.toInt()} m" else "%.1f km".format(m / 1000.0)
+}

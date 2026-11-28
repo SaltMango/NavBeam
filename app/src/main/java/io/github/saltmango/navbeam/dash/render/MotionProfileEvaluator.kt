@@ -5,7 +5,7 @@ import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 
 /**
  * Pure-Kotlin speed hysteresis, transition cooldown, frame cadence, and bitrate policy
- * shared by [MapModeController] and `DashViewModel`.
+ * shared by [MapModeController] and `DashFramePipeline`.
  */
 object MotionProfileEvaluator {
     const val PROFILE_COOLDOWN_MS = 5_000L

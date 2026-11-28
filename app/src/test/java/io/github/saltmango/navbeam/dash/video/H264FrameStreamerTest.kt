@@ -3,7 +3,8 @@ package io.github.saltmango.navbeam.dash.video
 import android.graphics.Bitmap
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.TimeSource
-import io.github.saltmango.navbeam.dash.DashSession
+import io.github.saltmango.navbeam.dash.link.DashSession
+import io.github.saltmango.navbeam.dash.protocol.DashTestProfiles
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -88,12 +89,17 @@ class H264FrameStreamerTest {
             enc
         }
 
+        val dispatchers = testDispatchers(dispatcher)
         val streamer = H264FrameStreamer(
-            dispatchers = testDispatchers(dispatcher),
+            dispatchers = dispatchers,
             timeSource = FakeTimeSource(),
             encoderFactory = factory,
         )
-        val session = DashSession(backgroundScope)
+        val session = DashSession(
+            scope = backgroundScope,
+            profileProvider = { DashTestProfiles.testProfile() },
+            dispatchers = dispatchers,
+        )
 
         val config = StreamerConfig(
             session = session,

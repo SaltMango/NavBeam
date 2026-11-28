@@ -1,7 +1,10 @@
-package io.github.saltmango.navbeam.dash
+package io.github.saltmango.navbeam.dash.link
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -10,7 +13,8 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.PatternMatcher
-import android.util.Log
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
@@ -29,51 +33,39 @@ data class WifiState(
 )
 
 /**
- * Programmatically connects to the dash WiFi hotspot using
- * WifiNetworkSpecifier + ConnectivityManager.requestNetwork().
+ * Programmatically connects to the dash Wi-Fi hotspot using
+ * [WifiNetworkSpecifier] + [ConnectivityManager.requestNetwork].
  *
- * bindProcessToNetwork() routes all UDP/TCP from this process through
- * the dash network so packets reach the gateway IP even if the phone
- * has another network (cellular) available.
- *
- * Auto-reconnects on link loss until disconnect() is called.
+ * Exposes [network] so UDP sockets can be bound individually without breaking internet
+ * access for routing/geocoding on cellular. Auto-reconnects on mid-ride link loss until
+ * [disconnect] is called.
  */
 class DashWifiManager(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val dispatchers: AppDispatchers = AppDispatchers,
 ) {
     companion object {
-        private const val TAG              = "DashWifiManager"
-        private const val CONNECT_TIMEOUT  = 30_000  // ms — Android shows system dialog within this
-        private const val RECONNECT_DELAY  = 4_000L
-        // Android returns this sentinel from WifiInfo.getSsid() when it can't read the SSID.
+        private const val TAG = "DashWifiManager"
+        private const val CONNECT_TIMEOUT = 30_000
+        private const val RECONNECT_DELAY = 4_000L
         private const val WifiManagerUnknownSsid = "<unknown ssid>"
     }
 
     private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
-    /**
-     * Is the phone's Wi‑Fi radio on? WifiNetworkSpecifier can only associate to the dash when
-     * Wi‑Fi is enabled, and on Android 10+ the app can't enable it itself — so we check up front
-     * and have the UI send the rider to the Wi‑Fi settings panel rather than silently timing out.
-     * (Doesn't matter which network Wi‑Fi is currently joined to — the specifier connects the dash
-     * as a separate per-app network.)
-     */
     fun isWifiEnabled(): Boolean = wifi.isWifiEnabled
 
-    /**
-     * Observable flow of the Wi-Fi radio state.
-     */
     val isWifiEnabledFlow = callbackFlow {
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == WifiManager.WIFI_STATE_CHANGED_ACTION) {
                     trySend(isWifiEnabled())
                 }
             }
         }
-        context.registerReceiver(receiver, android.content.IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION))
+        context.registerReceiver(receiver, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION))
         trySend(isWifiEnabled())
         awaitClose { context.unregisterReceiver(receiver) }
     }
@@ -81,20 +73,11 @@ class DashWifiManager(
     private val _state = MutableStateFlow(WifiState())
     val state = _state.asStateFlow()
 
-    /**
-     * The dash WiFi network, exposed so the dash UDP sockets can be bound to it
-     * INDIVIDUALLY (Network.bindSocket). We deliberately do NOT bindProcessToNetwork:
-     * that routed the WHOLE app through the dash's no-internet WiFi, so routing,
-     * geocoding and shared-link resolution all failed while connected ("can't share").
-     */
     @Volatile var network: Network? = null
         private set
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var reconnectJob: Job? = null
-    // True once we've successfully connected this session. Lets us tell a MID-RIDE drop (keep
-    // retrying — the dash AP may have hung and will return after a power-cycle) apart from a failed
-    // INITIAL connect / user-declined dialog (give up, don't spam).
     private var everConnected = false
     private var wantConnected = false
     private var pendingSsid = ""
@@ -102,64 +85,44 @@ class DashWifiManager(
     private var pendingPrefix = false
     private var resolvedSsid: String? = null
 
-    /**
-     * When we connect by prefix, the exact SSID is only known once the
-     * link is up. This callback reports it so the caller can persist it for direct
-     * reconnects next time. Null/blank if it can't be resolved.
-     */
     var onSsidResolved: ((String) -> Unit)? = null
 
-    // ── Public API ────────────────────────────────────────────────────────
-
-    /**
-     * Request a WiFi network. Shows a one-time system confirmation dialog.
-     *
-     * @param prefixMatch when true, [ssid] is treated as a PREFIX and Android offers any
-     *   matching network — this is what makes NavBeam work on
-     *   any dash without hardcoding their SSID. When false, exact-match.
-     */
     fun connect(ssid: String, password: String = "", prefixMatch: Boolean = false) {
-        wantConnected    = true
-        everConnected    = false   // fresh user-initiated attempt
-        pendingSsid      = ssid
-        pendingPassword  = password
-        pendingPrefix    = prefixMatch
-        resolvedSsid     = null
+        wantConnected = true
+        everConnected = false
+        pendingSsid = ssid
+        pendingPassword = password
+        pendingPrefix = prefixMatch
+        resolvedSsid = null
         requestNetwork()
     }
 
-    /**
-     * Find a dash SSID from the latest WiFi scan results (any network whose name starts
-     * with [prefix]). We need the EXACT SSID string up front because the dash
-     * validates it inside the encrypted auth handshake — and Android 13+ redacts the SSID
-     * of the connected network, so we can't read it back after connecting.
-     */
     @SuppressLint("MissingPermission")
     fun findDashSsid(prefix: String): String? = try {
-        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        wifi.scanResults
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        @Suppress("DEPRECATION")
+        wm.scanResults
             .mapNotNull { it.SSID?.trim('"')?.takeIf { s -> s.isNotBlank() } }
             .firstOrNull { it.startsWith(prefix) }
             .also { found ->
-                io.github.saltmango.navbeam.core.AppLog.i(TAG) { "Scan lookup for '$prefix*' → ${found ?: "not found"}" }
+                AppLog.i(TAG) { "Scan lookup for '$prefix*' -> ${found ?: "not found"}" }
             }
     } catch (e: Exception) {
-        Log.w(TAG, "Scan lookup failed: ${e.message}"); null
+        AppLog.w(TAG, "Scan lookup failed: ${e.message}")
+        null
     }
 
     fun disconnect() {
-        Log.i(TAG, "Disconnect requested")
+        AppLog.i(TAG) { "Disconnect requested" }
         wantConnected = false
         reconnectJob?.cancel()
         release()
         _state.value = WifiState()
     }
 
-    // ── Internal ──────────────────────────────────────────────────────────
-
     private fun requestNetwork() {
         release()
-        io.github.saltmango.navbeam.core.AppLog.i(TAG) {
+        AppLog.i(TAG) {
             "Requesting WiFi: '$pendingSsid' " +
                 "(${if (pendingPrefix) "prefix" else "exact"}, password=${if (pendingPassword.isBlank()) "none" else "set"})"
         }
@@ -180,62 +143,52 @@ class DashWifiManager(
                 this@DashWifiManager.network = network
                 everConnected = true
                 reconnectJob?.cancel()
-                // SSID is read in onCapabilitiesChanged (transportInfo isn't populated here
-                // yet on Android 13+). Try once anyway, else fall back to the pending value.
                 val resolved = resolveSsid(network).takeIf { it.isNotBlank() } ?: pendingSsid
-                io.github.saltmango.navbeam.core.AppLog.i(TAG) { "WiFi connected ✓  ssid='$resolved' network=$network" }
-                Log.i(TAG, "WiFi connected ✓")
+                AppLog.i(TAG) { "WiFi connected  ssid='$resolved' network=$network" }
                 if (resolved.isNotBlank() && resolved != pendingSsid) onSsidResolved?.invoke(resolved)
                 _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = resolved)
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                // Canonical place to read the connected SSID — REQUIRED for auth, since the
-                // dash validates the SSID inside the encrypted handshake (DashAuth). Without
-                // the real SSID (prefix-discovery), every auth is rejected.
                 val info = caps.transportInfo as? WifiInfo ?: return
                 val ssid = info.ssid.orEmpty().trim('"')
                 if (ssid.isBlank() || ssid == WifiManagerUnknownSsid) return
                 if (ssid == resolvedSsid) return
                 resolvedSsid = ssid
                 this@DashWifiManager.network = network
-                io.github.saltmango.navbeam.core.AppLog.i(TAG) { "Resolved dash SSID: '$ssid'" }
+                AppLog.i(TAG) { "Resolved dash SSID: '$ssid'" }
                 onSsidResolved?.invoke(ssid)
                 _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = ssid)
             }
 
             override fun onUnavailable() {
                 this@DashWifiManager.network = null
-                // Mid-ride drop where the dash AP went missing (we HAD connected): keep retrying so a
-                // dash that's hung — and revived by a bike power-cycle — auto-rejoins with no manual
-                // step. The ViewModel's reconnect-giveup timer still bounds this if it never returns.
                 if (everConnected && wantConnected) {
-                    Log.w(TAG, "WiFi unavailable mid-session — dash AP missing, retrying in ${RECONNECT_DELAY}ms")
+                    AppLog.w(TAG, "WiFi unavailable mid-session — dash AP missing, retrying in ${RECONNECT_DELAY}ms")
                     _state.value = WifiState(
                         status = WifiConnStatus.REQUESTING,
-                        ssid   = pendingSsid,
-                        error  = "Dash WiFi lost — reconnecting…",
+                        ssid = pendingSsid,
+                        error = "Dash WiFi lost — reconnecting...",
                     )
                     scheduleReconnect()
                     return
                 }
-                // Failed INITIAL connect / user declined the dialog → give up.
-                Log.w(TAG, "WiFi unavailable — SSID not found or user declined")
+                AppLog.w(TAG, "WiFi unavailable — SSID not found or user declined")
                 _state.value = WifiState(
                     status = WifiConnStatus.ERROR,
-                    ssid   = pendingSsid,
-                    error  = "Could not connect to '$pendingSsid' — network not found or wrong password",
+                    ssid = pendingSsid,
+                    error = "Could not connect to '$pendingSsid' — network not found or wrong password",
                 )
                 wantConnected = false
             }
 
             override fun onLost(network: Network) {
-                Log.w(TAG, "WiFi link lost — reconnecting in ${RECONNECT_DELAY}ms")
+                AppLog.w(TAG, "WiFi link lost — reconnecting in ${RECONNECT_DELAY}ms")
                 this@DashWifiManager.network = null
                 _state.value = WifiState(
                     status = WifiConnStatus.REQUESTING,
-                    ssid   = pendingSsid,
-                    error  = "Link lost — reconnecting…",
+                    ssid = pendingSsid,
+                    error = "Link lost — reconnecting...",
                 )
                 if (wantConnected) scheduleReconnect()
             }
@@ -245,24 +198,24 @@ class DashWifiManager(
         try {
             cm.requestNetwork(request, cb, CONNECT_TIMEOUT)
         } catch (e: Exception) {
-            Log.e(TAG, "requestNetwork threw: ${e.message}", e)
+            AppLog.e(TAG, "requestNetwork threw: ${e.message}", e)
             _state.value = WifiState(
                 status = WifiConnStatus.ERROR,
-                ssid   = pendingSsid,
-                error  = "${e.javaClass.simpleName}: ${e.message}",
+                ssid = pendingSsid,
+                error = "${e.javaClass.simpleName}: ${e.message}",
             )
         }
     }
 
     private fun scheduleReconnect() {
         reconnectJob?.cancel()
-        reconnectJob = scope.launch {
+        reconnectJob = scope.launch(dispatchers.io) {
             delay(RECONNECT_DELAY)
             if (wantConnected) requestNetwork()
         }
     }
 
-    /** Read the connected network's SSID (strips the surrounding quotes Android adds). */
+    @Suppress("DEPRECATION")
     private fun resolveSsid(network: Network): String {
         val caps = cm.getNetworkCapabilities(network) ?: return ""
         val info = caps.transportInfo as? WifiInfo ?: return ""

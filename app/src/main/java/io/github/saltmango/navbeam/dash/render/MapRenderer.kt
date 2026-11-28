@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import io.github.saltmango.navbeam.core.GeoPoint
 
 /**
@@ -43,6 +44,7 @@ class MapRenderer(private val tiles: TileProvider) {
         val gpsLost: Boolean = false,
         val routeColor: Int? = null,
         val routeWidth: Float? = null,
+        val incomingCallCaller: String? = null,
     )
 
     private val bgColor = Color.rgb(229, 227, 223)
@@ -95,6 +97,23 @@ class MapRenderer(private val tiles: TileProvider) {
     private val gpsPillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 13f
         isFakeBoldText = true
+        textAlign = Paint.Align.CENTER
+    }
+    private val callOverlayBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC0B0D0E.toInt() }
+    private val callOverlayTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+    }
+    private val callOverlaySub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFCFCFCF.toInt()
+        textSize = 10f
+        textAlign = Paint.Align.CENTER
+    }
+    private val callOverlayAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF2A93B.toInt()
+        textSize = 10f
         textAlign = Paint.Align.CENTER
     }
 
@@ -251,6 +270,18 @@ class MapRenderer(private val tiles: TileProvider) {
             val msg = "NAVBEAM · waiting for GPS"
             standbyPaint.getTextBounds(msg, 0, msg.length, textBounds)
             canvas.drawText(msg, (w - textBounds.width()) / 2f, h / 2f, standbyPaint)
+        }
+
+        f.incomingCallCaller?.let { caller ->
+            val cx = w / 2f
+            val cy = h / 2f
+            val half = h * 0.28f
+            pillRect.set(cx - half, cy - 26f, cx + half, cy + 26f)
+            canvas.drawRoundRect(pillRect, 10f, 10f, callOverlayBg)
+            canvas.drawText("Incoming call", cx, cy - 11f, callOverlaySub)
+            val label = if (caller.length > 16) caller.take(15) + "…" else caller
+            canvas.drawText(label, cx, cy + 5f, callOverlayTitle)
+            canvas.drawText("UP answer · DOWN reject", cx, cy + 19f, callOverlayAccent)
         }
     }
 
