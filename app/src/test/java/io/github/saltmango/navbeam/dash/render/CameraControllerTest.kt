@@ -1,9 +1,10 @@
-package io.github.saltmango.navbeam.dash.camera
+package io.github.saltmango.navbeam.dash.render
 
-import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CameraControllerTest {
@@ -51,23 +52,19 @@ class CameraControllerTest {
         )
         val target = CameraTarget(loc, null, null)
 
-        // Initialize camera
         var pos = controller.update(target)
         assertTrue(pos.followMode)
 
-        // Pan manual
         controller.panBy(50f, -50f)
         pos = controller.update(target)
         assertFalse(pos.followMode)
         assertEquals(50f, pos.panX, 0.01f)
 
-        // Advance 4 seconds (less than 8s timeout)
         timeSource.advance(4000)
         pos = controller.update(target)
         assertFalse(pos.followMode)
         assertEquals(50f, pos.panX, 0.01f)
 
-        // Advance another 5 seconds (total 9s, > 8s timeout)
         timeSource.advance(5000)
         pos = controller.update(target)
         assertTrue(pos.followMode)
@@ -80,7 +77,6 @@ class CameraControllerTest {
         val timeSource = FakeTimeSource()
         val controller = DefaultCameraController(timeSource)
 
-        // Old implementation simulation variables
         var oldCamLat = 0.0
         var oldCamLng = 0.0
         var oldCamHdg = 0f
@@ -118,16 +114,14 @@ class CameraControllerTest {
             val rawLng = baseLng + (i * 0.0001)
             val heading = (i * 2.5f) % 360f
             val acc = 10f
-            val dtMs = 250L // 4 fps
+            val dtMs = 250L
             val speed = if (i > 50) 5f else 0f
 
-            // Predict targets for oldUpdate
             val targetLat: Double
             val targetLng: Double
             if (speed > 0.5f) {
-                val elapsed = 0.0
                 val conf = ((50f - acc) / 25f).toDouble().coerceIn(0.0, 1.0)
-                val dist = speed.toDouble() * (elapsed + 0.4).coerceIn(0.0, 3.0) * conf
+                val dist = speed.toDouble() * 0.4 * conf
                 val proj = testProject(rawLat, rawLng, heading.toDouble(), dist)
                 targetLat = proj.first
                 targetLng = proj.second
@@ -147,14 +141,11 @@ class CameraControllerTest {
             )
             val target = CameraTarget(loc, null, null)
 
-            // Update new controller
             val pos = controller.update(target)
 
-            // Update old simulation
             val dt = if (i == 1) 0.042 else dtMs / 1000.0
             oldUpdate(targetLat, targetLng, heading, speed, dt, acc)
 
-            // Compare outputs
             assertEquals("Mismatch in Lat at step $i", oldCamLat, pos.center.lat, 1e-6)
             assertEquals("Mismatch in Lng at step $i", oldCamLng, pos.center.lng, 1e-6)
             assertEquals("Mismatch in Heading at step $i", oldCamHdg, pos.heading, 1e-2f)

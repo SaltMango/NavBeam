@@ -304,7 +304,7 @@ object Router {
         AppLog.d(TAG) { "Parsed Route (Directions): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
         maneuvers.forEachIndexed { index, m ->
             AppLog.d(TAG) {
-                "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode)
+                "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\""
             }
         }
 
@@ -513,7 +513,7 @@ object Router {
         AppLog.d(TAG) { "Parsed Route (Routes API): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
         maneuvers.forEachIndexed { index, m ->
             AppLog.d(TAG) {
-                "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\" -> dashCode=0x%02X".format(m.dashCode)
+                "  Maneuver[$index]: type=${m.type}, rawGoogle=${m.rawGoogleManeuver}, cumMeters=${m.cumulativeMeters}, instr=\"${m.instruction}\""
             }
         }
 

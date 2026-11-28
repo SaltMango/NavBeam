@@ -7,7 +7,7 @@ import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.LogRedactor
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.BufferedOutputStream
@@ -206,7 +206,7 @@ object DiagLogStore {
                 .orEmpty()
         }
 
-        val profile = DashProfileManager.activeProfile.value
+        val profile = DashProfileRepository.activeProfile.value
         val deviceSummary = buildString {
             appendLine("NavBeam Diagnostic Bundle (Anonymized)")
             appendLine("exported_at=${timestamp()}")

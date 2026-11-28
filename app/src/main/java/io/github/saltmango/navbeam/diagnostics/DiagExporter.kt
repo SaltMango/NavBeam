@@ -13,7 +13,7 @@ import androidx.core.net.toUri
 import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.LogRedactor
 import io.github.saltmango.navbeam.core.NavBeamDb
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.rides.SqliteRideStore
 import java.io.File
 import java.util.Locale
@@ -91,7 +91,7 @@ object DiagExporter {
     ): Uri {
         val app = context.applicationContext
         val targetCrash = crashFile ?: latestCrashOrExitFile(app)
-        val profile = DashProfileManager.activeProfile.value
+        val profile = DashProfileRepository.activeProfile.value
 
         val title = if (targetCrash != null) {
             "[Crash] ${summarizeCrash(targetCrash)}".take(90)

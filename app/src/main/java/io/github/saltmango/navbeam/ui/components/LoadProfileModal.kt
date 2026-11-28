@@ -35,7 +35,7 @@ import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DashProfileJsonCodec
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.dash.profile.ProfileFileImporter
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -459,7 +459,7 @@ fun LoadProfileModal(
                         if (hasActiveConn) {
                             dashViewModel.disconnect()
                         }
-                        DashProfileManager.saveAndActivate(candidate)
+                        DashProfileRepository.saveAndActivate(candidate)
                             .onSuccess { activated ->
                                 SettingsStore.setOnboarded(ctx, true)
                                 SettingsStore.setProfileSkipped(ctx, false)

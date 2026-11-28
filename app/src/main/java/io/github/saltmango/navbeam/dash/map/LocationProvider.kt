@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.dash.map
 
 import android.location.Location
+import io.github.saltmango.navbeam.dash.render.MotionProfile
 import kotlinx.coroutines.flow.Flow
 
 /**

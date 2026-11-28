@@ -8,6 +8,7 @@ import android.location.LocationManager
 import android.os.Looper
 import android.util.Log
 import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.dash.render.MotionProfile
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow

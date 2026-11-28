@@ -45,7 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DashProfileJsonCodec
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.dash.profile.ProfileFileImporter
 import io.github.saltmango.navbeam.dash.profile.ProfileUrlImporter
@@ -81,8 +81,8 @@ fun ProfileSetupScreen(
     val ctx = LocalContext.current
     val colors = NavBeamTheme.colors
     val scope = rememberCoroutineScope()
-    val activeProfile by DashProfileManager.activeProfile.collectAsState()
-    val availableProfiles by DashProfileManager.availableProfiles.collectAsState()
+    val activeProfile by DashProfileRepository.activeProfile.collectAsState()
+    val availableProfiles by DashProfileRepository.availableProfiles.collectAsState()
 
     var pendingImport by remember { mutableStateOf<PendingProfileImport?>(null) }
     var profileChangePrompt by remember { mutableStateOf<String?>(null) }
@@ -493,7 +493,7 @@ fun ProfileSetupScreen(
                                             if (hasActiveConn && !isSelected) {
                                                 profileChangePrompt = summary.id
                                             } else {
-                                                DashProfileManager.selectProfile(summary.id)
+                                                DashProfileRepository.selectProfile(summary.id)
                                             }
                                         }
                                         .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -584,7 +584,7 @@ fun ProfileSetupScreen(
                                             if (isSelected && hasActiveConn) {
                                                 dashViewModel.disconnect()
                                             }
-                                            DashProfileManager.deleteCustomProfile(summary.id)
+                                            DashProfileRepository.deleteCustomProfile(summary.id)
                                         },
                                         modifier = Modifier.size(32.dp)
                                     ) {
@@ -1160,7 +1160,7 @@ fun ProfileSetupScreen(
                         if (hasActiveConn) {
                             dashViewModel.disconnect()
                         }
-                        DashProfileManager.saveAndActivate(candidate)
+                        DashProfileRepository.saveAndActivate(candidate)
                             .onSuccess {
                                 Toast.makeText(ctx, "Profile '${it.name}' activated", Toast.LENGTH_SHORT).show()
                                 pendingImport = null
@@ -1201,7 +1201,7 @@ fun ProfileSetupScreen(
                 TextButton(
                     onClick = {
                         dashViewModel?.disconnect()
-                        DashProfileManager.selectProfile(targetId)
+                        DashProfileRepository.selectProfile(targetId)
                         profileChangePrompt = null
                     }
                 ) {

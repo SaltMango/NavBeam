@@ -280,8 +280,8 @@ class DefaultNavigationEngine(
         val secondaryMan = upcoming?.drop(1)?.firstOrNull()
 
         AppLog.d("DashSession") {
-            "Engine setRoute: nextMan=${nextMan?.instruction} (0x%02X), secondaryMan=${secondaryMan?.instruction} (0x%02X)"
-                .format(nextMan?.dashCode ?: 0x09, secondaryMan?.dashCode ?: 0x40)
+            "Engine setRoute: nextMan=${nextMan?.type}/${nextMan?.rawGoogleManeuver} (${nextMan?.instruction}), " +
+                "secondaryMan=${secondaryMan?.type}/${secondaryMan?.rawGoogleManeuver} (${secondaryMan?.instruction})"
         }
 
         state = state.copy(

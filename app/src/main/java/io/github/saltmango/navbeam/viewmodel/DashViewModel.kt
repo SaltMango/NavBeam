@@ -14,12 +14,22 @@ import io.github.saltmango.navbeam.dash.DashState
 import io.github.saltmango.navbeam.dash.DashWifiManager
 import io.github.saltmango.navbeam.dash.WifiConnStatus
 import io.github.saltmango.navbeam.dash.map.LocationTracker
-import io.github.saltmango.navbeam.dash.map.MapRenderer
-import io.github.saltmango.navbeam.dash.map.PrefetchProgress
-import kotlinx.coroutines.flow.StateFlow
-import io.github.saltmango.navbeam.dash.map.Mercator
-import io.github.saltmango.navbeam.dash.map.TileProvider
-import io.github.saltmango.navbeam.dash.map.MotionProfile
+import io.github.saltmango.navbeam.dash.render.ArrowModeController
+import io.github.saltmango.navbeam.dash.render.CameraController
+import io.github.saltmango.navbeam.dash.render.CameraPosition
+import io.github.saltmango.navbeam.dash.render.CameraTarget
+import io.github.saltmango.navbeam.dash.render.DefaultCameraController
+import io.github.saltmango.navbeam.dash.render.MapModeController
+import io.github.saltmango.navbeam.dash.render.MapRenderer
+import io.github.saltmango.navbeam.dash.render.Mercator
+import io.github.saltmango.navbeam.dash.render.MotionProfile
+import io.github.saltmango.navbeam.dash.render.MotionProfileEvaluator
+import io.github.saltmango.navbeam.dash.render.NavigationModeContext
+import io.github.saltmango.navbeam.dash.render.NavigationModeController
+import io.github.saltmango.navbeam.dash.render.PrefetchProgress
+import io.github.saltmango.navbeam.dash.render.RenderingContext
+import io.github.saltmango.navbeam.dash.render.TileProvider
+import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.DeviceIdentity
 import io.github.saltmango.navbeam.core.GeoPoint
@@ -36,20 +46,13 @@ import io.github.saltmango.navbeam.dash.nav.NavigationState
 import io.github.saltmango.navbeam.dash.nav.NavigationEvent
 import io.github.saltmango.navbeam.dash.nav.NavigationResult
 import io.github.saltmango.navbeam.dash.nav.NavigationGpsStatus
-import io.github.saltmango.navbeam.dash.camera.CameraController
-import io.github.saltmango.navbeam.dash.camera.DefaultCameraController
-import io.github.saltmango.navbeam.dash.camera.CameraTarget
-import io.github.saltmango.navbeam.dash.camera.CameraPosition
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
+import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import io.github.saltmango.navbeam.dash.protocol.DashCommands
 import io.github.saltmango.navbeam.dash.video.FrameStreamer
-import io.github.saltmango.navbeam.dash.video.DefaultFrameStreamer
+import io.github.saltmango.navbeam.dash.video.H264FrameStreamer
 import io.github.saltmango.navbeam.dash.video.StreamerConfig
 import io.github.saltmango.navbeam.dash.video.StreamFailureListener
-import io.github.saltmango.navbeam.dash.mode.NavigationModeController
-import io.github.saltmango.navbeam.dash.mode.NavigationModeContext
-import io.github.saltmango.navbeam.dash.mode.RenderingContext
-import io.github.saltmango.navbeam.dash.mode.MapModeController
-import io.github.saltmango.navbeam.dash.mode.ArrowModeController
 import io.github.saltmango.navbeam.NavBeamApplication
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.rides.RideRecorder
@@ -161,9 +164,9 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         (app as? NavBeamApplication)?.container?.rideRepository ?: RideRepository.createFallback(app)
     private val recorder     = RideRecorder()
     private var recordJob: Job? = null
-    internal val tilesLazy  = lazy { TileProvider(app, viewModelScope) }
+    internal val tilesLazy  = lazy { TileProvider(app, viewModelScope, AppDispatchers, timeSource) }
     private val tiles: TileProvider get() = tilesLazy.value
-    val prefetchProgress: StateFlow<PrefetchProgress> get() = tiles.prefetchProgress
+    val prefetchProgress: kotlinx.coroutines.flow.StateFlow<PrefetchProgress> get() = tiles.prefetchProgress
     // We will just expose tilesLazy as internal so tests can check it
     private val location    = LocationTracker(app, viewModelScope)
 
@@ -176,7 +179,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     private var mediaObserveJob: Job? = null
 
     internal val frameStreamerLazy = lazy {
-        DefaultFrameStreamer().apply {
+        H264FrameStreamer(AppDispatchers, timeSource).apply {
             setFailureListener(object : StreamFailureListener {
                 override fun onStreamingFailed(cause: Throwable) {
                     viewModelScope.launch(Dispatchers.Main) {
@@ -238,10 +241,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     private var authAttempts = 0       // bounded auto-retry of the (flaky) auth handshake
 
     // ── Decoupled Navigation/Camera Components ──
-    private val timeSource = object : TimeSource {
-        override fun wallTimeMs(): Long = System.currentTimeMillis()
-        override fun monotonicNanos(): Long = android.os.SystemClock.elapsedRealtimeNanos()
-    }
+    private val timeSource: TimeSource = AndroidTimeSource
     private val navEngine: NavigationEngine = DefaultNavigationEngine(timeSource)
     internal val cameraControllerLazy = lazy { DefaultCameraController(timeSource) }
     private val cameraController: CameraController get() = cameraControllerLazy.value
@@ -267,7 +267,6 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     private var lastDiagMs = 0L
 
     companion object {
-        private const val PROFILE_COOLDOWN_MS = 5_000L
         private const val MANUAL_IDLE_MS = 8_000L
         private val FORCE_REDRAW_MS = if (io.github.saltmango.navbeam.BuildConfig.DEBUG) 3_000L else 10_000L
         // How long to keep trying to (re)connect before giving up and freeing all background
@@ -315,8 +314,8 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
         // Keep WiFi defaults & missing-profile state synced with the active hardware profile.
         viewModelScope.launch {
-            var prevId = io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.id
-            io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.collect { profile ->
+            var prevId = DashProfileRepository.activeProfile.value.id
+            DashProfileRepository.activeProfile.collect { profile ->
                 if (prevId.isNotBlank() && profile.isConfigured && prevId != profile.id) {
                     dashConfig.forgetDash()
                 }
@@ -423,7 +422,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                     // Dash handshake auto-retry on transient auth failure.
                     // Auto-retry (WiFi is already up) instead of making the rider re-tap Connect.
                     DashState.ERROR -> {
-                        val maxAuthAttempts = io.github.saltmango.navbeam.dash.profile.DashProfileManager
+                        val maxAuthAttempts = DashProfileRepository
                             .activeProfile.value.protocol.maxAuthAttempts.coerceAtLeast(1)
                         if (userWantsConnection &&
                             wifiManager.state.value.status == WifiConnStatus.CONNECTED &&
@@ -465,7 +464,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             val call = io.github.saltmango.navbeam.media.CallInfoProvider.incomingCall.value
             val ringing = call?.incoming == true
             val active  = call != null && !call.incoming
-            val inputs = io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.inputs
+            val inputs = DashProfileRepository.activeProfile.value.inputs
 
             val btnAnswer = inputs["callAnswer"] ?: -1
             val btnReject = inputs["callReject"] ?: -1
@@ -555,145 +554,49 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             updateMotionProfile(MotionProfile.STOPPED)
             return
         }
-        val speedKmh = loc.speed * 3.6
-        val now = System.currentTimeMillis()
-
-        val nextProfile = when (current) {
-            MotionProfile.HIGHWAY -> {
-                if (speedKmh < 35.0) MotionProfile.CITY else MotionProfile.HIGHWAY
-            }
-            MotionProfile.CITY -> {
-                when {
-                    speedKmh >= 40.0 -> MotionProfile.HIGHWAY
-                    speedKmh < 8.0 -> MotionProfile.SLOW
-                    else -> MotionProfile.CITY
-                }
-            }
-            MotionProfile.SLOW -> {
-                when {
-                    speedKmh >= 10.0 -> MotionProfile.CITY
-                    speedKmh < 2.0 -> {
-                        if (stoppedTimeMs == 0L) stoppedTimeMs = now
-                        if (now - stoppedTimeMs >= 10_000L) MotionProfile.STOPPED else MotionProfile.SLOW
-                    }
-                    else -> {
-                        stoppedTimeMs = 0L
-                        MotionProfile.SLOW
-                    }
-                }
-            }
-            MotionProfile.STOPPED, MotionProfile.DISCONNECTED -> {
-                if (speedKmh >= 2.0) {
-                    stoppedTimeMs = 0L
-                    MotionProfile.SLOW
-                } else {
-                    MotionProfile.STOPPED
-                }
-            }
-        }
+        val (nextProfile, updatedStoppedSince) = MotionProfileEvaluator.stepHysteresis(
+            current = current,
+            speedMps = loc.speed,
+            stoppedSinceMs = stoppedTimeMs,
+            nowMs = timeSource.wallTimeMs(),
+        )
+        stoppedTimeMs = updatedStoppedSince
         updateMotionProfile(nextProfile)
     }
 
-    override fun isTurnNear(): Boolean {
-        val nextTurnM = _ui.value.nextTurnDistanceM
-        return nextTurnM != null && nextTurnM <= 300.0
-    }
+    override fun isTurnNear(): Boolean = MotionProfileEvaluator.isTurnNear(_ui.value.nextTurnDistanceM)
 
     private fun updateMotionProfile(newProfile: MotionProfile) {
-        val effectiveProfile = if (isTurnNear() && newProfile != MotionProfile.DISCONNECTED) {
-            MotionProfile.HIGHWAY
-        } else {
-            newProfile
-        }
-
-        if (_motionProfile.value == effectiveProfile && !thermalThrottled) return
+        val turnNear = isTurnNear()
+        val effectiveProfile = MotionProfileEvaluator.resolveEffectiveProfile(newProfile, turnNear)
         val current = _motionProfile.value
-        val now = System.currentTimeMillis()
-
-        // Cooldown: limit transitions between active moving profiles (HIGHWAY, CITY, SLOW)
-        // to at most once per 5 seconds. Exempt transitions to/from DISCONNECTED or under thermal throttling,
-        // as well as transitioning out of STOPPED (since accelerating from standstill should be immediate).
-        val isMovingTransition = current in listOf(MotionProfile.HIGHWAY, MotionProfile.CITY, MotionProfile.SLOW)
-        if (isMovingTransition &&
-            effectiveProfile != MotionProfile.DISCONNECTED &&
-            !thermalThrottled &&
-            now - lastProfileTransitionTime < PROFILE_COOLDOWN_MS
-        ) {
+        val now = timeSource.wallTimeMs()
+        if (!MotionProfileEvaluator.shouldApplyTransition(current, effectiveProfile, lastProfileTransitionTime, now, thermalThrottled)) {
             return
         }
 
-        val oldProfile = _motionProfile.value
+        val oldProfile = current
         _motionProfile.value = effectiveProfile
         lastProfileTransitionTime = now
-        android.util.Log.i("DashViewModel", "MotionProfile: $oldProfile -> $effectiveProfile (thermalThrottled=$thermalThrottled, turnNear=${isTurnNear()})")
+        android.util.Log.i("DashViewModel", "MotionProfile: $oldProfile -> $effectiveProfile (thermalThrottled=$thermalThrottled, turnNear=$turnNear)")
 
-        // 1. Forward the profile to the location tracker
-        if (thermalThrottled && effectiveProfile != MotionProfile.DISCONNECTED) {
-            location.setProfile(MotionProfile.STOPPED)
-        } else {
-            location.setProfile(effectiveProfile)
-        }
+        location.setProfile(MotionProfileEvaluator.resolveLocationProfile(effectiveProfile, thermalThrottled))
+        session.setReceiveTimeout(MotionProfileEvaluator.resolveSocketTimeoutMs(effectiveProfile, thermalThrottled))
 
-        // 2. Adjust control socket timeout
-        val socketTimeout = when (effectiveProfile) {
-            MotionProfile.HIGHWAY, MotionProfile.CITY -> if (thermalThrottled) 1000 else 500
-            MotionProfile.SLOW, MotionProfile.STOPPED -> 1000
-            MotionProfile.DISCONNECTED -> 1000
-        }
-        session.setReceiveTimeout(socketTimeout)
-
-        // 3. Update the encoder bitrate (if encoder is alive) derived from the active hardware profile
-        val disp = io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.display
-        val activeBps = disp.activeBitrateBps.coerceIn(50_000, 3_000_000)
-        val idleBps = disp.idleBitrateBps.coerceIn(50_000, activeBps)
-        val cityBps = ((activeBps * 3) / 4).coerceIn(idleBps, activeBps)
-        val maxBps = (activeBps * 2).coerceAtMost(3_000_000)
-        val maxCityBps = ((activeBps * 3) / 2).coerceAtMost(maxBps)
-
+        val disp = DashProfileRepository.activeProfile.value.display
         val quality = _ui.value.streamQuality
-        val targetBitrate = if (thermalThrottled && effectiveProfile != MotionProfile.DISCONNECTED) {
-            idleBps
-        } else {
-            if (isTurnNear()) {
-                when (quality) {
-                    "Max" -> maxBps
-                    "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "CORNERING") * 1000
-                    else -> activeBps
-                }
-            } else {
-                when (effectiveProfile) {
-                    MotionProfile.HIGHWAY -> when (quality) {
-                        "Max" -> maxBps
-                        "Battery Saver" -> idleBps
-                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "HIGHWAY") * 1000
-                        else -> activeBps
-                    }
-                    MotionProfile.CITY -> when (quality) {
-                        "Max" -> maxCityBps
-                        "Battery Saver" -> idleBps
-                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "CITY") * 1000
-                        else -> cityBps
-                    }
-                    MotionProfile.SLOW -> when (quality) {
-                        "Max" -> activeBps
-                        "Battery Saver" -> idleBps
-                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "SLOW") * 1000
-                        else -> idleBps
-                    }
-                    MotionProfile.STOPPED -> when (quality) {
-                        "Max" -> cityBps
-                        "Battery Saver" -> idleBps
-                        "Custom" -> SettingsStore.getCustomBitrate(getApplication(), "STOPPED") * 1000
-                        else -> idleBps
-                    }
-                    MotionProfile.DISCONNECTED -> 0
-                }
-            }
-        }
+        val targetBitrate = MotionProfileEvaluator.resolveBitrateBps(
+            profile = effectiveProfile,
+            display = disp,
+            quality = quality,
+            isTurnNear = turnNear,
+            thermalThrottled = thermalThrottled,
+            customBitrateKbps = { profileKey -> SettingsStore.getCustomBitrate(getApplication(), profileKey) },
+        )
         if (targetBitrate > 0) {
             frameStreamer.updateBitrate(targetBitrate)
         }
-        DiagLogStore.log("profile", "$oldProfile -> $effectiveProfile (quality=$quality, targetBitrate=${targetBitrate/1000}Kbps, turnNear=${isTurnNear()})")
+        DiagLogStore.log("profile", "$oldProfile -> $effectiveProfile (quality=$quality, targetBitrate=${targetBitrate/1000}Kbps, turnNear=$turnNear)")
     }
 
     private fun updateApplicationState(newState: ApplicationState) {
@@ -738,7 +641,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     // ── Connection ─────────────────────────────────────────────────────────
 
     fun connect(autoStartProj: Boolean = false) {
-        if (!io.github.saltmango.navbeam.dash.profile.DashProfileManager.hasProfile()) {
+        if (!DashProfileRepository.hasProfile()) {
             userWantsConnection = false
             autoStartProjectionOnConnect = false
             authAttempts = 0
@@ -1155,7 +1058,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
     override suspend fun startStreamPipeline(initialBitrate: Int, forceSoftware: Boolean) {
         android.util.Log.i("DashViewModel", "startStreamPipeline — frameStreamer starting")
-        val disp = io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.display
+        val disp = DashProfileRepository.activeProfile.value.display
         if (disp.width <= 0 || disp.height <= 0) {
             throw IllegalStateException("Cannot start stream: invalid display dimensions (${disp.width}x${disp.height})")
         }
@@ -1200,7 +1103,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         if (!userWantsProjection) return
 
         if (frameBitmap == null) {
-            val disp = io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.display
+            val disp = DashProfileRepository.activeProfile.value.display
             if (disp.width <= 0 || disp.height <= 0) return
             frameBitmap = Bitmap.createBitmap(disp.width, disp.height, Bitmap.Config.ARGB_8888)
             lastSignature = ""
@@ -1235,6 +1138,10 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
     override fun prefetchRoute(geometry: List<GeoPoint>) {
         tiles.prefetchRoute(geometry)
+    }
+
+    override fun getDisplayConfig(): DisplayConfig {
+        return DashProfileRepository.activeProfile.value.display
     }
 
     override fun getStreamQuality(): String {

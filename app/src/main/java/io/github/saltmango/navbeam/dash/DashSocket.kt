@@ -2,6 +2,8 @@ package io.github.saltmango.navbeam.dash
 
 import android.util.Log
 import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.dash.profile.NetworkConfig
+import io.github.saltmango.navbeam.dash.profile.ProtocolConfig
 import io.github.saltmango.navbeam.dash.protocol.DashPacket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,14 +35,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * ## Adaptive SO_TIMEOUT
  *
  * [setReceiveTimeout] adjusts the control socket's read timeout based on the
- * current [MotionProfile]:
+ * current MotionProfile:
  *   HIGHWAY / CITY   → 500 ms (fast disconnect detection while moving)
  *   SLOW / STOPPED   → 1000 ms (fewer CPU wakeups at low speed)
  */
 class DashSocket(
     private val network: android.net.Network? = null,
-    val networkConfig: io.github.saltmango.navbeam.dash.profile.NetworkConfig =
-        io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.network,
+    val networkConfig: NetworkConfig,
+    private val protocolConfig: ProtocolConfig,
 ) : AutoCloseable {
     companion object {
         private const val BUF              = 65535
@@ -113,7 +115,7 @@ class DashSocket(
 
     /** Send a control packet with the rolling sequence byte patched. */
     fun send(data: ByteArray) {
-        val pkt = DashPacket.patchSeq(data, seq.getAndIncrement())
+        val pkt = DashPacket.patchSeq(data, seq.getAndIncrement(), protocolConfig)
         AppLog.i(TAG) { "TX →$broadcastIp:$ctrlPort  ${pkt.size}B  ${pkt.hex()}" }
         try {
             txSocket.send(DatagramPacket(pkt, pkt.size, broadcastAddr, ctrlPort))

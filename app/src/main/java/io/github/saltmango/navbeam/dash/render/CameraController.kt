@@ -1,8 +1,38 @@
-package io.github.saltmango.navbeam.dash.camera
+package io.github.saltmango.navbeam.dash.render
 
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
+
+data class CameraPosition(
+    val center: GeoPoint,
+    val heading: Float,
+    val zoom: Int,
+    val panX: Float,
+    val panY: Float,
+    val followMode: Boolean
+)
+
+data class CameraTarget(
+    val raw: NavigationLocation?,
+    val matchedLat: Double?,
+    val matchedLng: Double?,
+    val nextTurnDistanceM: Double? = null
+)
+
+interface CameraController {
+    fun getPosition(): CameraPosition
+    fun isHeadingUp(): Boolean
+
+    fun update(target: CameraTarget): CameraPosition
+
+    fun zoomIn()
+    fun zoomOut()
+    fun panBy(dx: Float, dy: Float)
+    fun recenter()
+    fun setHeadingUp(headingUp: Boolean)
+    fun reset()
+}
 
 class DefaultCameraController(
     private val timeSource: TimeSource
@@ -27,7 +57,7 @@ class DefaultCameraController(
     private var camLng = 0.0
     private var camHdg = 0f
     private var camInit = false
-    
+
     private var lastUpdateMs = 0L
 
     private var fixLat = 0.0
@@ -90,7 +120,7 @@ class DefaultCameraController(
             loc == null -> null
             fixSpeed > 0.5f -> {
                 val elapsed = (nowMonoNanos - loc.elapsedRealtimeNanos) / 1_000_000_000.0
-                val conf = ((50f - (loc.accuracy)) / 25f).toDouble().coerceIn(0.0, 1.0)
+                val conf = ((50f - loc.accuracy) / 25f).toDouble().coerceIn(0.0, 1.0)
                 val dist = predictedDistance(fixSpeed, elapsed + DISPLAY_LEAD_S) * conf
                 heldRider = GeoPoint(fixLat, fixLng)
                 val proj = project(fixLat, fixLng, fixBearing.toDouble(), dist)

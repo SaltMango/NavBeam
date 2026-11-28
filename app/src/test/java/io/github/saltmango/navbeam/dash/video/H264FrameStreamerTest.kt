@@ -1,14 +1,22 @@
 package io.github.saltmango.navbeam.dash.video
 
 import android.graphics.Bitmap
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.DashSession
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-class FrameStreamerTest {
+@OptIn(ExperimentalCoroutinesApi::class)
+class H264FrameStreamerTest {
 
     private class FakeEncoder : EncoderWrapper {
         var prepareCount = 0
@@ -45,6 +53,22 @@ class FrameStreamerTest {
         }
     }
 
+    private fun testDispatchers(dispatcher: CoroutineDispatcher): AppDispatchers = object : AppDispatchers {
+        override val main: CoroutineDispatcher = dispatcher
+        override val io: CoroutineDispatcher = dispatcher
+        override val default: CoroutineDispatcher = dispatcher
+        override val location: CoroutineDispatcher = dispatcher
+        override val rendering: CoroutineDispatcher = dispatcher
+        override val encoder: CoroutineDispatcher = dispatcher
+        override val networking: CoroutineDispatcher = dispatcher
+    }
+
+    private class FakeTimeSource : TimeSource {
+        var nowMs = 1000L
+        override fun wallTimeMs(): Long = nowMs
+        override fun monotonicNanos(): Long = nowMs * 1_000_000L
+    }
+
     private fun createFakeBitmap(): Bitmap {
         val unsafeField = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")
         unsafeField.isAccessible = true
@@ -54,6 +78,7 @@ class FrameStreamerTest {
 
     @Test
     fun testBasicStreamingAndPts() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         var lastForceSoftware = false
         val encoders = mutableListOf<FakeEncoder>()
         val factory = { _: (ByteArray, Boolean) -> Unit, forceSoftware: Boolean ->
@@ -63,7 +88,11 @@ class FrameStreamerTest {
             enc
         }
 
-        val streamer = DefaultFrameStreamer(factory)
+        val streamer = H264FrameStreamer(
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = FakeTimeSource(),
+            encoderFactory = factory,
+        )
         val session = DashSession(backgroundScope)
 
         val config = StreamerConfig(
@@ -97,6 +126,7 @@ class FrameStreamerTest {
 
     @Test
     fun testFailureRecoveryAndListener() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val encoders = mutableListOf<FakeEncoder>()
 
         val factory = { _: (ByteArray, Boolean) -> Unit, _: Boolean ->
@@ -105,7 +135,11 @@ class FrameStreamerTest {
             enc
         }
 
-        val streamer = DefaultFrameStreamer(factory)
+        val streamer = H264FrameStreamer(
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = FakeTimeSource(),
+            encoderFactory = factory,
+        )
         val session = DashSession(backgroundScope)
 
         var failed = false
@@ -133,23 +167,16 @@ class FrameStreamerTest {
 
         val bitmap = createFakeBitmap()
 
-        // First frame: throws, rebuilds encoder (synchronously inside submitFrame)
         streamer.submitFrame(bitmap)
         assertEquals(2, encoders.size)
         assertFalse(failed)
 
-        // Make the new encoder throw too
         encoders[1].throwOnError = true
-
-        // Second frame: throws, rebuilds again
         streamer.submitFrame(bitmap)
         assertEquals(3, encoders.size)
         assertFalse(failed)
 
-        // Make third encoder throw
         encoders[2].throwOnError = true
-
-        // Third frame: throws, failures reaches 3 -> reports failure to listener
         streamer.submitFrame(bitmap)
         assertTrue(failed)
     }

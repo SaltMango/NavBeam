@@ -42,7 +42,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.github.saltmango.navbeam.core.SettingsStore
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.diagnostics.DiagExporter
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -104,7 +104,7 @@ fun AppNavigation(
     val startDest = remember {
         when {
             !SettingsStore.isOnboarded(ctx) -> Screen.Login.route
-            !DashProfileManager.hasProfile() && !SettingsStore.isProfileSkipped(ctx) ->
+            !DashProfileRepository.hasProfile() && !SettingsStore.isProfileSkipped(ctx) ->
                 Screen.ProfileSetup.route
             else -> Screen.Home.route
         }

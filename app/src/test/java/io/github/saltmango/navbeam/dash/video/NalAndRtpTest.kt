@@ -1,0 +1,65 @@
+package io.github.saltmango.navbeam.dash.video
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NalAndRtpTest {
+
+    @Test
+    fun nalProcessor_respectsFlagsAndLevelIdc() {
+        val bundledOut = mutableListOf<Pair<ByteArray, Boolean>>()
+        val bundledProc = NalProcessor(
+            prependSpsPpsToIdr = true,
+            forceSpsBaseline = true,
+            dropSeiAndAud = true,
+            h264LevelIdc = NalProcessor.levelIdcFromString("3.1"),
+        ) { nal, isKey -> bundledOut += nal to isKey }
+
+        // Annex-B with SEI (6), AUD (9), SPS (7), PPS (8), IDR (5)
+        val stream = byteArrayOf(
+            0, 0, 0, 1, 0x06, 0x01,
+            0, 0, 0, 1, 0x09, 0x10,
+            0, 0, 0, 1, 0x67, 0x42, 0xC0.toByte(), 0x29,
+            0, 0, 0, 1, 0x68, 0xCE.toByte(),
+            0, 0, 0, 1, 0x65, 0x88.toByte(),
+        )
+        bundledProc.process(stream)
+        assertEquals(1, bundledOut.size)
+        assertTrue(bundledOut[0].second)
+        assertEquals(0x00, bundledOut[0].first[2].toInt() and 0xFF)
+        assertEquals(31, bundledOut[0].first[3].toInt() and 0xFF)
+
+        val standaloneOut = mutableListOf<Pair<ByteArray, Boolean>>()
+        val standaloneProc = NalProcessor(
+            prependSpsPpsToIdr = false,
+            forceSpsBaseline = false,
+            dropSeiAndAud = false,
+            h264LevelIdc = NalProcessor.levelIdcFromString("4.0"),
+        ) { nal, isKey -> standaloneOut += nal to isKey }
+
+        standaloneProc.process(stream)
+        assertEquals(5, standaloneOut.size)
+        assertEquals(0xC0, standaloneOut[2].first[2].toInt() and 0xFF)
+        assertEquals(0x29, standaloneOut[2].first[3].toInt() and 0xFF)
+        assertTrue(standaloneOut[4].second)
+    }
+
+    @Test
+    fun rtpPacketizer_usesConfiguredPayloadTypeAndMtu() {
+        val packets = mutableListOf<ByteArray>()
+        val packetizer = RtpPacketizer(maxPayload = 300, payloadType = 102) { buf, len ->
+            packets += buf.copyOf(len)
+        }
+        val nal = ByteArray(700) { idx -> (idx and 0xFF).toByte() }.apply {
+            this[0] = 0x65
+        }
+        packetizer.packetize(nal, endOfAU = true, wallClockMs = 100L)
+
+        assertEquals(3, packets.size)
+        assertEquals(102, packets[0][1].toInt() and 0xFF)
+        assertEquals(102, packets[1][1].toInt() and 0xFF)
+        assertEquals(0x80 or 102, packets[2][1].toInt() and 0xFF)
+        assertTrue(packets.all { it.size <= 312 })
+    }
+}

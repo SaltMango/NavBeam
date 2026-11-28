@@ -20,7 +20,7 @@ class DashConfig private constructor(context: Context) {
     /** Match across dash variants; rider-overridable. */
     var ssidPrefix: String
         get() = prefs.getString(KEY_PREFIX, null)
-            ?: io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.network.defaultSsidPrefix
+            ?: io.github.saltmango.navbeam.dash.profile.DashProfileRepository.activeProfile.value.network.defaultSsidPrefix
         set(v) = prefs.edit().putString(KEY_PREFIX, v).apply()
 
     /** The exact SSID once learned/entered. Empty = not yet known → discover by prefix. */
@@ -33,7 +33,7 @@ class DashConfig private constructor(context: Context) {
             val raw = prefs.getString(KEY_PASSWORD, null)
             val decrypted = raw?.let { io.github.saltmango.navbeam.core.SecretStore.decrypt(it) }
             return decrypted
-                ?: io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.network.defaultPassword
+                ?: io.github.saltmango.navbeam.dash.profile.DashProfileRepository.activeProfile.value.network.defaultPassword
         }
         set(v) {
             if (v.isEmpty()) {

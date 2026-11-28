@@ -14,7 +14,6 @@ data class ImportedProfilePayload(
 
 object ProfileFileImporter {
 
-    private val ALLOWED_EXTENSIONS = setOf("json", "navbeam")
     private val UNSAFE_FILENAME_CHARS = Regex("[^a-zA-Z0-9_-]")
 
     fun sanitizeExportFileName(profileId: String): String {
@@ -22,27 +21,8 @@ object ProfileFileImporter {
         return "$safeId.navbeam"
     }
 
-    fun validateSupportedExtension(fileName: String?) {
-        val clean = fileName?.trim().orEmpty()
-        if (clean.isEmpty()) {
-            throw IllegalArgumentException(
-                "Unsupported file type. Only .json and .navbeam profile files are allowed."
-            )
-        }
-        val baseName = clean.substringAfterLast('/').substringAfterLast('\\')
-        val lastDot = baseName.lastIndexOf('.')
-        if (lastDot <= 0) {
-            throw IllegalArgumentException(
-                "Unsupported file type. Only .json and .navbeam profile files are allowed."
-            )
-        }
-        val ext = baseName.substring(lastDot + 1).lowercase()
-        if (ext !in ALLOWED_EXTENSIONS) {
-            throw IllegalArgumentException(
-                "Unsupported file '.$ext'. Only .json and .navbeam profile files are allowed."
-            )
-        }
-    }
+    fun validateSupportedExtension(fileName: String?) =
+        UrlSafetyPolicy.validateSupportedExtension(fileName)
 
     fun validateExternalFilePath(
         rawPath: String?,

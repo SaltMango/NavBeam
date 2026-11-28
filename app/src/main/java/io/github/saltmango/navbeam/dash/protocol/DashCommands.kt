@@ -1,70 +1,75 @@
 package io.github.saltmango.navbeam.dash.protocol
 
 import io.github.saltmango.navbeam.dash.profile.BurstItem
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.CommandProtocolConfig
+import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.HeartbeatItem
+import io.github.saltmango.navbeam.dash.profile.ProtocolConfig
 import java.io.ByteArrayOutputStream
+import java.util.Calendar
 
 /**
- * Control-plane command builders driven exclusively by the active
- * [io.github.saltmango.navbeam.dash.profile.DashProfile].
- * No vendor headers, magic bytes, TLV codes, or protocol payloads are hardcoded here.
+ * Pure-Kotlin control-plane command builders driven exclusively by the passed
+ * [DashProfile] / [ProtocolConfig] / [CommandProtocolConfig].
  */
 object DashCommands {
 
-    private val profile get() = DashProfileManager.activeProfile.value
-    private val cmd get() = profile.commands
-    private val proto get() = profile.protocol
-    private val nav get() = cmd.navTags
-
-    fun maneuverCode(key: String, fallback: Int = 0): Int =
+    fun maneuverCode(profile: DashProfile, key: String, fallback: Int = 0): Int =
         profile.maneuvers[key] ?: fallback
 
-    fun unitMeters(): Int = nav.unitMetersByte
-    fun unitKmTenths(): Int = nav.unitKmTenthsByte
+    fun unitMeters(profile: DashProfile): Int = profile.commands.navTags.unitMetersByte
+    fun unitKmTenths(profile: DashProfile): Int = profile.commands.navTags.unitKmTenthsByte
 
     // ── Auth ──────────────────────────────────────────────────────────────
-    fun authRequest(): ByteArray =
-        DashPacket.build(DashPacket.tlv(cmd.authRequest))
+    fun authRequest(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, DashPacket.tlv(profile.commands.authRequest))
 
-    fun authSendKey(ciphertext: ByteArray): ByteArray {
+    fun authSendKey(profile: DashProfile, ciphertext: ByteArray): ByteArray =
+        authSendKey(profile.commands, profile.protocol, ciphertext)
+
+    fun authSendKey(
+        cmd: CommandProtocolConfig,
+        proto: ProtocolConfig,
+        ciphertext: ByteArray,
+    ): ByteArray {
         val expected = proto.rsaCiphertextBytes
         require(expected <= 0 || ciphertext.size == expected) {
             "authSendKey expects ${expected}B ciphertext, got ${ciphertext.size}"
         }
-        return DashPacket.build(DashPacket.tlv(cmd.authSendKeyTag, ciphertext))
+        return DashPacket.build(proto, DashPacket.tlv(cmd.authSendKeyTag, ciphertext))
     }
 
     // ── Initial burst ─────────────────────────────────────────────────────
-    fun initialBurst(hostname: String = "NavBeam"): List<ByteArray> =
-        cmd.initialBurst.map { pktSpec ->
+    fun initialBurst(profile: DashProfile, hostname: String = "NavBeam"): List<ByteArray> =
+        profile.commands.initialBurst.map { pktSpec ->
             val tlvs = pktSpec.map { item ->
                 when (item) {
-                    BurstItem.AuthRequest -> DashPacket.tlv(cmd.authRequest)
-                    BurstItem.Hostname -> hostnameTlv(hostname)
-                    BurstItem.TimeSync -> timeSyncTlv()
+                    BurstItem.AuthRequest -> DashPacket.tlv(profile.commands.authRequest)
+                    BurstItem.Hostname -> hostnameTlv(profile.commands, hostname)
+                    BurstItem.TimeSync -> timeSyncTlv(profile.commands)
                     is BurstItem.Static -> DashPacket.tlv(item.tlv)
                 }
             }.toTypedArray()
-            DashPacket.build(*tlvs)
+            DashPacket.build(profile.protocol, *tlvs)
         }
 
-    fun timeSync(): ByteArray = DashPacket.build(timeSyncTlv())
+    fun timeSync(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, timeSyncTlv(profile.commands))
 
-    private fun timeSyncTlv(): Tlv {
-        val cal = java.util.Calendar.getInstance()
+    private fun timeSyncTlv(cmd: CommandProtocolConfig): Tlv {
+        val cal = Calendar.getInstance()
         return DashPacket.tlv(
             cmd.timeSyncTag,
-            cal.get(java.util.Calendar.HOUR_OF_DAY),
-            cal.get(java.util.Calendar.MINUTE),
-            cal.get(java.util.Calendar.SECOND),
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            cal.get(Calendar.SECOND),
         )
     }
 
-    fun hostnameAnnounce(hostname: String = "NavBeam"): ByteArray =
-        DashPacket.build(hostnameTlv(hostname))
+    fun hostnameAnnounce(profile: DashProfile, hostname: String = "NavBeam"): ByteArray =
+        DashPacket.build(profile.protocol, hostnameTlv(profile.commands, hostname))
 
-    private fun hostnameTlv(hostname: String): Tlv {
+    private fun hostnameTlv(cmd: CommandProtocolConfig, hostname: String): Tlv {
         val raw = hostname.toByteArray(Charsets.UTF_8).let {
             if (it.size > 200) it.copyOf(200) else it
         }
@@ -72,42 +77,46 @@ object DashCommands {
     }
 
     // ── Navigation mode & projection control ──────────────────────────────
-    fun navContext(): ByteArray =
-        DashPacket.build(*cmd.navContext.map { DashPacket.tlv(it) }.toTypedArray())
+    fun navContext(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.navContext.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun emptyLists(): ByteArray =
-        DashPacket.build(*cmd.emptyLists.map { DashPacket.tlv(it) }.toTypedArray())
+    fun emptyLists(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.emptyLists.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun navStart(): ByteArray =
-        DashPacket.build(*cmd.navStart.map { DashPacket.tlv(it) }.toTypedArray())
+    fun navStart(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.navStart.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun navPlaceholder(): ByteArray =
-        DashPacket.build(*cmd.navPlaceholder.map { DashPacket.tlv(it) }.toTypedArray())
+    fun navPlaceholder(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.navPlaceholder.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun projectionFrame(): ByteArray =
-        DashPacket.build(*cmd.projectionFrame.map { DashPacket.tlv(it) }.toTypedArray())
+    fun projectionFrame(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.projectionFrame.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun projectionOn(): ByteArray =
-        DashPacket.build(*cmd.projectionOn.map { DashPacket.tlv(it) }.toTypedArray())
+    fun projectionOn(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.projectionOn.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun projectionStop(): ByteArray =
-        DashPacket.build(*cmd.projectionStop.map { DashPacket.tlv(it) }.toTypedArray())
+    fun projectionStop(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.projectionStop.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun projectionOff(): ByteArray =
-        DashPacket.build(*cmd.projectionOff.map { DashPacket.tlv(it) }.toTypedArray())
+    fun projectionOff(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.projectionOff.map { DashPacket.tlv(it) }.toTypedArray())
 
     // ── Frame-decoded acknowledgements & button acks ──────────────────────
-    fun frameDecodedIdr(): ByteArray =
-        DashPacket.build(*cmd.frameDecodedIdrAck.map { DashPacket.tlv(it) }.toTypedArray())
+    fun frameDecodedIdr(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.frameDecodedIdrAck.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun frameDecodedP(): ByteArray =
-        DashPacket.build(*cmd.frameDecodedPAck.map { DashPacket.tlv(it) }.toTypedArray())
+    fun frameDecodedP(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, *profile.commands.frameDecodedPAck.map { DashPacket.tlv(it) }.toTypedArray())
 
-    fun buttonAck(code: Byte): ByteArray =
-        DashPacket.build(DashPacket.tlv(cmd.buttonAckTag, code.toInt() and 0xFF))
+    fun buttonAck(profile: DashProfile, code: Byte): ByteArray =
+        DashPacket.build(profile.protocol, DashPacket.tlv(profile.commands.buttonAckTag, code.toInt() and 0xFF))
 
     // ── Status heartbeat ──────────────────────────────────────────────────
-    fun heartbeat(tempC: Int = cmd.heartbeatDefaultTempC): ByteArray {
+    fun heartbeat(
+        profile: DashProfile,
+        tempC: Int = profile.commands.heartbeatDefaultTempC,
+    ): ByteArray {
+        val cmd = profile.commands
         val tlvs = cmd.heartbeat.map { item ->
             when (item) {
                 HeartbeatItem.Temperature -> DashPacket.tlv(
@@ -117,11 +126,12 @@ object DashCommands {
                 is HeartbeatItem.Static -> DashPacket.tlv(item.tlv)
             }
         }.toTypedArray()
-        return DashPacket.build(*tlvs)
+        return DashPacket.build(profile.protocol, *tlvs)
     }
 
     // ── Route card & live navigation info ─────────────────────────────────
     fun routeCard(
+        profile: DashProfile,
         title: String,
         projectionOn: Boolean = false,
         maneuver: Int? = null,
@@ -134,13 +144,15 @@ object DashCommands {
         totalUnit: Int? = null,
         etaHHMM: String? = null,
     ): ByteArray {
+        val proto = profile.protocol
+        val nav = profile.commands.navTags
         val maxTitle = proto.maxRouteTitleBytes.coerceAtLeast(1)
         val rt = title.toByteArray(Charsets.UTF_8).let {
             if (it.size > maxTitle) it.copyOf(maxTitle) else it
         } + 0x00.toByte()
 
-        val primManeuver = maneuver ?: maneuverCode("DEPART")
-        val secManeuver = secondaryManeuver ?: maneuverCode("BLANK")
+        val primManeuver = maneuver ?: maneuverCode(profile, "DEPART")
+        val secManeuver = secondaryManeuver ?: maneuverCode(profile, "BLANK")
         val secDist = secondaryDist ?: 0
         val tDist = totalDist ?: 0
         val pUnit = primaryUnit ?: nav.unitMetersByte
@@ -173,21 +185,24 @@ object DashCommands {
             ),
         )
         nav.routeCardExtraTlvs.forEach { tlvs += DashPacket.tlv(it) }
-        return DashPacket.build(*tlvs.toTypedArray())
+        return DashPacket.build(proto, *tlvs.toTypedArray())
     }
 
     fun activeNavPacket(
-        maneuver: Int = maneuverCode("STRAIGHT"),
+        profile: DashProfile,
+        maneuver: Int = maneuverCode(profile, "STRAIGHT"),
         primaryDist: Int = 0,
-        primaryUnit: Int = nav.unitMetersByte,
+        primaryUnit: Int = profile.commands.navTags.unitMetersByte,
         totalDist: Int = 0,
-        totalUnit: Int = nav.unitMetersByte,
-        secondaryManeuver: Int = maneuverCode("BLANK"),
+        totalUnit: Int = profile.commands.navTags.unitMetersByte,
+        secondaryManeuver: Int = maneuverCode(profile, "BLANK"),
         secondaryDist: Int = 0,
-        secondaryUnit: Int = nav.unitMetersByte,
+        secondaryUnit: Int = profile.commands.navTags.unitMetersByte,
         projectionOn: Boolean = true,
         roadName: String? = null,
     ): ByteArray {
+        val proto = profile.protocol
+        val nav = profile.commands.navTags
         val maxTitle = proto.maxRouteTitleBytes.coerceAtLeast(1)
         val tlvs = mutableListOf<Tlv>()
         if (roadName != null) {
@@ -215,34 +230,35 @@ object DashCommands {
         )
         nav.activeNavExtraTlvs.forEach { tlvs += DashPacket.tlv(it) }
 
-        return DashPacket.build(*tlvs.toTypedArray())
+        return DashPacket.build(proto, *tlvs.toTypedArray())
     }
 
     // ── Media now-playing + telephony ─────────────────────────────────────
-    private fun mediaField(s: String): ByteArray {
+    private fun mediaField(proto: ProtocolConfig, s: String): ByteArray {
         val maxLen = proto.maxMediaFieldChars.coerceAtLeast(1)
         val t = if (s.length > maxLen) s.substring(0, maxLen) else s
         return t.toByteArray(Charsets.UTF_8)
     }
 
-    fun nowPlaying(title: String, album: String, artist: String): ByteArray {
+    fun nowPlaying(profile: DashProfile, title: String, album: String, artist: String): ByteArray {
+        val proto = profile.protocol
         val out = ByteArrayOutputStream()
-        out.write(mediaField(title)); out.write(0x00)
-        out.write(mediaField(album)); out.write(0x00)
-        out.write(mediaField(artist))
-        return DashPacket.build(DashPacket.tlv(cmd.nowPlayingTag, out.toByteArray()))
+        out.write(mediaField(proto, title)); out.write(0x00)
+        out.write(mediaField(proto, album)); out.write(0x00)
+        out.write(mediaField(proto, artist))
+        return DashPacket.build(proto, DashPacket.tlv(profile.commands.nowPlayingTag, out.toByteArray()))
     }
 
-    fun callNotify(callerName: String): ByteArray {
-        val name = mediaField(callerName)
-        return DashPacket.build(DashPacket.tlv(cmd.callNotifyTag, name + 0x00.toByte()))
+    fun callNotify(profile: DashProfile, callerName: String): ByteArray {
+        val name = mediaField(profile.protocol, callerName)
+        return DashPacket.build(profile.protocol, DashPacket.tlv(profile.commands.callNotifyTag, name + 0x00.toByte()))
     }
 
-    fun callClear(): ByteArray =
-        DashPacket.build(DashPacket.tlv(cmd.callNotifyTag, byteArrayOf(0x00)))
+    fun callClear(profile: DashProfile): ByteArray =
+        DashPacket.build(profile.protocol, DashPacket.tlv(profile.commands.callNotifyTag, byteArrayOf(0x00)))
 
-    fun albumArtFrames(jpeg: ByteArray, chunk: Int = 1000): List<ByteArray> =
+    fun albumArtFrames(profile: DashProfile, jpeg: ByteArray, chunk: Int = 1000): List<ByteArray> =
         jpeg.toList().chunked(chunk).map { c ->
-            DashPacket.build(DashPacket.tlv(cmd.albumArtTag, c.toByteArray()))
+            DashPacket.build(profile.protocol, DashPacket.tlv(profile.commands.albumArtTag, c.toByteArray()))
         }
 }

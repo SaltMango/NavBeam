@@ -51,7 +51,7 @@ import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.nav.VoiceManager
 import io.github.saltmango.navbeam.dash.nav.VoiceMode
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -83,7 +83,7 @@ fun HomeScreen(
 
 
     val dashUi by dashViewModel.ui.collectAsState()
-    val activeProfile by DashProfileManager.activeProfile.collectAsState()
+    val activeProfile by DashProfileRepository.activeProfile.collectAsState()
 
     // Permissions gate for connecting to the dash
     val essentialPermissions = remember {

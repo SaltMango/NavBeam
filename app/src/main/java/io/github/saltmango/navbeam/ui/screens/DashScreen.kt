@@ -53,7 +53,7 @@ fun DashScreen(
     val context = LocalContext.current
     val colors = NavBeamTheme.colors
     val infiniteTransition = rememberInfiniteTransition(label = "dash-effects")
-    val activeProfile by io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.collectAsState()
+    val activeProfile by io.github.saltmango.navbeam.dash.profile.DashProfileRepository.activeProfile.collectAsState()
     val isCircle = activeProfile.display.shape == io.github.saltmango.navbeam.dash.profile.DisplayShape.CIRCLE
     val bezelShape = if (isCircle) CircleShape else RoundedCornerShape(24.dp)
     val haloShape = if (isCircle) CircleShape else RoundedCornerShape(28.dp)

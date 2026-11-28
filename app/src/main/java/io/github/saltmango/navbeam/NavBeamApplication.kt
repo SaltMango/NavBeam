@@ -7,7 +7,7 @@ import android.service.notification.NotificationListenerService
 import io.github.saltmango.navbeam.core.AndroidAppLogger
 import io.github.saltmango.navbeam.core.AppContainer
 import io.github.saltmango.navbeam.core.MapsKeyManager
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.diagnostics.CrashGuard
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.diagnostics.ExitInfoCollector
@@ -25,7 +25,7 @@ class NavBeamApplication : Application() {
             onNonFatal = { where, tr -> DiagLogStore.recordNonFatal(tr, where) },
         )
         // Initialize Dash hardware & protocol profiles
-        DashProfileManager.init(this)
+        DashProfileRepository.init(this)
         // Initialize Maps & Places via MapsKeyManager
         MapsKeyManager.applyKey(this)
         // Hash the installed APK off-thread so the build identity is ready to stamp into ride logs.

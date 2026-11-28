@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.dash.map
+package io.github.saltmango.navbeam.dash.render
 
 import kotlin.math.PI
 import kotlin.math.atan

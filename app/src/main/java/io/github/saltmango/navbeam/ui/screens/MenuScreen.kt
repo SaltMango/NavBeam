@@ -34,7 +34,7 @@ import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.nav.VoiceMode
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.diagnostics.DiagExporter
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.updates.GitHubReleaseClient
@@ -73,7 +73,7 @@ fun MenuScreen(
     var bikeName by remember { mutableStateOf(SettingsStore.getBikeName(ctx).ifBlank { "My Bike" }) }
     var showBikeNameDialog by remember { mutableStateOf(false) }
 
-    val activeProfile by DashProfileManager.activeProfile.collectAsState()
+    val activeProfile by DashProfileRepository.activeProfile.collectAsState()
 
     var mapProviderMode by remember { mutableStateOf(SettingsStore.getMapProviderMode(ctx)) }
     var directionsApiKey by remember { mutableStateOf(SettingsStore.getApiKey(ctx, MapProviderMode.DIRECTIONS)) }

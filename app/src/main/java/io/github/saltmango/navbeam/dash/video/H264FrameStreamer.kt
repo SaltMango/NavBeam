@@ -1,24 +1,36 @@
 package io.github.saltmango.navbeam.dash.video
 
 import android.graphics.Bitmap
+import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.DashSession
+import io.github.saltmango.navbeam.dash.DashState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class DefaultFrameStreamer(
-    private val encoderFactory: (((ByteArray, Boolean) -> Unit, Boolean) -> EncoderWrapper)? = null
+/**
+ * Hardware-first H.264 video streamer fed purely from [StreamerConfig].
+ * Zero global profile reads inside the encoding/RTP hot path.
+ */
+class H264FrameStreamer(
+    private val dispatchers: AppDispatchers = AppDispatchers,
+    private val timeSource: TimeSource = AndroidTimeSource,
+    private val encoderFactory: (((ByteArray, Boolean) -> Unit, Boolean) -> EncoderWrapper)? = null,
 ) : FrameStreamer {
 
-    private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.encoder)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.encoder)
 
     private var session: DashSession? = null
     private var encoder: EncoderWrapper? = null
     private var config: StreamerConfig? = null
     private var failureListener: StreamFailureListener? = null
+    private var startWaitJob: Job? = null
 
     private var useSoftwareEncoder = false
     private var videoPtsMs = 0L
@@ -33,23 +45,25 @@ class DefaultFrameStreamer(
     @Volatile private var loggedFirstFrame = false
     @Volatile private var totalBytesSent = 0L
 
-    override suspend fun start(config: StreamerConfig) = withContext(AppDispatchers.encoder) {
-        this@DefaultFrameStreamer.config = config
-        this@DefaultFrameStreamer.session = config.session
-        this@DefaultFrameStreamer.frameDurationMs = config.initialFrameDurationMs
-        this@DefaultFrameStreamer.useSoftwareEncoder = config.forceSoftware
-        this@DefaultFrameStreamer.failures = 0
-        this@DefaultFrameStreamer.loggedFirstFrame = false
-        this@DefaultFrameStreamer.videoPtsMs = 0L
-        this@DefaultFrameStreamer.totalBytesSent = 0L
+    override suspend fun start(config: StreamerConfig) = withContext(dispatchers.encoder) {
+        startWaitJob?.cancel()
+        this@H264FrameStreamer.config = config
+        this@H264FrameStreamer.session = config.session
+        this@H264FrameStreamer.frameDurationMs = config.initialFrameDurationMs
+        this@H264FrameStreamer.useSoftwareEncoder = config.forceSoftware
+        this@H264FrameStreamer.failures = 0
+        this@H264FrameStreamer.loggedFirstFrame = false
+        this@H264FrameStreamer.videoPtsMs = 0L
+        this@H264FrameStreamer.totalBytesSent = 0L
 
         rebuildEncoder(config.forceSoftware)
 
-        scope.launch {
-            if (config.session.state.value != io.github.saltmango.navbeam.dash.DashState.IDLE) {
-                while (config.session.state.value != io.github.saltmango.navbeam.dash.DashState.PROJECTING &&
-                       config.session.state.value != io.github.saltmango.navbeam.dash.DashState.STREAMING) {
-                    kotlinx.coroutines.delay(50)
+        startWaitJob = scope.launch {
+            if (config.session.state.value != DashState.IDLE) {
+                while (config.session.state.value != DashState.PROJECTING &&
+                    config.session.state.value != DashState.STREAMING
+                ) {
+                    delay(50)
                 }
             }
             config.session.startStreaming()
@@ -59,22 +73,22 @@ class DefaultFrameStreamer(
     }
 
     override suspend fun submitFrame(bitmap: Bitmap) {
-        withContext(AppDispatchers.encoder) {
+        withContext(dispatchers.encoder) {
             val enc = encoder
             if (enc != null) {
                 try {
-                    val start = System.currentTimeMillis()
+                    val start = timeSource.wallTimeMs()
                     enc.renderFrame { canvas -> canvas.drawBitmap(bitmap, 0f, 0f, null) }
                     enc.drain()
-                    val duration = System.currentTimeMillis() - start
+                    val duration = timeSource.wallTimeMs() - start
                     encoderTimeSum += duration
                     encoderTimeCount++
                     videoPtsMs += frameDurationMs
                 } catch (e: Exception) {
                     failures++
-                    AppLog.e("DefaultFrameStreamer", "Frame render/encode failed (failure $failures/3)", e)
+                    AppLog.e("H264FrameStreamer", "Frame render/encode failed (failure $failures/3)", e)
                     if (failures >= 3) {
-                        AppLog.e("DefaultFrameStreamer", "Persistent encoding failures — aborting stream", e)
+                        AppLog.e("H264FrameStreamer", "Persistent encoding failures — aborting stream", e)
                         failureListener?.onStreamingFailed(e)
                     } else {
                         rebuildEncoder(useSoftwareEncoder)
@@ -93,6 +107,8 @@ class DefaultFrameStreamer(
     }
 
     override fun stop() {
+        startWaitJob?.cancel()
+        startWaitJob = null
         scope.launch {
             runCatching { encoder?.release() }
             encoder = null
@@ -111,21 +127,17 @@ class DefaultFrameStreamer(
         this.failureListener = listener
     }
 
-    override fun getMetrics(): StreamerMetrics {
-        return StreamerMetrics(
-            encoderTimeSum = encoderTimeSum,
-            encoderTimeCount = encoderTimeCount,
-            encoderSkippedCount = encoderSkippedCount,
-            rtpLatencySum = rtpLatencySum,
-            rtpLatencyCount = rtpLatencyCount,
-            totalBytesSent = totalBytesSent,
-            encoderMode = if (useSoftwareEncoder) "Software" else "Hardware"
-        )
-    }
+    override fun getMetrics(): StreamerMetrics = StreamerMetrics(
+        encoderTimeSum = encoderTimeSum,
+        encoderTimeCount = encoderTimeCount,
+        encoderSkippedCount = encoderSkippedCount,
+        rtpLatencySum = rtpLatencySum,
+        rtpLatencyCount = rtpLatencyCount,
+        totalBytesSent = totalBytesSent,
+        encoderMode = if (useSoftwareEncoder) "Software" else "Hardware"
+    )
 
-    override fun isRunning(): Boolean {
-        return config != null
-    }
+    override fun isRunning(): Boolean = config != null
 
     private fun rebuildEncoder(forceSoftware: Boolean) {
         val oldEncoder = encoder
@@ -134,22 +146,17 @@ class DefaultFrameStreamer(
             oldEncoder?.release()
 
             val cfg = config ?: throw IllegalStateException("StreamerConfig missing")
-            val disp = io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.value.display
-
-            val maxPayload = if (cfg.rtpMaxPayloadBytes > 0) cfg.rtpMaxPayloadBytes else disp.rtpMaxPayloadBytes
-            val payloadType = if (cfg.rtpPayloadType > 0) cfg.rtpPayloadType else disp.rtpPayloadType
-            val h264Level = cfg.h264Level.ifBlank { disp.h264Level }
-            val prependSpsPps = if (disp.width > 0) disp.prependSpsPpsToIdr else cfg.prependSpsPpsToIdr
-            val forceBaseline = if (disp.width > 0) disp.forceSpsBaseline else cfg.forceSpsBaseline
-            val dropSeiAud = if (disp.width > 0) disp.dropSeiAndAud else cfg.dropSeiAndAud
+            require(cfg.width > 0 && cfg.height > 0) {
+                "StreamerConfig requires positive dimensions (got ${cfg.width}x${cfg.height})"
+            }
 
             val packetizer = RtpPacketizer(
-                maxPayload = maxPayload,
-                payloadType = payloadType,
+                maxPayload = cfg.rtpMaxPayloadBytes,
+                payloadType = cfg.rtpPayloadType,
             ) { buf, len ->
-                val rtpStart = System.currentTimeMillis()
+                val rtpStart = timeSource.wallTimeMs()
                 session?.sendRtp(buf, len)
-                val rtpDuration = System.currentTimeMillis() - rtpStart
+                val rtpDuration = timeSource.wallTimeMs() - rtpStart
                 rtpLatencySum += rtpDuration
                 rtpLatencyCount++
                 totalBytesSent += len
@@ -160,15 +167,15 @@ class DefaultFrameStreamer(
                     scope.launch {
                         if (!useSoftwareEncoder) {
                             useSoftwareEncoder = true
-                            AppLog.w("DefaultFrameStreamer", "SPS profile mismatch detected — switching to software encoder fallback")
+                            AppLog.w("H264FrameStreamer", "SPS profile mismatch detected — switching to software encoder fallback")
                             rebuildEncoder(true)
                         }
                     }
                 },
-                prependSpsPpsToIdr = prependSpsPps,
-                forceSpsBaseline = forceBaseline,
-                dropSeiAndAud = dropSeiAud,
-                h264LevelIdc = NalProcessor.levelIdcFromString(h264Level),
+                prependSpsPpsToIdr = cfg.prependSpsPpsToIdr,
+                forceSpsBaseline = cfg.forceSpsBaseline,
+                dropSeiAndAud = cfg.dropSeiAndAud,
+                h264LevelIdc = NalProcessor.levelIdcFromString(cfg.h264Level),
             ) { nal, _ ->
                 packetizer.packetize(nal, endOfAU = true, wallClockMs = videoPtsMs)
             }
@@ -181,23 +188,20 @@ class DefaultFrameStreamer(
                 }
             }
 
-            val activeWidth = if (cfg.width > 0) cfg.width else disp.width
-            val activeHeight = if (cfg.height > 0) cfg.height else disp.height
-            val activeBitrate = if (cfg.initialBitrate > 0) cfg.initialBitrate else disp.activeBitrateBps
             val activeFps = (1000L / cfg.initialFrameDurationMs.coerceAtLeast(50L)).toInt().coerceIn(1, 20)
 
             val enc = encoderFactory?.invoke(onEncoded, forceSoftware) ?: DashEncoder(
                 onEncodedData = onEncoded,
                 forceSoftware = forceSoftware,
-                width = activeWidth,
-                height = activeHeight,
+                width = cfg.width,
+                height = cfg.height,
                 fps = activeFps,
-                initialBitrate = activeBitrate,
-                h264Level = h264Level,
+                initialBitrate = cfg.initialBitrate,
+                h264Level = cfg.h264Level,
             )
             encoder = enc.also { it.prepare() }
         } catch (e: Exception) {
-            AppLog.e("DefaultFrameStreamer", "rebuildEncoder failed", e)
+            AppLog.e("H264FrameStreamer", "rebuildEncoder failed", e)
             failureListener?.onStreamingFailed(e)
         }
     }

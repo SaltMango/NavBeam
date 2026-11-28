@@ -1,13 +1,12 @@
 package io.github.saltmango.navbeam.dash.protocol
 
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
+import io.github.saltmango.navbeam.dash.profile.ProtocolConfig
 import io.github.saltmango.navbeam.dash.profile.TlvSpec
 import io.github.saltmango.navbeam.dash.profile.TlvTag
 import java.io.ByteArrayOutputStream
 
 /**
- * Generic TLV control packet codec driven entirely by the active
- * [io.github.saltmango.navbeam.dash.profile.DashProfile].
+ * Generic TLV control packet codec driven entirely by explicit [ProtocolConfig].
  *
  * OUTGOING (app → display), big-endian:
  *   [0:2]                      outer_len    – total packet size including this field
@@ -35,18 +34,14 @@ data class Tlv(val type: Int, val sub: Int, val value: ByteArray = ByteArray(0))
 }
 
 object DashPacket {
-    fun activeMagic(): ByteArray = runCatching {
-        DashProfileManager.activeProfile.value.protocol.magicBytes
-    }.getOrDefault(ByteArray(0))
+    const val MAX_INCOMING_TLVS = 64
 
-    fun activeFixedHeader(): ByteArray = runCatching {
-        val proto = DashProfileManager.activeProfile.value.protocol
-        proto.fixedHeaderBytes + proto.magicBytes
-    }.getOrDefault(ByteArray(0))
+    fun fixedHeader(protocol: ProtocolConfig): ByteArray =
+        protocol.fixedHeaderBytes + protocol.magicBytes
 
-    /** Patch active protocol fixed header and magic into packet. */
-    fun patchHeader(pkt: ByteArray): ByteArray {
-        val active = activeFixedHeader()
+    /** Patch [protocol] fixed header and magic into an already-built packet copy. */
+    fun patchHeader(pkt: ByteArray, protocol: ProtocolConfig): ByteArray {
+        val active = fixedHeader(protocol)
         if (active.isEmpty() || pkt.size < 4 + active.size) return pkt
         val out = pkt.copyOf()
         System.arraycopy(active, 0, out, 4, active.size)
@@ -54,15 +49,16 @@ object DashPacket {
     }
 
     /** Build an outgoing packet. Seq byte is left 0x00 — [patchSeq] sets it at send time. */
-    fun build(vararg tlvs: Tlv): ByteArray = buildWithSegCount(1 + tlvs.size, *tlvs)
+    fun build(protocol: ProtocolConfig, vararg tlvs: Tlv): ByteArray =
+        buildWithSegCount(protocol, 1 + tlvs.size, *tlvs)
 
     /** Build an outgoing packet with an explicit segment count. */
-    fun buildWithSegCount(segCount: Int, vararg tlvs: Tlv): ByteArray {
+    fun buildWithSegCount(protocol: ProtocolConfig, segCount: Int, vararg tlvs: Tlv): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(0); out.write(0) // outer_len placeholder
         out.write((segCount shr 8) and 0xFF)
         out.write(segCount and 0xFF)
-        out.write(activeFixedHeader())
+        out.write(fixedHeader(protocol))
         out.write(0) // seq placeholder
         for (tlv in tlvs) {
             out.write(tlv.type and 0xFF)
@@ -79,10 +75,10 @@ object DashPacket {
     }
 
     /** Patch rolling seq byte right after header+magic and fix outer_len. Returns a copy. */
-    fun patchSeq(pkt: ByteArray, seq: Int): ByteArray {
-        val out = patchHeader(pkt)
-        val header = activeFixedHeader()
-        val magic = activeMagic()
+    fun patchSeq(pkt: ByteArray, seq: Int, protocol: ProtocolConfig): ByteArray {
+        val out = patchHeader(pkt, protocol)
+        val header = fixedHeader(protocol)
+        val magic = protocol.magicBytes
         val seqIdx = when {
             magic.isNotEmpty() -> {
                 val k = indexOfBytes(out, magic)
@@ -112,12 +108,10 @@ object DashPacket {
 
     fun tlv(spec: TlvSpec): Tlv = Tlv(spec.type, spec.sub, spec.value)
 
-    const val MAX_INCOMING_TLVS = 64
-
-    /** Parse a display → app packet starting at `protocol.incomingHeaderOffset`. */
+    /** Parse a display → app packet starting at [headerOffset]. */
     fun parseIncoming(
         data: ByteArray,
-        headerOffset: Int = DashProfileManager.activeProfile.value.protocol.incomingHeaderOffset,
+        headerOffset: Int,
         maxTlvs: Int = MAX_INCOMING_TLVS,
     ): List<Tlv> {
         val tlvs = mutableListOf<Tlv>()
@@ -128,8 +122,8 @@ object DashPacket {
         var n = 0
         while (n < segCount && tlvs.size < maxTlvs && i + 4 <= data.size) {
             val type = data[i].toInt() and 0xFF
-            val sub  = data[i + 1].toInt() and 0xFF
-            val len  = ((data[i + 2].toInt() and 0xFF) shl 8) or (data[i + 3].toInt() and 0xFF)
+            val sub = data[i + 1].toInt() and 0xFF
+            val len = ((data[i + 2].toInt() and 0xFF) shl 8) or (data[i + 3].toInt() and 0xFF)
             i += 4
             val end = (i + len).coerceAtMost(data.size)
             tlvs += Tlv(type, sub, data.copyOfRange(i, end))

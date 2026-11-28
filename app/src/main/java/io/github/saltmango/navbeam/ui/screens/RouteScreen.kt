@@ -36,7 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.saltmango.navbeam.dash.map.PrefetchProgress
+import io.github.saltmango.navbeam.dash.render.PrefetchProgress
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -91,7 +91,7 @@ fun RouteScreen(
     var showSave by remember { mutableStateOf(false) }
     var showMissingProfileDialog by remember { mutableStateOf(false) }
     var showLoadProfileModal by remember { mutableStateOf(false) }
-    val activeProfile by io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.collectAsState()
+    val activeProfile by io.github.saltmango.navbeam.dash.profile.DashProfileRepository.activeProfile.collectAsState()
     var editing by remember { mutableStateOf<io.github.saltmango.navbeam.nav.data.SavedLocation?>(null) }
 
     val dashUi by dashViewModel.ui.collectAsState()

@@ -1,19 +1,29 @@
-package io.github.saltmango.navbeam.dash.mode
+package io.github.saltmango.navbeam.dash.render
 
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.DashSession
 import io.github.saltmango.navbeam.dash.DashState
-import io.github.saltmango.navbeam.dash.nav.*
+import io.github.saltmango.navbeam.dash.nav.CompiledRoute
+import io.github.saltmango.navbeam.dash.nav.DefaultNavigationEngine
+import io.github.saltmango.navbeam.dash.nav.Destination
+import io.github.saltmango.navbeam.dash.nav.Maneuver
+import io.github.saltmango.navbeam.dash.nav.ManeuverType
+import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
+import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.Assert.*
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Field
 
-class ArrowModeRegressionTest {
+class NavigationModeControllerTest {
 
     private class FakeTimeSource : TimeSource {
         var timeMs = 1000L
@@ -27,16 +37,28 @@ class ArrowModeRegressionTest {
         return field.get(obj)
     }
 
+    @After
+    fun tearDown() {
+        DashProfileRepository.setActiveProfileForTest(DashProfile())
+    }
+
     @Test
     @Suppress("UNCHECKED_CAST")
     fun testArrowModeSymmetricRegression() {
+        DashProfileRepository.setActiveProfileForTest(
+            DashProfile(
+                id = "test",
+                name = "Test",
+                maneuvers = mapOf("TURN_LEFT" to 0x11, "STRAIGHT" to 0x10, "BLANK" to 0x40),
+            )
+        )
+
         val timeSourceMap = FakeTimeSource()
         val engineMap = DefaultNavigationEngine(timeSourceMap)
 
         val timeSourceArrow = FakeTimeSource()
         val engineArrow = DefaultNavigationEngine(timeSourceArrow)
 
-        // Setup identical routes
         val geom = listOf(
             GeoPoint(12.9716, 77.5946),
             GeoPoint(12.9726, 77.5956),
@@ -58,29 +80,23 @@ class ArrowModeRegressionTest {
 
         val dest = Destination("Office", 12.9746, 77.5976)
 
-        // Init Map Engine
         engineMap.setDestination(dest)
         engineMap.setRoute(route)
 
-        // Init Arrow Engine
         engineArrow.setDestination(dest)
         engineArrow.setRoute(route)
 
-        // Set up DashSession for Map and Arrow
         val scope = CoroutineScope(SupervisorJob())
         val sessionMap = DashSession(scope)
         val sessionArrow = DashSession(scope)
 
-        // Transition both sessions to STREAMING via reflection to enable TBT updates
         val stateField = DashSession::class.java.getDeclaredField("_state")
         stateField.isAccessible = true
         (stateField.get(sessionMap) as MutableStateFlow<DashState>).value = DashState.STREAMING
         (stateField.get(sessionArrow) as MutableStateFlow<DashState>).value = DashState.STREAMING
 
-        // Disable video on Arrow Session
         sessionArrow.disableVideoProjection()
 
-        // Feed GPS samples
         val samples = listOf(
             NavigationLocation(12.9716, 77.5946, 5f, 45f, 5f, 1000L, 1_000_000_000L),
             NavigationLocation(12.9720, 77.5950, 8f, 45f, 5f, 3000L, 3_000_000_000L),
@@ -90,33 +106,27 @@ class ArrowModeRegressionTest {
 
         for (i in samples.indices) {
             val sample = samples[i]
-            
-            // Advance time
             timeSourceMap.timeMs = sample.timeMs
             timeSourceArrow.timeMs = sample.timeMs
 
             val resultMap = engineMap.onLocation(sample)
             val resultArrow = engineArrow.onLocation(sample)
 
-            // 1. Assert NavigationState A == B for every GPS sample
             assertEquals("Step $i NavigationState mismatch", resultMap.state.progress.remainingDistance, resultArrow.state.progress.remainingDistance)
             assertEquals("Step $i ETA mismatch", resultMap.state.progress.etaSeconds, resultArrow.state.progress.etaSeconds)
             if (resultMap.state.gps.matchedLat != null || resultArrow.state.gps.matchedLat != null) {
                 assertEquals("Step $i snapping mismatch", resultMap.state.gps.matchedLat!!, resultArrow.state.gps.matchedLat!!, 1e-6)
             }
 
-            // 2. Assert Voice events generated are identical
             if (resultMap.event != null || resultArrow.event != null) {
                 assertNotNull(resultMap.event)
                 assertNotNull(resultArrow.event)
                 assertEquals(resultMap.event!!.javaClass, resultArrow.event!!.javaClass)
             }
 
-            // Sync with session
             sessionMap.updateNavigation(resultMap.state)
             sessionArrow.updateNavigation(resultArrow.state)
 
-            // 3. Assert NavInfo properties mapped to packets are identical
             assertEquals("Step $i navManeuver mismatch", getPrivateField(sessionMap, "navManeuver"), getPrivateField(sessionArrow, "navManeuver"))
             assertEquals("Step $i navPrimaryDist mismatch", getPrivateField(sessionMap, "navPrimaryDist"), getPrivateField(sessionArrow, "navPrimaryDist"))
             assertEquals("Step $i navPrimaryUnit mismatch", getPrivateField(sessionMap, "navPrimaryUnit"), getPrivateField(sessionArrow, "navPrimaryUnit"))
@@ -125,7 +135,6 @@ class ArrowModeRegressionTest {
             assertEquals("Step $i navEta mismatch", getPrivateField(sessionMap, "navEta"), getPrivateField(sessionArrow, "navEta"))
         }
 
-        // Verify Video Projection settings differ
         assertEquals(true, getPrivateField(sessionMap, "videoProjectionEnabled"))
         assertEquals(false, getPrivateField(sessionArrow, "videoProjectionEnabled"))
     }
@@ -150,11 +159,19 @@ class ArrowModeRegressionTest {
             override suspend fun renderAndSubmitFrame() {}
             override fun prefetch(lat: Double, lng: Double) {}
             override fun prefetchRoute(geometry: List<GeoPoint>) {}
+            override fun getDisplayConfig(): DisplayConfig = DisplayConfig(
+                width = 640,
+                height = 480,
+                frameDurationActiveMs = 250L,
+                frameDurationIdleMs = 500L,
+                activeBitrateBps = 200_000,
+                idleBitrateBps = 100_000,
+            )
             override fun getStreamQuality(): String = "Mid"
             override fun useSoftwareEncoder(): Boolean = false
             override fun isStreamingActive(): Boolean = true
             override fun isThermalThrottled(): Boolean = false
-            override fun currentMotionProfile(): io.github.saltmango.navbeam.dash.map.MotionProfile = io.github.saltmango.navbeam.dash.map.MotionProfile.STOPPED
+            override fun currentMotionProfile(): MotionProfile = MotionProfile.STOPPED
             override fun startMediaForwarding() {}
             override fun getCustomFps(profile: String): Int = 4
             override fun getCustomBitrate(profile: String): Int = 800
@@ -164,23 +181,18 @@ class ArrowModeRegressionTest {
         val arrowController = ArrowModeController(navContext)
         val mapController = MapModeController(navContext, renderingContext)
 
-        // Start Arrow Mode
         arrowController.start(CoroutineScope(SupervisorJob()))
         assertEquals(true, navContext.enterNavProj)
 
-        // Stop Arrow Mode
         arrowController.stop()
         assertTrue(navContext.stopped)
 
-        // Reset
         navContext.enterNavProj = null
         navContext.stopped = false
 
-        // Start Map Mode
         mapController.start(CoroutineScope(SupervisorJob()))
         assertEquals(true, navContext.enterNavProj)
 
-        // Stop Map Mode
         mapController.stop()
         assertTrue(navContext.stopped)
         assertTrue(renderingContext.stoppedStream)

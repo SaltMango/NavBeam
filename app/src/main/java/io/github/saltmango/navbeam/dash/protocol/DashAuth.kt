@@ -1,10 +1,9 @@
-package io.github.saltmango.navbeam.dash
+package io.github.saltmango.navbeam.dash.protocol
 
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.dash.profile.CommandProtocolConfig
-import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.dash.protocol.DashCommands
-import io.github.saltmango.navbeam.dash.protocol.Tlv
+import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.dash.profile.ProtocolConfig
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.SecureRandom
@@ -31,8 +30,15 @@ sealed class AuthEvent {
  */
 class DashAuth(
     private val ssid: String,
-    private val cmdConfig: CommandProtocolConfig = DashProfileManager.activeProfile.value.commands,
+    private val cmdConfig: CommandProtocolConfig,
+    private val protocolConfig: ProtocolConfig,
 ) {
+    constructor(ssid: String, profile: DashProfile) : this(
+        ssid = ssid,
+        cmdConfig = profile.commands,
+        protocolConfig = profile.protocol,
+    )
+
     companion object {
         internal const val MIN_RSA_BITS = 1024
         internal const val MAX_RSA_BITS = 4096
@@ -69,7 +75,8 @@ class DashAuth(
             else -> return AuthEvent.None
         }
 
-        val m = modulus; val e = exponent
+        val m = modulus
+        val e = exponent
         if (!keySent && m != null && e != null) {
             if (!isValidRsaParameters(m, e)) {
                 AppLog.diag(
@@ -101,6 +108,6 @@ class DashAuth(
             .generatePublic(RSAPublicKeySpec(modulus, exponent))
         val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
         cipher.init(Cipher.ENCRYPT_MODE, pubKey)
-        return DashCommands.authSendKey(cipher.doFinal(payload))
+        return DashCommands.authSendKey(cmdConfig, protocolConfig, cipher.doFinal(payload))
     }
 }

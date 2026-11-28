@@ -2,7 +2,7 @@ package io.github.saltmango.navbeam.dash.profile
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
+import io.github.saltmango.navbeam.core.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,8 +24,12 @@ data class DashProfileSummary(
     val inputCount: Int = 0,
 )
 
-object DashProfileManager {
-    private const val TAG = "DashProfileManager"
+/**
+ * Loads, validates, selects, atomically saves, and deletes user hardware profiles
+ * in app-private storage, exposing the active selection via [StateFlow].
+ */
+object DashProfileRepository {
+    private const val TAG = "DashProfileRepository"
     private const val PREFS_NAME = "navbeam_profiles"
     private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
     private val ID_REGEX = Regex("^[a-z0-9_-]{1,32}$")
@@ -63,14 +67,13 @@ object DashProfileManager {
         if (!::profilesDir.isInitialized) return
         profilesMap.clear()
 
-        // Load all profiles uploaded by the user to the sandbox directory
         profilesDir.listFiles { f -> f.isFile && f.extension == "json" }?.forEach { file ->
             runCatching {
                 file.inputStream().use { stream ->
                     DashProfileJsonCodec.fromStream(stream).onSuccess { profile ->
                         profilesMap[profile.id] = profile
                     }.onFailure { e ->
-                        Log.e(TAG, "Failed to load profile ${file.name}", e)
+                        AppLog.e(TAG, "Failed to load profile ${file.name}", e)
                     }
                 }
             }
@@ -118,7 +121,7 @@ object DashProfileManager {
     @Synchronized
     fun saveAndActivate(profile: DashProfile): Result<DashProfile> = runCatching {
         if (!::profilesDir.isInitialized) {
-            throw IllegalStateException("DashProfileManager is not initialized.")
+            throw IllegalStateException("DashProfileRepository is not initialized.")
         }
         DashProfileValidator.validate(profile)
         val sanitizedId = profile.id.replace(Regex("[^a-z0-9_-]"), "")
