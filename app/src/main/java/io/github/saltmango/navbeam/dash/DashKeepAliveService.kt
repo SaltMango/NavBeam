@@ -97,7 +97,7 @@ class DashKeepAliveService : Service() {
             // from the Dash screen once permissions are granted.
             Log.e(TAG, "Foreground service start failed — continuing without locks", e)
             // Trace it: this is exactly the OEM/Android-14 FGS path that used to crash silently.
-            io.github.saltmango.navbeam.diagnostics.Telemetry.recordNonFatal(e, "DashKeepAliveService.startForegroundLocks")
+            io.github.saltmango.navbeam.core.AppLog.nonFatal(e, "DashKeepAliveService.startForegroundLocks")
             stopSelf()
         }
     }

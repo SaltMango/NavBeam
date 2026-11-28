@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.data
+package io.github.saltmango.navbeam.diagnostics
 
 import android.content.ContentValues
 import android.content.Context
@@ -12,8 +12,9 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.LogRedactor
+import io.github.saltmango.navbeam.core.NavBeamDb
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.diagnostics.BuildId
+import io.github.saltmango.navbeam.rides.SqliteRideStore
 import java.io.File
 import java.util.Locale
 
@@ -26,10 +27,10 @@ import java.util.Locale
  * - Detects unseen crashes (`crash-*.log` / `crash-exit-*.log`) for a one-time post-crash prompt.
  * - Builds a pre-filled GitHub Issue URL (`github.com/SaltMango/NavBeam/issues/new`) containing
  *   only technical environment info, stack trace excerpt, and aggregate numeric ride performance KPIs.
- * - Optionally saves the full diagnostic `.zip` into `Downloads/NavBeam/` via `MediaStore.Downloads`
- *   (zero runtime permissions required on API 29+) so the user can attach it if requested.
+ * - Saves the diagnostic `.zip` into `Downloads/NavBeam/` via `MediaStore.Downloads` without
+ *   requiring storage permissions on API 29+.
  */
-object DiagReporter {
+object DiagExporter {
     private const val PREFS = "navbeam_diag_prefs"
     private const val KEY_LAST_PROMPTED_CRASH_MS = "last_prompted_crash_ms"
     private const val GITHUB_NEW_ISSUE_URL = "https://github.com/SaltMango/NavBeam/issues/new"
@@ -38,7 +39,7 @@ object DiagReporter {
     fun pendingCrashReport(context: Context): File? = runCatching {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastPrompted = prefs.getLong(KEY_LAST_PROMPTED_CRASH_MS, 0L)
-        val dir = RideDiagnostics.diagDir(context)
+        val dir = DiagLogStore.diagDir(context)
         dir.listFiles { f ->
             f.isFile && f.length() > 0L && f.name.startsWith("crash-") && f.name.endsWith(".log")
         }
@@ -62,10 +63,7 @@ object DiagReporter {
         ex?.takeIf { it.isNotBlank() }?.take(140) ?: crashFile.name
     }.getOrDefault("Unexpected app termination")
 
-    /**
-     * Copy a generated diagnostic zip into `Downloads/NavBeam/` using Scoped Storage (`MediaStore`).
-     * Requires zero storage permissions on Android 10+ (`minSdk = 29`).
-     */
+    /** Copy a generated diagnostic zip into `Downloads/NavBeam/` using Scoped Storage. */
     fun saveZipToDownloads(context: Context, zipFile: File): String? = runCatching {
         val resolver = context.applicationContext.contentResolver
         val values = ContentValues().apply {
@@ -85,10 +83,7 @@ object DiagReporter {
         "Downloads/NavBeam/${zipFile.name}"
     }.getOrNull()
 
-    /**
-     * Build a pre-filled GitHub Issue URI with technical environment, crash excerpt, and
-     * anonymous ride performance metrics. Zero user/location/account data is ever added.
-     */
+    /** Build a pre-filled GitHub Issue URI with technical environment, crash excerpt, and metrics. */
     fun buildGitHubIssueUri(
         context: Context,
         crashFile: File? = null,
@@ -109,7 +104,7 @@ object DiagReporter {
         val envBlock = buildString {
             appendLine("### Environment")
             appendLine("- **App:** v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}, debug=${BuildConfig.DEBUG})")
-            appendLine("- **APK SHA-12:** `${BuildId.sha12(app)}`")
+            appendLine("- **APK SHA-12:** `${DiagLogStore.apkSha12(app)}`")
             appendLine("- **Device:** ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("- **Android:** ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine(
@@ -182,7 +177,7 @@ object DiagReporter {
      * Uses only aggregate numeric/enum KPIs — never locations, routes, tracks, or timestamps.
      */
     fun buildAnonymousPerfCsv(context: Context): String = runCatching {
-        val rides = NavBeamDb.get(context).rides().take(25)
+        val rides = SqliteRideStore(NavBeamDb.get(context)).rides().take(25)
         buildString {
             appendLine(
                 "duration_s,distance_km,avg_fps,skipped_frames,avg_encode_ms," +
@@ -221,7 +216,7 @@ object DiagReporter {
     }.getOrDefault("")
 
     private fun buildAnonymousPerfSummary(context: Context): String = runCatching {
-        val recent = NavBeamDb.get(context).rides().take(5)
+        val recent = SqliteRideStore(NavBeamDb.get(context)).rides().take(5)
         if (recent.isEmpty()) return@runCatching ""
         val latest = recent.first()
         val avgFps = recent.map { it.avgFps }.average()
@@ -261,13 +256,13 @@ object DiagReporter {
     }.getOrDefault("")
 
     private fun latestCrashOrExitFile(context: Context): File? = runCatching {
-        RideDiagnostics.diagDir(context)
+        DiagLogStore.diagDir(context)
             .listFiles { f -> f.isFile && f.length() > 0L && f.name.startsWith("crash-") && f.name.endsWith(".log") }
             ?.maxByOrNull { it.lastModified() }
     }.getOrNull()
 
     private fun buildTraceExcerpt(context: Context, crashFile: File?, maxChars: Int): String = runCatching {
-        val src = crashFile ?: File(RideDiagnostics.diagDir(context), "nonfatal.log").takeIf { it.exists() && it.length() > 0L }
+        val src = crashFile ?: File(DiagLogStore.diagDir(context), "nonfatal.log").takeIf { it.exists() && it.length() > 0L }
             ?: return@runCatching ""
         val lines = src.readLines()
         val excerpt = if (src.name.startsWith("crash-")) {

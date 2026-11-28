@@ -6,8 +6,10 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.LogRedactor
-import io.github.saltmango.navbeam.data.RideDiagnostics
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -26,15 +28,19 @@ object ExitInfoCollector {
     private const val PREFS = "navbeam_exitinfo"
     private const val KEY_LAST_TS = "last_exit_ts"
 
-    fun arm(context: Context) {
+    fun arm(
+        context: Context,
+        scope: CoroutineScope,
+        dispatchers: AppDispatchers = AppDispatchers,
+    ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val app = context.applicationContext
-        Thread {
+        scope.launch(dispatchers.io) {
             runCatching {
                 val am = app.getSystemService(ActivityManager::class.java) ?: return@runCatching
-                am.setProcessStateSummary(BuildId.sha12(app).toByteArray(Charsets.UTF_8))
+                am.setProcessStateSummary(DiagLogStore.apkSha12(app).toByteArray(Charsets.UTF_8))
             }.onFailure { Log.w(TAG, "arm failed: ${it.message}") }
-        }.apply { isDaemon = true }.start()
+        }
     }
 
     fun collect(context: Context) {
@@ -44,7 +50,7 @@ object ExitInfoCollector {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val lastSeen = prefs.getLong(KEY_LAST_TS, 0L)
             val infos = am.getHistoricalProcessExitReasons(context.packageName, 0, 10)
-            val dir = RideDiagnostics.diagDir(context)
+            val dir = DiagLogStore.diagDir(context)
             var newest = lastSeen
 
             for (info in infos) {
@@ -85,7 +91,7 @@ object ExitInfoCollector {
                 appendLine("exception=${reasonName(info.reason)} — ${info.description ?: ""}")
                 appendLine("importance=${info.importance} status=${info.status}")
                 appendLine("apk=$crashedBuild")
-                appendLine("collected-by=${BuildId.sha12(context)}")
+                appendLine("collected-by=${DiagLogStore.apkSha12(context)}")
                 appendLine("app=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
                 appendLine("android=${Build.VERSION.RELEASE} (sdk ${Build.VERSION.SDK_INT})")

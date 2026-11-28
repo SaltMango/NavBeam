@@ -35,9 +35,9 @@ import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.nav.VoiceMode
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.data.DiagReporter
-import io.github.saltmango.navbeam.data.RideDiagnostics
-import io.github.saltmango.navbeam.data.UpdateChecker
+import io.github.saltmango.navbeam.diagnostics.DiagExporter
+import io.github.saltmango.navbeam.diagnostics.DiagLogStore
+import io.github.saltmango.navbeam.updates.GitHubReleaseClient
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -490,10 +490,10 @@ fun MenuScreen(
             )
         }
 
-        var diagSummary by remember { mutableStateOf(RideDiagnostics.DiagSummary(0, 0, 0, 0L)) }
+        var diagSummary by remember { mutableStateOf(DiagLogStore.DiagSummary(0, 0, 0, 0L)) }
         var exportingDiag by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            diagSummary = withContext(Dispatchers.IO) { RideDiagnostics.summary(ctx) }
+            diagSummary = withContext(Dispatchers.IO) { DiagLogStore.summary(ctx) }
         }
         NavBeamSection("Diagnostics & Bug Reports") {
             NavBeamRow(
@@ -506,15 +506,15 @@ fun MenuScreen(
                         exportingDiag = true
                         scope.launch {
                             val (uri, savedPath) = withContext(Dispatchers.IO) {
-                                val zip = RideDiagnostics.exportZip(ctx)
-                                val path = zip?.let { DiagReporter.saveZipToDownloads(ctx, it) }
-                                DiagReporter.buildGitHubIssueUri(ctx, savedZipDisplayPath = path) to path
+                                val zip = DiagLogStore.exportZip(ctx)
+                                val path = zip?.let { DiagExporter.saveZipToDownloads(ctx, it) }
+                                DiagExporter.buildGitHubIssueUri(ctx, savedZipDisplayPath = path) to path
                             }
                             exportingDiag = false
                             if (!savedPath.isNullOrBlank()) {
                                 Toast.makeText(ctx, "Saved zip to $savedPath", Toast.LENGTH_SHORT).show()
                             }
-                            if (!DiagReporter.openGitHubIssue(ctx, uri)) {
+                            if (!DiagExporter.openGitHubIssue(ctx, uri)) {
                                 Toast.makeText(ctx, "No browser app available", Toast.LENGTH_SHORT).show()
                             }
                         }
@@ -543,14 +543,14 @@ fun MenuScreen(
                     {
                         exportingDiag = true
                         scope.launch {
-                            val zip = withContext(Dispatchers.IO) { RideDiagnostics.exportZip(ctx) }
+                            val zip = withContext(Dispatchers.IO) { DiagLogStore.exportZip(ctx) }
                             exportingDiag = false
                             if (zip == null) {
                                 Toast.makeText(ctx, "Failed to bundle diagnostics", Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
                             runCatching {
-                                ctx.startActivity(DiagReporter.shareZipIntent(ctx, zip))
+                                ctx.startActivity(DiagExporter.shareZipIntent(ctx, zip))
                             }.onFailure {
                                 Toast.makeText(ctx, "No app available to share diagnostics", Toast.LENGTH_SHORT).show()
                             }
@@ -576,8 +576,8 @@ fun MenuScreen(
                 onClick = if (diagSummary.fileCount == 0) null else {
                     {
                         scope.launch {
-                            withContext(Dispatchers.IO) { RideDiagnostics.clearLogs(ctx) }
-                            diagSummary = withContext(Dispatchers.IO) { RideDiagnostics.summary(ctx) }
+                            withContext(Dispatchers.IO) { DiagLogStore.clearLogs(ctx) }
+                            diagSummary = withContext(Dispatchers.IO) { DiagLogStore.summary(ctx) }
                             Toast.makeText(ctx, "Diagnostic logs cleared", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -585,7 +585,7 @@ fun MenuScreen(
             )
         }
 
-        val appVersion = remember { UpdateChecker.currentVersionName(ctx) }
+        val appVersion = remember { GitHubReleaseClient.currentVersionName(ctx) }
         Text(
             text = "NAVBEAM v$appVersion",
             color = colors.textLo,

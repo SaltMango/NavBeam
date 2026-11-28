@@ -1,10 +1,10 @@
-package io.github.saltmango.navbeam.data
+package io.github.saltmango.navbeam.diagnostics
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
-class DiagReporterTest {
+class DiagExporterTest {
 
     @Test
     fun summarizeCrash_extractsExceptionLine() {
@@ -20,8 +20,19 @@ class DiagReporterTest {
             )
             assertEquals(
                 "java.lang.IllegalStateException: Encoder stopped unexpectedly",
-                DiagReporter.summarizeCrash(temp)
+                DiagExporter.summarizeCrash(temp)
             )
+        } finally {
+            temp.delete()
+        }
+    }
+
+    @Test
+    fun summarizeCrash_fallsBackToFilenameWhenExceptionLineMissing() {
+        val temp = File.createTempFile("crash-noex", ".log")
+        try {
+            temp.writeText("some partial trace without header")
+            assertEquals(temp.name, DiagExporter.summarizeCrash(temp))
         } finally {
             temp.delete()
         }

@@ -1,5 +1,4 @@
-package io.github.saltmango.navbeam.data
-
+package io.github.saltmango.navbeam.rides
 
 /**
  * One recorded ride = one connect→disconnect session with the dash. Stats are computed
@@ -14,14 +13,12 @@ data class Ride(
     val durationSec: Long,
     val avgSpeedMps: Double,
     val maxSpeedMps: Double,
-    val trackPolyline: String = "",   // Google/OSRM-encoded lat/lng path
+    val trackPolyline: String = "",
     val startLat: Double = 0.0,
     val startLng: Double = 0.0,
     val endLat: Double = 0.0,
     val endLng: Double = 0.0,
-    val sid: String = "",             // stable local UUID
-    
-    // New metrics & session parameters
+    val sid: String = "",
     val startLocationName: String? = null,
     val destinationName: String? = null,
     val stops: String? = null,
@@ -54,4 +51,3 @@ data class Ride(
     val maxSpeedKmh: Double get() = maxSpeedMps * 3.6
     val distanceKm: Double get() = distanceMeters / 1000.0
 }
-

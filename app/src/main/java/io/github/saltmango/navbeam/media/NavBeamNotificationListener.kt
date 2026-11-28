@@ -4,27 +4,25 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import io.github.saltmango.navbeam.core.AppLog
 
 /**
  * Two jobs:
  *  1. Its mere existence + being enabled grants [MediaInfoProvider] access to MediaSessionManager
  *     (Android gates getActiveSessions() behind an enabled notification listener component).
  *  2. It watches CATEGORY_CALL notifications (the dialer's incoming/active-call card) and pushes the
- *     caller name to [CallInfoProvider] — that's how the dash shows "Amma calling" without any
- *     telephony permission, forwarded using the active profile's call notification tag.
+ *     caller name to [CallInfoProvider] — that's how the dash shows caller banners without
+ *     telephony permissions, forwarded using the active profile's call notification tag.
  */
 class NavBeamNotificationListener : NotificationListenerService() {
 
-    // These two confirm in the PERSISTENT diagnostics whether the listener is actually bound — the
-    // crux of the "reinstall unbinds the listener" bug. If 'listener connected' never appears in a
-    // remote pull, the service is dead (toggle notification access off/on, or the requestRebind in
-    // NavBeamApplication should have re-bound it).
+    // Confirm in persistent diagnostics whether the listener actually bound on reinstall.
     override fun onListenerConnected() {
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "notification listener CONNECTED")
+        AppLog.diag("media", "notification listener CONNECTED")
     }
 
     override fun onListenerDisconnected() {
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "notification listener DISCONNECTED")
+        AppLog.diag("media", "notification listener DISCONNECTED")
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -40,8 +38,7 @@ class NavBeamNotificationListener : NotificationListenerService() {
 
         val (answer, decline) = extractActions(n, incoming)
         val caller = callerName(n).ifBlank { if (incoming) "Call" else "On call" }
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("media",
-            "${if (incoming) "INCOMING" else "ACTIVE"} call (answerAct=${answer != null} declineAct=${decline != null})")
+        AppLog.diag("media", "${if (incoming) "INCOMING" else "ACTIVE"} call (answerAct=${answer != null} declineAct=${decline != null})")
         CallInfoProvider.update(IncomingCall(caller, incoming, answer, decline))
         Log.w(TAG, "call($incoming): answer=${answer != null} decline=${decline != null}")
     }

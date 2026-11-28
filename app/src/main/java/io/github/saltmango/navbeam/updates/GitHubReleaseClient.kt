@@ -1,13 +1,8 @@
-package io.github.saltmango.navbeam.data
+package io.github.saltmango.navbeam.updates
 
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import android.util.Log
-import androidx.core.content.FileProvider
+import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -18,20 +13,14 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * In-app updater. On app open we ask GitHub for the latest release; if its version is newer
- * than what's installed, the UI shows a dialog with the changelog and a one-tap "Update" that
- * downloads the APK, verifies origin, digest, and signing certificate continuity, and hands it
- * to the system package installer.
- *
- * No backend, no Play Store — just the public GitHub Releases API.
+ * GitHub Releases updater client: checks latest release metadata, compares version/APK SHA-256,
+ * enforces GitHub HTTPS host allowlists across redirects, and downloads verified APK files.
  */
-object UpdateChecker {
+object GitHubReleaseClient {
 
-    private const val TAG = "UpdateChecker"
+    private const val TAG = "GitHubReleaseClient"
     private const val LATEST_RELEASE_API =
         "https://api.github.com/repos/SaltMango/NavBeam/releases/latest"
-    private const val RELEASES_PAGE =
-        "https://github.com/SaltMango/NavBeam/releases/latest"
 
     private const val MAX_REDIRECTS = 5
     private const val MAX_RELEASE_JSON_BYTES = 1 * 1024 * 1024
@@ -89,12 +78,12 @@ object UpdateChecker {
     }
 
     data class ReleaseInfo(
-        val versionName: String,   // tag without a leading "v", e.g. "1.2"
-        val title: String,         // release name, falls back to the tag
-        val notes: String,         // release body (markdown changelog)
-        val apkUrl: String,        // browser_download_url of the .apk asset
-        val apkSize: Long,         // bytes, 0 if unknown
-        val sha256: String = "",   // 12..64-hex APK checksum, if the release notes publish one
+        val versionName: String,
+        val title: String,
+        val notes: String,
+        val apkUrl: String,
+        val apkSize: Long,
+        val sha256: String = "",
     )
 
     /** Validate that an APK download or redirect URL stays on trusted GitHub HTTPS hosts. */
@@ -123,24 +112,23 @@ object UpdateChecker {
     }
 
     /**
-     * Decide whether to offer [remote] to the user — by CHECKSUM when the release publishes one
-     * (offer iff the running APK's hash differs), else by version.
+     * Decide whether to offer [remote] to the user — by APK checksum when published, else by version.
      */
     fun shouldOffer(context: Context, remote: ReleaseInfo): Boolean {
-        val mine = io.github.saltmango.navbeam.diagnostics.BuildId.sha12(context)
+        val mine = DiagLogStore.apkSha12(context)
         val expectedPrefix = remote.sha256.take(12)
         return if (expectedPrefix.length == 12 && mine != "unknown") mine != expectedPrefix
         else isNewer(remote.versionName, currentVersionName(context))
     }
 
-    /** The version string the app was built with (from the installed package). */
+    /** The installed application's version name. */
     fun currentVersionName(context: Context): String =
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
         }.getOrDefault("0")
 
     /** Fetches the latest published (non-draft, non-prerelease) release. Null on any failure. */
-    fun fetchLatest(context: Context): ReleaseInfo? = runCatching {
+    fun fetchLatest(): ReleaseInfo? = runCatching {
         val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
@@ -154,15 +142,13 @@ object UpdateChecker {
                 Log.w(TAG, "release check HTTP ${conn.responseCode}")
                 return null
             }
-            val bodyText = readBoundedUtf8(conn.inputStream)
-                ?: return null
+            val bodyText = readBoundedUtf8(conn.inputStream) ?: return null
             val json = JSONObject(bodyText)
             if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
 
             val tag = json.optString("tag_name").ifBlank { return null }
             val versionName = tag.removePrefix("v").removePrefix("V").trim()
 
-            // Find the first .apk asset on an allowed HTTPS GitHub host.
             val assets = json.optJSONArray("assets")
             var apkUrl = ""
             var apkSize = 0L
@@ -215,9 +201,8 @@ object UpdateChecker {
     }
 
     /**
-     * Downloads the APK into cacheDir/updates, enforces allowed GitHub HTTPS hosts across
-     * redirects, enforces max size, checks [expectedSha256] (when provided), and verifies
-     * package name + signing certificate continuity against the installed app.
+     * Downloads the APK into `cacheDir/updates`, enforces allowed GitHub HTTPS hosts across
+     * redirects, checks [expectedSha256], and verifies signing certificate continuity.
      */
     fun download(
         context: Context,
@@ -235,7 +220,7 @@ object UpdateChecker {
             onProgress = onProgress,
         ) ?: return null
 
-        if (!verifyApkSignature(context, downloaded)) {
+        if (!ApkInstaller.verifyApkSignature(context, downloaded)) {
             Log.w(TAG, "Downloaded APK failed package/signature verification — deleting")
             downloaded.delete()
             return null
@@ -308,92 +293,6 @@ object UpdateChecker {
         destFile.delete()
         Log.w(TAG, "download failed: ${it.message}")
     }.getOrNull()
-
-    /**
-     * Verifies that [apkFile] has the same package name and at least one matching signing
-     * certificate as the currently installed app.
-     */
-    @Suppress("DEPRECATION")
-    internal fun verifyApkSignature(context: Context, apkFile: File): Boolean = runCatching {
-        if (!apkFile.isFile) return@runCatching false
-        val pm = context.packageManager
-        val installedInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
-            ?: return@runCatching false
-
-        if (archiveInfo.packageName != context.packageName) return@runCatching false
-
-        val installedSigners = installedInfo.signingInfo?.let { info ->
-            if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
-        }?.map { it.toByteArray() }.orEmpty()
-
-        val archiveSigners = archiveInfo.signingInfo?.let { info ->
-            if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
-        }?.map { it.toByteArray() }.orEmpty()
-
-        signingCertDigestsMatch(installedSigners, archiveSigners)
-    }.getOrDefault(false)
-
-    internal fun signingCertDigestsMatch(
-        installedSigners: List<ByteArray>,
-        archiveSigners: List<ByteArray>,
-    ): Boolean {
-        if (installedSigners.isEmpty() || archiveSigners.isEmpty()) return false
-        val md = MessageDigest.getInstance("SHA-256")
-        val installedHashes = installedSigners.map { s ->
-            md.digest(s).joinToString("") { "%02x".format(it) }
-        }.toSet()
-        val archiveHashes = archiveSigners.map { s ->
-            md.digest(s).joinToString("") { "%02x".format(it) }
-        }.toSet()
-        return installedHashes.any { it in archiveHashes }
-    }
-
-    /**
-     * Hands the downloaded APK to the system package installer.
-     *
-     * @return false if verification failed or redirected to unknown-sources settings.
-     */
-    fun install(context: Context, file: File): Boolean {
-        if (!verifyApkSignature(context, file)) {
-            Log.w(TAG, "Refusing to install unverified update APK")
-            file.delete()
-            return false
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
-            runCatching {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}"),
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-            return false
-        }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }.onFailure { Log.w(TAG, "install intent failed: ${it.message}") }
-        return true
-    }
-
-    /** Fallback: open the Releases page in a browser if the in-app download/install fails. */
-    fun openReleasesPage(context: Context) {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_PAGE))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }
-    }
 
     private fun readBoundedUtf8(stream: InputStream): String? = stream.use { input ->
         val out = ByteArrayOutputStream()

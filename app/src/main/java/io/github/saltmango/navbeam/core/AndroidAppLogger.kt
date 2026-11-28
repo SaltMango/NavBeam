@@ -8,7 +8,11 @@ import io.github.saltmango.navbeam.BuildConfig
  * Keeps `core/AppLog.kt` and all pure-Kotlin packages free of `android.util.Log` imports.
  */
 object AndroidAppLogger {
-    fun install(onDiag: (category: String, msg: String) -> Unit = { _, _ -> }) {
+    fun install(
+        onDiag: (category: String, msg: String) -> Unit = { _, _ -> },
+        onEvent: (name: String, details: String) -> Unit = { _, _ -> },
+        onNonFatal: (where: String?, tr: Throwable) -> Unit = { _, _ -> },
+    ) {
         AppLog.debugEnabled = BuildConfig.DEBUG
         AppLog.logger = object : AppLogger {
             override fun d(tag: String, msg: String) {
@@ -33,6 +37,14 @@ object AndroidAppLogger {
 
             override fun diag(category: String, msg: String) {
                 onDiag(category, msg)
+            }
+
+            override fun event(name: String, details: String) {
+                onEvent(name, details)
+            }
+
+            override fun nonFatal(where: String?, tr: Throwable) {
+                onNonFatal(where, tr)
             }
         }
     }

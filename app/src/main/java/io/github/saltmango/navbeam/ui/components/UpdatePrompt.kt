@@ -16,7 +16,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.saltmango.navbeam.data.UpdateChecker
+import io.github.saltmango.navbeam.updates.ApkInstaller
+import io.github.saltmango.navbeam.updates.GitHubReleaseClient
 import io.github.saltmango.navbeam.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,18 +34,18 @@ fun UpdatePrompt() {
     val scope = rememberCoroutineScope()
     val colors = NavBeamTheme.colors
 
-    var release by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
+    var release by remember { mutableStateOf<GitHubReleaseClient.ReleaseInfo?>(null) }
     var dismissed by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var failed by remember { mutableStateOf(false) }
 
     // One background check per app open. Offer by APK checksum when the release publishes one,
-    // else by version (see UpdateChecker.shouldOffer) — so the prompt reflects the actual installed
-    // build, not just the version string.
+    // else by version (see GitHubReleaseClient.shouldOffer) — so the prompt reflects the actual
+    // installed build, not just the version string.
     LaunchedEffect(Unit) {
-        val latest = withContext(Dispatchers.IO) { UpdateChecker.fetchLatest(context) }
-        if (latest != null && UpdateChecker.shouldOffer(context, latest)) {
+        val latest = withContext(Dispatchers.IO) { GitHubReleaseClient.fetchLatest() }
+        if (latest != null && GitHubReleaseClient.shouldOffer(context, latest)) {
             release = latest
         }
     }
@@ -123,16 +124,16 @@ fun UpdatePrompt() {
                         failed = false
                         progress = 0f
                         val file = withContext(Dispatchers.IO) {
-                            UpdateChecker.download(context, r.apkUrl, r.sha256) { p -> progress = p }
+                            GitHubReleaseClient.download(context, r.apkUrl, r.sha256) { p -> progress = p }
                         }
                         downloading = false
                         if (file != null) {
                             // Returns false if it had to send the user to the unknown-sources
                             // setting first; keep the dialog up so they can tap Update again.
-                            if (UpdateChecker.install(context, file)) dismissed = true
+                            if (ApkInstaller.install(context, file)) dismissed = true
                         } else {
                             failed = true
-                            UpdateChecker.openReleasesPage(context)
+                            ApkInstaller.openReleasesPage(context)
                         }
                     }
                 },

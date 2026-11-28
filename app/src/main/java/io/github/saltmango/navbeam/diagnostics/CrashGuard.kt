@@ -5,7 +5,6 @@ import android.os.Build
 import android.util.Log
 import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.LogRedactor
-import io.github.saltmango.navbeam.data.RideDiagnostics
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -34,7 +33,7 @@ object CrashGuard {
     }
 
     private fun writeCrash(context: Context, thread: Thread, error: Throwable) {
-        val dir = RideDiagnostics.diagDir(context)
+        val dir = DiagLogStore.diagDir(context)
         val now = System.currentTimeMillis()
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
 
@@ -45,7 +44,7 @@ object CrashGuard {
                 appendLine("when=$stamp ($now)")
                 appendLine("thread=${thread.name}")
                 appendLine("exception=${error.javaClass.name}: ${error.message}")
-                appendLine("apk=${BuildId.sha12(context)}")
+                appendLine("apk=${DiagLogStore.apkSha12(context)}")
                 appendLine("app=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                 appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
                 appendLine("android=${Build.VERSION.RELEASE} (sdk ${Build.VERSION.SDK_INT})")

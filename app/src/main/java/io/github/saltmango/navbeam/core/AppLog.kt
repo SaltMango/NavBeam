@@ -13,6 +13,8 @@ interface AppLogger {
     fun w(tag: String, msg: String, tr: Throwable? = null)
     fun e(tag: String, msg: String, tr: Throwable? = null)
     fun diag(category: String, msg: String) {}
+    fun event(name: String, details: String = "") {}
+    fun nonFatal(where: String?, tr: Throwable) {}
 }
 
 object StdoutLogger : AppLogger {
@@ -54,5 +56,16 @@ object AppLog {
 
     fun diag(category: String, msg: String) {
         logger.diag(category, msg)
+    }
+
+    fun event(name: String, vararg params: Pair<String, Any?>) {
+        val details = params
+            .filter { it.second != null }
+            .joinToString(", ") { (k, v) -> "$k=$v" }
+        logger.event(name, details)
+    }
+
+    fun nonFatal(tr: Throwable, where: String? = null) {
+        logger.nonFatal(where, tr)
     }
 }

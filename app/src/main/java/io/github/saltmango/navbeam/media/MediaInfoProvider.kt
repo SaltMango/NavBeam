@@ -3,15 +3,25 @@ package io.github.saltmango.navbeam.media
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.provider.Settings
 import android.util.Log
+import io.github.saltmango.navbeam.core.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/** Now-playing snapshot read from the active MediaSession. [art] may be null. */
+data class NowPlaying(
+    val title: String,
+    val album: String,
+    val artist: String,
+    val art: Bitmap? = null,
+)
 
 /**
  * Reads the phone's active now-playing session (any app — Spotify, YT Music, etc.) via
@@ -41,17 +51,17 @@ class MediaInfoProvider(private val context: Context) {
     fun start() {
         if (!isAccessGranted(context)) {
             Log.i(TAG, "no notification access — now-playing disabled")
-            io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "now-playing: NO notification access")
+            AppLog.diag("media", "now-playing: NO notification access")
             return
         }
         runCatching {
             msm?.addOnActiveSessionsChangedListener(sessionsCb, component)
             val sessions = msm?.getActiveSessions(component)
-            io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "now-playing: ${sessions?.size ?: 0} active media session(s)")
+            AppLog.diag("media", "now-playing: ${sessions?.size ?: 0} active media session(s)")
             bind(sessions)
         }.onFailure {
             Log.w(TAG, "start failed: ${it.message}")
-            io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "now-playing start FAILED: ${it.message}")
+            AppLog.diag("media", "now-playing start FAILED: ${it.message}")
         }
     }
 

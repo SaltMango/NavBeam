@@ -50,8 +50,10 @@ import io.github.saltmango.navbeam.dash.mode.NavigationModeContext
 import io.github.saltmango.navbeam.dash.mode.RenderingContext
 import io.github.saltmango.navbeam.dash.mode.MapModeController
 import io.github.saltmango.navbeam.dash.mode.ArrowModeController
-import io.github.saltmango.navbeam.diagnostics.BuildId
-import io.github.saltmango.navbeam.diagnostics.Telemetry
+import io.github.saltmango.navbeam.NavBeamApplication
+import io.github.saltmango.navbeam.diagnostics.DiagLogStore
+import io.github.saltmango.navbeam.rides.RideRecorder
+import io.github.saltmango.navbeam.rides.RideRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -155,8 +157,9 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     private val wifiManager = DashWifiManager(app, viewModelScope)
     private val dashConfig  = io.github.saltmango.navbeam.dash.DashConfig.get(app)
     private val voice        = io.github.saltmango.navbeam.dash.nav.VoiceManager.get(app)
-    private val repo         = io.github.saltmango.navbeam.data.SyncRepository.get(app)
-    private val recorder     = io.github.saltmango.navbeam.data.RideRecorder()
+    private val rideRepo: RideRepository =
+        (app as? NavBeamApplication)?.container?.rideRepository ?: RideRepository.createFallback(app)
+    private val recorder     = RideRecorder()
     private var recordJob: Job? = null
     internal val tilesLazy  = lazy { TileProvider(app, viewModelScope) }
     private val tiles: TileProvider get() = tilesLazy.value
@@ -167,8 +170,9 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     internal val mapRendererLazy = lazy { MapRenderer(tiles) }
     private val mapRenderer: MapRenderer get() = mapRendererLazy.value
 
-    private val mediaInfo   = io.github.saltmango.navbeam.media.MediaInfoProvider(app)
-    private val callController = io.github.saltmango.navbeam.media.CallController(app)
+    private val container   = (app as? NavBeamApplication)?.container
+    private val mediaInfo   = container?.mediaInfoProvider ?: io.github.saltmango.navbeam.media.MediaInfoProvider(app)
+    private val callController = container?.callController ?: io.github.saltmango.navbeam.media.CallController(app)
     private var mediaObserveJob: Job? = null
 
     internal val frameStreamerLazy = lazy {
@@ -353,7 +357,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
         viewModelScope.launch {
             wifiManager.state.collect { ws ->
-                io.github.saltmango.navbeam.data.RideDiagnostics.log(
+                DiagLogStore.log(
                     "wifi",
                     ws.status.toString() +
                         (if (ws.ssid.isNotBlank()) " hasSsid=true" else "") +
@@ -384,7 +388,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                         releaseBackgroundResources("wifi error: ${ws.error}")
                         session.disconnect()   // wifi status stays ERROR → stage remains ERROR
                         _ui.update { it.copy(errorMessage = ws.error) }; refreshStage()
-                        io.github.saltmango.navbeam.data.RideDiagnostics.stop("wifi error / dash gone")
+                        DiagLogStore.stop("wifi error / dash gone")
                     }
                     else -> refreshStage()
                 }
@@ -393,7 +397,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
         viewModelScope.launch {
             session.state.collect { state ->
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("session", "→ $state")
+                DiagLogStore.log("session", "→ $state")
                 refreshStage()
                 // Battery backstop: count down to a full give-up unless/until we're actually
                 // streaming. Reaching STREAMING cancels it; any non-streaming state (re)arms it.
@@ -414,7 +418,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                     DashState.STREAMING -> {
                         authAttempts = 0; _ui.update { it.copy(retryAttempt = 0, errorMessage = null) }
                         // Usage: the dash actually started showing the map — the core feature working.
-                        Telemetry.logEvent("dash_streaming")
+                        DiagLogStore.logEvent("dash_streaming")
                     }
                     // Dash handshake auto-retry on transient auth failure.
                     // Auto-retry (WiFi is already up) instead of making the rider re-tap Connect.
@@ -448,7 +452,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         }
 
         session.onError = { msg ->
-            io.github.saltmango.navbeam.data.RideDiagnostics.log("error", msg)
+            DiagLogStore.log("error", msg)
             _ui.update { it.copy(errorMessage = msg) }; refreshStage()
         }
 
@@ -495,7 +499,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             }
             // Persist every button code so untethered tests are diagnosable from the remote pull
             // (the on-screen readout is invisible with the phone screen off / projecting).
-            io.github.saltmango.navbeam.data.RideDiagnostics.log("button",
+            DiagLogStore.log("button",
                 "0x%02X (ringing=%b active=%b) → %s".format(code, ringing, active, label))
             _ui.update { it.copy(lastButton = label) }
         }
@@ -689,7 +693,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         if (targetBitrate > 0) {
             frameStreamer.updateBitrate(targetBitrate)
         }
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("profile", "$oldProfile -> $effectiveProfile (quality=$quality, targetBitrate=${targetBitrate/1000}Kbps, turnNear=${isTurnNear()})")
+        DiagLogStore.log("profile", "$oldProfile -> $effectiveProfile (quality=$quality, targetBitrate=${targetBitrate/1000}Kbps, turnNear=${isTurnNear()})")
     }
 
     private fun updateApplicationState(newState: ApplicationState) {
@@ -759,15 +763,15 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             _ui.update { it.copy(needsWifiOn = true) }
             return
         }
-        io.github.saltmango.navbeam.data.RideDiagnostics.init(getApplication())
-        io.github.saltmango.navbeam.data.RideDiagnostics.start("connect")
+        DiagLogStore.init(getApplication())
+        DiagLogStore.start("connect")
         // Stamp the running build's identity into the log so a pulled ride is matched 1:1 to the
         // pushed APK — never again analyse a ride and not know which build produced it.
-        io.github.saltmango.navbeam.data.RideDiagnostics.log(
-            "build", "apk=${BuildId.sha12(getApplication())}" +
+        DiagLogStore.log(
+            "build", "apk=${DiagLogStore.apkSha12(getApplication())}" +
                 " vc=${io.github.saltmango.navbeam.BuildConfig.VERSION_CODE} name=${io.github.saltmango.navbeam.BuildConfig.VERSION_NAME}",
         )
-        io.github.saltmango.navbeam.data.RideDiagnostics.log(
+        DiagLogStore.log(
             "connect", "hasSsid=${dashConfig.ssid.isNotBlank()} needsDiscovery=${dashConfig.needsDiscovery} hasDest=${!_ui.value.destinationName.isNullOrBlank()}",
         )
         loggedFirstFrame = false
@@ -824,14 +828,14 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     fun disconnect() {
         userWantsConnection = false
         cancelReconnectGiveup()
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("connect", "user disconnect")
+        DiagLogStore.log("connect", "user disconnect")
         stopProjection()
         session.disconnect()
         wifiManager.disconnect()
         releaseBackgroundResources("user disconnect")
         refreshStage()
-        io.github.saltmango.navbeam.data.RideDiagnostics.stop("disconnect")
-        Telemetry.logEvent("dash_disconnected")
+        DiagLogStore.stop("disconnect")
+        DiagLogStore.logEvent("dash_disconnected")
     }
 
     /**
@@ -863,8 +867,8 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         wifiManager.disconnect()       // stops the indefinite AP reconnect loop
         releaseBackgroundResources("gave up: $reason")
         refreshStage()
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("error", "gave up: $reason — background released")
-        io.github.saltmango.navbeam.data.RideDiagnostics.stop(reason)
+        DiagLogStore.log("error", "gave up: $reason — background released")
+        DiagLogStore.stop(reason)
     }
 
     /** Start the give-up countdown if it isn't already running (idempotent). */
@@ -888,7 +892,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             delay(CONN_LOST_ALERT_MS)
             if (session.state.value != DashState.STREAMING && userWantsConnection) {
                 connLostAlerted = true
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("connect", "sustained link loss → rider alert (vibrate + voice)")
+                DiagLogStore.log("connect", "sustained link loss → rider alert (vibrate + voice)")
                 runCatching {
                     val v = getApplication<Application>().getSystemService(android.os.Vibrator::class.java)
                     v?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 300, 200, 300, 200, 300), -1))
@@ -923,7 +927,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             startBattery = bState.level,
             startBatteryTemp = bState.temp,
             destinationName = _ui.value.destinationName,
-            stopsList = currentStops
+            stopNames = currentStops.map { it.name },
         )
         recordJob = viewModelScope.launch {
             location.location.collect { loc ->
@@ -972,7 +976,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
             streamQuality = _ui.value.streamQuality
         ) ?: return
 
-        repo.addRide(ride)   // self-scoped on the repo (survives ViewModel teardown)
+        rideRepo.addRide(ride)   // self-scoped on the repo (survives ViewModel teardown)
         android.util.Log.i("DashViewModel", "Ride saved: ${"%.1f".format(ride.distanceKm)} km, ${ride.durationSec}s")
     }
 
@@ -1088,7 +1092,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                 }
                 is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Failure -> {
                     android.util.Log.w("DashViewModel", "Router failed (${outcome.error}): ${outcome.message}")
-                    io.github.saltmango.navbeam.data.RideDiagnostics.log("route", "FAILED (${outcome.error}): ${outcome.message}")
+                    DiagLogStore.log("route", "FAILED (${outcome.error}): ${outcome.message}")
                 }
             }
         }
@@ -1277,19 +1281,19 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
 
     override fun startMediaForwarding() {
         val granted = io.github.saltmango.navbeam.media.MediaInfoProvider.isAccessGranted(getApplication())
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "forwarding start — notification access=$granted")
+        DiagLogStore.log("media", "forwarding start — notification access=$granted")
         mediaInfo.start()
         mediaObserveJob?.cancel()
         mediaObserveJob = viewModelScope.launch {
             launch {
                 mediaInfo.nowPlaying.collect { np ->
-                    io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "now-playing observed: active=${np != null}")
+                    DiagLogStore.log("media", "now-playing observed: active=${np != null}")
                     session.updateNowPlaying(np?.title, np?.album.orEmpty(), np?.artist.orEmpty())
                 }
             }
             launch {
                 io.github.saltmango.navbeam.media.CallInfoProvider.incomingCall.collect { call ->
-                    io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "call observed: active=${call != null}")
+                    DiagLogStore.log("media", "call observed: active=${call != null}")
                     session.updateCall(call?.caller)
                 }
             }
@@ -1450,7 +1454,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         rerouteCount++
         rerouting = true
         android.util.Log.i("DashViewModel", "Off-route → rerouting")
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("reroute", "requesting new route")
+        DiagLogStore.log("reroute", "requesting new route")
         val startMs = System.currentTimeMillis()
         viewModelScope.launch {
             val stopPoints = if (currentStops.isNotEmpty()) {
@@ -1475,11 +1479,11 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
                     activeModeController?.onRouteUpdated(r.geometry)
                     _ui.update { it.copy(hasRoute = true, routePoints = r.geometry) }
                     android.util.Log.i("DashViewModel", "Reroute ok: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m")
-                    io.github.saltmango.navbeam.data.RideDiagnostics.log("reroute", "new route in ${took}ms (${r.geometry.size} pts, ${r.totalMeters.toInt()} m)")
+                    DiagLogStore.log("reroute", "new route in ${took}ms (${r.geometry.size} pts, ${r.totalMeters.toInt()} m)")
                 }
                 is io.github.saltmango.navbeam.dash.nav.RouteOutcome.Failure -> {
                     android.util.Log.w("DashViewModel", "Reroute failed (${outcome.error}): ${outcome.message}")
-                    io.github.saltmango.navbeam.data.RideDiagnostics.log("reroute", "FAILED after ${took}ms (${outcome.error})")
+                    DiagLogStore.log("reroute", "FAILED after ${took}ms (${outcome.error})")
                 }
             }
             rerouting = false
@@ -1595,13 +1599,13 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
     private fun answerCall(c: io.github.saltmango.navbeam.media.IncomingCall) {
         val sent = c.answerIntent?.let { runCatching { it.send() }.isSuccess } ?: false
         if (!sent) callController.answer()
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "answer (notifAction=$sent)")
+        DiagLogStore.log("media", "answer (notifAction=$sent)")
     }
 
     private fun endCall(c: io.github.saltmango.navbeam.media.IncomingCall) {
         val sent = c.declineIntent?.let { runCatching { it.send() }.isSuccess } ?: false
         if (!sent) callController.hangup()
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "end/reject (notifAction=$sent)")
+        DiagLogStore.log("media", "end/reject (notifAction=$sent)")
     }
 
     private fun teardown() {
@@ -1634,7 +1638,7 @@ class DashViewModel(app: Application) : AndroidViewModel(app), NavigationModeCon
         // awake with nothing producing frames).
         releaseBackgroundResources("viewModel cleared")
         voice.shutdown()
-        io.github.saltmango.navbeam.data.RideDiagnostics.stop("app closed")
+        DiagLogStore.stop("app closed")
     }
 
     private data class BatteryState(val level: Int, val temp: Double)

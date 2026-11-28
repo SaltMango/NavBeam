@@ -1,16 +1,21 @@
-package io.github.saltmango.navbeam.data
+package io.github.saltmango.navbeam.diagnostics
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.LogRedactor
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.diagnostics.BuildId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -18,15 +23,14 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Local-only ride, crash, and diagnostics store.
+ * Consolidated local-only diagnostics, build fingerprint, and telemetry store.
  *
  * Writes append-only, PII-free logs under `<filesDir>/diag` (internal app-private storage)
- * so riders can report issues or export a `.zip` bundle directly from Menu → Diagnostics & Bug Reports.
- *
- * Every write is synchronous/guarded so logging can never crash a ride, and no telemetry ever
- * leaves the device unless the user explicitly shares or opens an issue report.
+ * and computes the installed APK's SHA-12 fingerprint so ride/crash exports match builds 1:1.
+ * No telemetry ever leaves the device unless the rider explicitly exports or shares a bundle.
  */
-object RideDiagnostics {
+object DiagLogStore {
+    private const val TAG = "DiagLogStore"
     private const val KEEP_RIDE_FILES = 12
     private const val MAX_LOG_BYTES = 512L * 1024L
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -36,6 +40,7 @@ object RideDiagnostics {
     @Volatile private var dir: File? = null
     @Volatile private var file: File? = null
     @Volatile private var sessionStartMs = 0L
+    @Volatile private var cachedApkSha12: String? = null
 
     data class DiagSummary(
         val fileCount: Int,
@@ -44,6 +49,34 @@ object RideDiagnostics {
         val totalBytes: Long,
     )
 
+    /** First 12 hex of SHA-256 over the installed APK. Returns `"unknown"` if unreadable. */
+    fun apkSha12(context: Context): String =
+        cachedApkSha12 ?: synchronized(lock) {
+            cachedApkSha12 ?: runCatching { computeApkSha12(context) }
+                .getOrDefault("unknown")
+                .also { cachedApkSha12 = it }
+        }
+
+    /** Warm the APK SHA-12 cache on the IO dispatcher during startup. */
+    fun warmApkSha12(context: Context, scope: CoroutineScope, dispatchers: AppDispatchers) {
+        val app = context.applicationContext
+        scope.launch(dispatchers.io) { apkSha12(app) }
+    }
+
+    private fun computeApkSha12(context: Context): String {
+        val apk = File(context.applicationInfo.sourceDir)
+        val md = MessageDigest.getInstance("SHA-256")
+        apk.inputStream().use { ins ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }.take(12)
+    }
+
     fun diagDir(context: Context): File =
         dir ?: synchronized(lock) {
             dir ?: File(context.applicationContext.filesDir, "diag")
@@ -51,12 +84,11 @@ object RideDiagnostics {
                 .also { dir = it }
         }
 
-    /** Point the logger at <externalFilesDir>/diag. Safe to call multiple times. */
     fun init(context: Context) {
         runCatching { diagDir(context) }
     }
 
-    /** Open a fresh ride session file and rotate old ones. */
+    /** Open a fresh ride session file and rotate older ride logs. */
     fun start(reason: String) {
         val d = dir ?: return
         synchronized(lock) {
@@ -68,7 +100,7 @@ object RideDiagnostics {
         }
     }
 
-    /** Record one event, stamped with wall clock + offset from active ride session start. */
+    /** Record one redacted event stamped with wall clock + offset from active ride start. */
     fun log(tag: String, msg: String) {
         if (file == null) return
         val clean = LogRedactor.redact(msg)
@@ -86,18 +118,28 @@ object RideDiagnostics {
         }
     }
 
-    /** Record an app/lifecycle event into the active ride log and rolling `events.log`. */
+    fun logScreen(name: String) {
+        AppLog.d(TAG) { "screen: $name" }
+    }
+
     fun logEvent(name: String, details: String = "") {
         val cleanDetails = LogRedactor.redact(details)
         val line = if (cleanDetails.isBlank()) name else "$name ($cleanDetails)"
         log("event", line)
+        AppLog.d(TAG) { if (details.isEmpty()) "event: $name" else "event: $name ($cleanDetails)" }
         val d = dir ?: return
         synchronized(lock) {
             appendRolling(File(d, "events.log"), "${timestamp()}  $line\n")
         }
     }
 
-    /** Record a handled exception into the active ride log and rolling `nonfatal.log`. */
+    fun logEvent(name: String, vararg params: Pair<String, Any?>) = runCatching {
+        val details = params
+            .filter { it.second != null }
+            .joinToString(", ") { (k, v) -> "$k=$v" }
+        logEvent(name, details)
+    }.onFailure { Log.v(TAG, "logEvent failed: ${it.message}") }.let { Unit }
+
     fun appendNonFatal(where: String?, t: Throwable) {
         val safeMsg = LogRedactor.redact(t.message.orEmpty())
         val summary = "${where ?: "caught"}: ${t.javaClass.name}: $safeMsg"
@@ -114,9 +156,14 @@ object RideDiagnostics {
         }
     }
 
+    fun recordNonFatal(t: Throwable, where: String? = null) = runCatching {
+        Log.w(TAG, where ?: t.message ?: t.javaClass.simpleName, t)
+        appendNonFatal(where, t)
+    }.onFailure { Log.v(TAG, "recordNonFatal failed: ${it.message}") }.let { Unit }
+
     fun summary(context: Context): DiagSummary = runCatching {
         val d = diagDir(context)
-        val files = d.listFiles()?.filter { (it.isFile && it.length() > 0L) }.orEmpty()
+        val files = d.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
         var crashes = 0
         var rides = 0
         var bytes = 0L
@@ -139,7 +186,10 @@ object RideDiagnostics {
      * Bundle anonymized device metadata, ride performance CSV, and all local diagnostic/crash/ride logs
      * into `<cacheDir>/diag/navbeam-diag-<stamp>.zip` for sharing via `FileProvider` or `Downloads/NavBeam/`.
      */
-    fun exportZip(context: Context): File? = runCatching {
+    fun exportZip(
+        context: Context,
+        perfCsv: String = DiagExporter.buildAnonymousPerfCsv(context),
+    ): File? = runCatching {
         val app = context.applicationContext
         val d = diagDir(app)
         val exportDir = File(app.cacheDir, "diag").apply { mkdirs() }
@@ -161,7 +211,7 @@ object RideDiagnostics {
             appendLine("NavBeam Diagnostic Bundle (Anonymized)")
             appendLine("exported_at=${timestamp()}")
             appendLine("app=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) debug=${BuildConfig.DEBUG}")
-            appendLine("apk_sha12=${BuildId.sha12(app)}")
+            appendLine("apk_sha12=${apkSha12(app)}")
             appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("android=${Build.VERSION.RELEASE} (sdk ${Build.VERSION.SDK_INT})")
             appendLine(
@@ -170,7 +220,6 @@ object RideDiagnostics {
             )
             appendLine("files=${logFiles.size}")
         }
-        val perfCsv = DiagReporter.buildAnonymousPerfCsv(app)
 
         ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
             zos.putEntryText("device-summary.txt", deviceSummary)
@@ -197,7 +246,7 @@ object RideDiagnostics {
         var deleted = 0
         val d = diagDir(context)
         d.listFiles()?.forEach { f ->
-            if (f.isFile && runCatching { f.delete() }.getOrDefault(defaultValue = false)) deleted++
+            if (f.isFile && runCatching { f.delete() }.getOrDefault(false)) deleted++
         }
         File(context.applicationContext.cacheDir, "diag").listFiles()?.forEach { f ->
             if (f.isFile) runCatching { f.delete() }

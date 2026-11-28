@@ -1,19 +1,43 @@
 package io.github.saltmango.navbeam.media
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.telecom.TelecomManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Answers / rejects the live phone call via TelecomManager — the bit that lets the dash joystick pick
- * up a call. Contrary to the old "Android can't answer calls" note, this has been possible since API
- * 26 (answer) / 28 (end) behind the ANSWER_PHONE_CALLS runtime permission, and we're minSdk 29.
- *
- * Caller name still comes from the notification ([CallInfoProvider]); this class only acts on the
- * ringing/active call. Both methods are safe no-ops without the permission or with nothing ringing.
+ * A phone call surfaced from the dialer's CALL-category notification.
+ * [incoming] true = ringing (overlay + answer/reject); false = active/ongoing (end only).
+ * [answerIntent]/[declineIntent] are the dialer's OWN notification actions — firing them is like
+ * tapping Answer / Decline, which is more reliable than TelecomManager across OEMs.
+ */
+data class IncomingCall(
+    val caller: String,
+    val incoming: Boolean = true,
+    val answerIntent: PendingIntent? = null,
+    val declineIntent: PendingIntent? = null,
+)
+
+/**
+ * Holds the current incoming/active call fed by [NavBeamNotificationListener].
+ * Keeps caller display decoupled from telephony/contacts permissions.
+ */
+object CallInfoProvider {
+    private val _incomingCall = MutableStateFlow<IncomingCall?>(null)
+    val incomingCall: StateFlow<IncomingCall?> = _incomingCall.asStateFlow()
+
+    fun update(call: IncomingCall?) { _incomingCall.value = call }
+}
+
+/**
+ * Answers / rejects the live phone call via TelecomManager so the dash joystick can control calls
+ * behind the `ANSWER_PHONE_CALLS` runtime permission. Caller name metadata comes from [CallInfoProvider].
  */
 class CallController(private val context: Context) {
 

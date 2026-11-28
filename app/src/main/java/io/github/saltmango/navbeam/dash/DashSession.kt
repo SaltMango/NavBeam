@@ -153,7 +153,7 @@ class DashSession(private val scope: CoroutineScope) {
     fun connect(ssid: String, network: android.net.Network? = null, hostname: String = "NavBeam") {
         if (_state.value != DashState.IDLE && _state.value != DashState.ERROR) return
         Log.i(TAG, "connect() — network=$network")
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("session", "connect(hostnameLen=${hostname.length})")
+        AppLog.diag("session", "connect(hostnameLen=${hostname.length})")
         sessionJob = scope.launch(Dispatchers.IO) { runSession(ssid, network, hostname) }
     }
 
@@ -254,7 +254,7 @@ class DashSession(private val scope: CoroutineScope) {
                 enterNavMode(sock)
                 _state.value = DashState.PROJECTING
                 Log.i(TAG, "PROJECTING ✓")
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("session", "nav-mode kick sent — PROJECTING (waiting for video pipeline)")
+                AppLog.diag("session", "nav-mode kick sent — PROJECTING (waiting for video pipeline)")
             } catch (e: Exception) {
                 Log.e(TAG, "Projection start failed", e)
                 fail("Failed to start projection: ${e.message}")
@@ -271,7 +271,7 @@ class DashSession(private val scope: CoroutineScope) {
                 enterNavMode(sock)
                 _state.value = DashState.STREAMING
                 Log.i(TAG, "STREAMING ✓ (Navigation only)")
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("session", "nav-mode kick sent — STREAMING (Navigation only)")
+                AppLog.diag("session", "nav-mode kick sent — STREAMING (Navigation only)")
                 withContext(Dispatchers.Main) {
                     launchRouteCardKeepAlive()
                     launchNavInfo()
@@ -389,7 +389,7 @@ class DashSession(private val scope: CoroutineScope) {
 
             val requiresAuth = activeProtocol.authType != "NONE"
             if (requiresAuth) {
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("auth", "burst sent — waiting up to ${authTimeoutMs}ms for confirmation")
+                AppLog.diag("auth", "burst sent — waiting up to ${authTimeoutMs}ms for confirmation")
                 Log.i(TAG, "Waiting up to ${authTimeoutMs}ms for auth confirmation…")
                 val deadline = System.currentTimeMillis() + authTimeoutMs
                 while (!authConfirmed && System.currentTimeMillis() < deadline) delay(100)
@@ -399,21 +399,21 @@ class DashSession(private val scope: CoroutineScope) {
                     return
                 }
                 Log.i(TAG, "Authenticated ✓")
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("auth", "authenticated — entering nav mode")
+                AppLog.diag("auth", "authenticated — entering nav mode")
 
                 // Re-send hostname announce once authenticated.
                 sock.send(DashCommands.hostnameAnnounce(hostname))
                 if (burstPauseMs > 0) delay(burstPauseMs)
             } else {
                 authConfirmed = true
-                io.github.saltmango.navbeam.data.RideDiagnostics.log("auth", "auth bypassed (authType=NONE)")
+                AppLog.diag("auth", "auth bypassed (authType=NONE)")
             }
 
             // 4. Once authenticated, start the status heartbeat.
             launchStatusHeartbeat(sock)
             _state.value = DashState.CONNECTED
             Log.i(TAG, "CONNECTED ✓")
-            io.github.saltmango.navbeam.data.RideDiagnostics.log("session", "CONNECTED (heartbeat only)")
+            AppLog.diag("session", "CONNECTED (heartbeat only)")
 
         } catch (e: Exception) {
             Log.e(TAG, "Session error", e)
@@ -459,7 +459,7 @@ class DashSession(private val scope: CoroutineScope) {
                     // Link dropped (EBADF/ENETUNREACH) — end the loop cleanly instead of
                     // crashing the app; DashWifiManager handles reconnect.
                     Log.w(TAG, "RX loop stopped — socket error: ${e.message}")
-                    io.github.saltmango.navbeam.data.RideDiagnostics.log("error", "RX loop stopped — socket error: ${e.message}")
+                    AppLog.diag("error", "RX loop stopped — socket error: ${e.message}")
                     fail("Lost connection to dash")
                     break
                 } ?: continue
@@ -498,14 +498,14 @@ class DashSession(private val scope: CoroutineScope) {
                 when (val ev = auth?.ingest(tlv)) {
                     is AuthEvent.SendKey -> {
                         Log.i(TAG, "Got RSA pubkey — sending session key")
-                        io.github.saltmango.navbeam.data.RideDiagnostics.log("auth", "RSA pubkey received → sending session key")
+                        AppLog.diag("auth", "RSA pubkey received → sending session key")
                         sock.send(ev.packet)
                     }
                     AuthEvent.Confirmed -> { authConfirmed = true }
                     AuthEvent.Rejected -> {
                         authRetries++
                         Log.w(TAG, "Auth rejected — retry #$authRetries")
-                        io.github.saltmango.navbeam.data.RideDiagnostics.log("auth", "REJECTED — retry #$authRetries")
+                        AppLog.diag("auth", "REJECTED — retry #$authRetries")
                         auth?.reset()
                         if (authRetries <= maxAuthRetries) sock.send(DashCommands.authRequest())
                     }
@@ -519,7 +519,7 @@ class DashSession(private val scope: CoroutineScope) {
                     idrAckSent = true
                     if (!loggedFirstAck) {
                         loggedFirstAck = true
-                        io.github.saltmango.navbeam.data.RideDiagnostics.log("dash", "display DECODED first IDR — video accepted ✓")
+                        AppLog.diag("dash", "display DECODED first IDR — video accepted ✓")
                     }
                     sock.send(DashCommands.frameDecodedIdr())
                 }
@@ -591,7 +591,7 @@ class DashSession(private val scope: CoroutineScope) {
                 ) {
                     val silent = (System.currentTimeMillis() - lastRxMs) / 1000
                     Log.w(TAG, "RX watchdog: no display packets for ${silent}s — link lost")
-                    io.github.saltmango.navbeam.data.RideDiagnostics.log("error", "RX watchdog: display silent ${silent}s → link lost")
+                    AppLog.diag("error", "RX watchdog: display silent ${silent}s → link lost")
                     fail("Display stopped responding — connection lost")
                     break
                 }
@@ -743,7 +743,7 @@ class DashSession(private val scope: CoroutineScope) {
                     c != null -> {
                         runCatching { socket?.send(DashCommands.callNotify(c)) }
                         if (!loggedCall) { loggedCall = true
-                            io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "TX call card (active)") }
+                            AppLog.diag("media", "TX call card (active)") }
                     }
                     prevCaller != null -> { runCatching { socket?.send(DashCommands.callClear()) }; loggedCall = false }
                 }
@@ -751,7 +751,7 @@ class DashSession(private val scope: CoroutineScope) {
                 npTitle?.let {
                     runCatching { socket?.send(DashCommands.nowPlaying(it, npAlbum, npArtist)) }
                     if (!loggedNp) { loggedNp = true
-                        io.github.saltmango.navbeam.data.RideDiagnostics.log("media", "TX now-playing (active)") }
+                        AppLog.diag("media", "TX now-playing (active)") }
                 }
                 delay(routeCardMs)
             }
@@ -760,7 +760,7 @@ class DashSession(private val scope: CoroutineScope) {
 
     private fun fail(msg: String) {
         Log.e(TAG, "ERROR — $msg")
-        io.github.saltmango.navbeam.data.RideDiagnostics.log("error", "session fail: $msg")
+        AppLog.diag("error", "session fail: $msg")
         rxJob?.cancel(); heartbeatJob?.cancel()
         socket?.close(); socket = null
         _state.value = DashState.ERROR

@@ -92,7 +92,7 @@ fun RouteScreen(
     var showMissingProfileDialog by remember { mutableStateOf(false) }
     var showLoadProfileModal by remember { mutableStateOf(false) }
     val activeProfile by io.github.saltmango.navbeam.dash.profile.DashProfileManager.activeProfile.collectAsState()
-    var editing by remember { mutableStateOf<io.github.saltmango.navbeam.data.SavedLocation?>(null) }
+    var editing by remember { mutableStateOf<io.github.saltmango.navbeam.nav.data.SavedLocation?>(null) }
 
     val dashUi by dashViewModel.ui.collectAsState()
     val prefetchProgress by dashViewModel.prefetchProgress.collectAsState(initial = PrefetchProgress())
@@ -1643,7 +1643,7 @@ private fun SaveLocationDialog(defaultName: String, onSave: (String, String) -> 
 }
 
 @Composable
-private fun EditLocationDialog(loc: io.github.saltmango.navbeam.data.SavedLocation, onSave: (String, String) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+private fun EditLocationDialog(loc: io.github.saltmango.navbeam.nav.data.SavedLocation, onSave: (String, String) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
     val colors = NavBeamTheme.colors
     var name by remember { mutableStateOf(loc.name) }
     var note by remember { mutableStateOf(loc.note) }

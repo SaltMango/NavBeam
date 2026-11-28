@@ -43,9 +43,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.dash.profile.DashProfileManager
-import io.github.saltmango.navbeam.data.DiagReporter
-import io.github.saltmango.navbeam.data.RideDiagnostics
-import io.github.saltmango.navbeam.diagnostics.Telemetry
+import io.github.saltmango.navbeam.diagnostics.DiagExporter
+import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -91,7 +90,7 @@ fun AppNavigation(
 
     // Analytics screen_view per destination
     LaunchedEffect(currentRoute) {
-        currentRoute?.let { Telemetry.logScreen(it) }
+        currentRoute?.let { DiagLogStore.logScreen(it) }
     }
 
     fun navigateTab(route: String) {
@@ -352,16 +351,16 @@ fun AppNavigation(
             LaunchedEffect(currentRoute) {
                 if (pendingCrash == null && currentRoute != null && currentRoute != Screen.Login.route) {
                     pendingCrash = withContext(Dispatchers.IO) {
-                        DiagReporter.pendingCrashReport(ctx)
+                        DiagExporter.pendingCrashReport(ctx)
                     }
                 }
             }
             pendingCrash?.let { crashFile ->
-                val summary = remember(crashFile) { DiagReporter.summarizeCrash(crashFile) }
+                val summary = remember(crashFile) { DiagExporter.summarizeCrash(crashFile) }
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = {
                         if (!crashActionBusy) {
-                            DiagReporter.markCrashPrompted(ctx, crashFile)
+                            DiagExporter.markCrashPrompted(ctx, crashFile)
                             pendingCrash = null
                         }
                     },
@@ -390,12 +389,12 @@ fun AppNavigation(
                                 crashActionBusy = true
                                 crashScope.launch {
                                     val uri = withContext(Dispatchers.IO) {
-                                        val zip = RideDiagnostics.exportZip(ctx)
-                                        val savedPath = zip?.let { DiagReporter.saveZipToDownloads(ctx, it) }
-                                        DiagReporter.buildGitHubIssueUri(ctx, crashFile, savedPath)
+                                        val zip = DiagLogStore.exportZip(ctx)
+                                        val savedPath = zip?.let { DiagExporter.saveZipToDownloads(ctx, it) }
+                                        DiagExporter.buildGitHubIssueUri(ctx, crashFile, savedPath)
                                     }
-                                    DiagReporter.markCrashPrompted(ctx, crashFile)
-                                    DiagReporter.openGitHubIssue(ctx, uri)
+                                    DiagExporter.markCrashPrompted(ctx, crashFile)
+                                    DiagExporter.openGitHubIssue(ctx, uri)
                                     crashActionBusy = false
                                     pendingCrash = null
                                 }
@@ -411,10 +410,10 @@ fun AppNavigation(
                                 onClick = {
                                     crashActionBusy = true
                                     crashScope.launch {
-                                        val zip = withContext(Dispatchers.IO) { RideDiagnostics.exportZip(ctx) }
-                                        DiagReporter.markCrashPrompted(ctx, crashFile)
+                                        val zip = withContext(Dispatchers.IO) { DiagLogStore.exportZip(ctx) }
+                                        DiagExporter.markCrashPrompted(ctx, crashFile)
                                         if (zip != null) {
-                                            runCatching { ctx.startActivity(DiagReporter.shareZipIntent(ctx, zip)) }
+                                            runCatching { ctx.startActivity(DiagExporter.shareZipIntent(ctx, zip)) }
                                         }
                                         crashActionBusy = false
                                         pendingCrash = null
@@ -426,7 +425,7 @@ fun AppNavigation(
                             androidx.compose.material3.TextButton(
                                 enabled = !crashActionBusy,
                                 onClick = {
-                                    DiagReporter.markCrashPrompted(ctx, crashFile)
+                                    DiagExporter.markCrashPrompted(ctx, crashFile)
                                     pendingCrash = null
                                 }
                             ) {

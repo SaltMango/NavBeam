@@ -13,7 +13,7 @@ import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.data.SharedLocation
 import io.github.saltmango.navbeam.dash.nav.Route
 import io.github.saltmango.navbeam.dash.nav.Router
-import io.github.saltmango.navbeam.diagnostics.Telemetry
+import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.nav.routing.LocationParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,10 +85,10 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
 
-    private val _saved = MutableStateFlow<List<io.github.saltmango.navbeam.data.SavedLocation>>(emptyList())
+    private val _saved = MutableStateFlow<List<io.github.saltmango.navbeam.nav.data.SavedLocation>>(emptyList())
     val saved = _saved.asStateFlow()
 
-    private val _savedRoutes = MutableStateFlow<List<io.github.saltmango.navbeam.data.SavedRoute>>(emptyList())
+    private val _savedRoutes = MutableStateFlow<List<io.github.saltmango.navbeam.nav.data.SavedRoute>>(emptyList())
     val savedRoutes = _savedRoutes.asStateFlow()
 
     private val routePrefs = app.getSharedPreferences("route_settings", Context.MODE_PRIVATE)
@@ -239,13 +239,13 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { withContext(Dispatchers.IO) { repo.addSaved(name.ifBlank { d.name }, d.lat, d.lng, note) } }
     }
 
-    fun renameSaved(loc: io.github.saltmango.navbeam.data.SavedLocation, name: String, note: String) =
+    fun renameSaved(loc: io.github.saltmango.navbeam.nav.data.SavedLocation, name: String, note: String) =
         viewModelScope.launch { withContext(Dispatchers.IO) { repo.renameSaved(loc, name, note) } }
 
-    fun deleteSaved(loc: io.github.saltmango.navbeam.data.SavedLocation) =
+    fun deleteSaved(loc: io.github.saltmango.navbeam.nav.data.SavedLocation) =
         viewModelScope.launch { withContext(Dispatchers.IO) { repo.deleteSaved(loc) } }
 
-    fun selectSaved(loc: io.github.saltmango.navbeam.data.SavedLocation) {
+    fun selectSaved(loc: io.github.saltmango.navbeam.nav.data.SavedLocation) {
         val index = _activeStopIndex.value ?: 0
         setStopLocation(index, SharedLocation(name = loc.name, lat = loc.lat, lng = loc.lng))
         _activeStopIndex.value = null
@@ -451,7 +451,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
 
             val returnJson = io.github.saltmango.navbeam.dash.nav.RouteJsonCodec.toJson(returnRoute)
 
-            val savedItem = io.github.saltmango.navbeam.data.SavedRoute(
+            val savedItem = io.github.saltmango.navbeam.nav.data.SavedRoute(
                 name = name,
                 fromName = fromName,
                 toName = toName,
@@ -469,7 +469,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 repo.addSavedRoute(savedItem)
             }
-            Telemetry.logEvent(
+            DiagLogStore.logEvent(
                 "offline_route_saved",
                 "distance_km" to (savedItem.distanceMeters / 1000.0),
             )
@@ -479,7 +479,7 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadSavedRoute(savedRoute: io.github.saltmango.navbeam.data.SavedRoute, isReturn: Boolean = false, dashViewModel: DashViewModel? = null) {
+    fun loadSavedRoute(savedRoute: io.github.saltmango.navbeam.nav.data.SavedRoute, isReturn: Boolean = false, dashViewModel: DashViewModel? = null) {
         val jsonStr = if (isReturn) savedRoute.returnRouteJson.ifBlank { savedRoute.routeJson } else savedRoute.routeJson
         val r = io.github.saltmango.navbeam.dash.nav.RouteJsonCodec.fromJson(jsonStr)
             ?: io.github.saltmango.navbeam.dash.nav.RouteJsonCodec.fromJson(savedRoute.routeJson)
@@ -507,13 +507,13 @@ class RouteViewModel(app: Application) : AndroidViewModel(app) {
 
         dashViewModel?.setDestination(name = destName, lat = destLat, lng = destLng)
         dashViewModel?.prefetchRoute(r.geometry)
-        Telemetry.logEvent(
+        DiagLogStore.logEvent(
             "offline_route_loaded",
             "direction" to if (isReturn) "return" else "outbound",
         )
     }
 
-    fun deleteSavedRoute(savedRoute: io.github.saltmango.navbeam.data.SavedRoute) {
+    fun deleteSavedRoute(savedRoute: io.github.saltmango.navbeam.nav.data.SavedRoute) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 repo.deleteSavedRoute(savedRoute)
