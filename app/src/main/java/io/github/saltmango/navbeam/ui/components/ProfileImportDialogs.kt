@@ -9,8 +9,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,15 +28,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.saltmango.navbeam.dash.profile.DashProfile
+import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
+import io.github.saltmango.navbeam.dash.profile.NetworkConfig
+import io.github.saltmango.navbeam.dash.profile.ProtocolConfig
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
@@ -42,6 +53,7 @@ import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.PendingProfileImport
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupEvent
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
+import io.github.saltmango.navbeam.viewmodel.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -484,130 +496,280 @@ fun VerifyProfileDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        VerifyProfileDialogCard(
+            pending = pending,
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun VerifyProfileDialogCard(
+    pending: PendingProfileImport,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val colors = NavBeamTheme.colors
     val candidate = pending.profile
     val shapeLabel = when (candidate.display.shape) {
         DisplayShape.CIRCLE -> "Circle"
         DisplayShape.RECTANGLE -> "Rectangle"
-        null -> "Unknown"
+        null -> "Default"
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.surf1,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = NavBeamIcons.Verified,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Verify Profile",
-                    color = colors.textHi,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = GeistFamily,
-                )
-            }
+    val authLabel = when (candidate.protocol.authType) {
+        "RSA_AES_256" -> "RSA + AES-256"
+        "NONE" -> "Open (None)"
+        else -> candidate.protocol.authType.ifBlank { "Unspecified" }
+    }
+    val dialogShape = RoundedCornerShape(26.dp)
+    val borderBrush = Brush.verticalGradient(
+        if (colors.isDark) {
+            listOf(colors.line3.copy(alpha = 0.7f), colors.line.copy(alpha = 0.8f))
+        } else {
+            listOf(Color.White, colors.line2)
         },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Source: ${pending.sourceLabel}",
-                    color = colors.textLo,
-                    fontSize = 11.5.sp,
-                    fontFamily = GeistMonoFamily,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                NavBeamCard(modifier = Modifier.fillMaxWidth(), padding = 12.dp) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 24.dp)
+            .widthIn(max = 420.dp)
+            .heightIn(max = 680.dp)
+            .shadow(
+                elevation = 20.dp,
+                shape = dialogShape,
+                ambientColor = colors.shadow,
+                spotColor = colors.shadow,
+            )
+            .clip(dialogShape)
+            .background(colors.surf1)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        colors.success.copy(alpha = if (colors.isDark) 0.11f else 0.06f),
+                        Color.Transparent,
+                    ),
+                    radius = 520f,
+                ),
+            )
+            .border(1.dp, borderBrush, dialogShape),
+    ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(colors.successTint)
+                        .border(1.dp, colors.success.copy(alpha = 0.30f), RoundedCornerShape(13.dp)),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Verified,
+                        contentDescription = null,
+                        tint = colors.success,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = candidate.name,
+                            text = "Verify Profile",
                             color = colors.textHi,
-                            fontSize = 15.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = GeistFamily,
+                            letterSpacing = (-0.3).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        Text(
-                            text = buildString {
-                                append("id: ${candidate.id}")
-                                if (candidate.firmwareVersion.isNotBlank()) {
-                                    append("  ·  fw: ${candidate.firmwareVersion}")
-                                }
-                            },
-                            color = colors.textLo,
-                            fontSize = 11.5.sp,
-                            fontFamily = GeistMonoFamily,
-                        )
-                        if (candidate.description.isNotBlank()) {
-                            Text(
-                                text = candidate.description,
-                                color = colors.textMid,
-                                fontSize = 12.sp,
-                            )
-                        }
-                        NavBeamDivider(Modifier.padding(vertical = 4.dp))
-                        VerifySpecLine(
-                            label = "Display",
-                            value = "${candidate.display.width}×${candidate.display.height} ($shapeLabel) · ${candidate.display.activeBitrateBps / 1000} kbps",
-                        )
-                        VerifySpecLine(
-                            label = "Wi-Fi",
-                            value = "${candidate.network.defaultSsidPrefix}* → ${candidate.network.gatewayIp}",
-                        )
-                        VerifySpecLine(
-                            label = "UDP Ports",
-                            value = "TX :${candidate.network.controlTxPort} · RX :${candidate.network.controlRxPort} · RTP :${candidate.network.videoRtpPort}",
-                        )
-                        VerifySpecLine(
-                            label = "Protocol",
-                            value = "${candidate.protocol.magic} · ${candidate.protocol.authType}",
-                        )
-                        VerifySpecLine(
-                            label = "Controls",
-                            value = "${candidate.maneuvers.size} turn icons · ${candidate.inputs.size} buttons",
-                        )
+                        NavBeamBadge(label = "VERIFIED", tone = ChipTone.Success)
                     }
+                    Text(
+                        text = pending.sourceLabel,
+                        color = colors.textLo,
+                        fontSize = 11.5.sp,
+                        fontFamily = GeistMonoFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
                 }
+            }
+
+            NavBeamDivider()
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                Text(
+                    text = candidate.name,
+                    color = colors.textHi,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = GeistFamily,
+                    letterSpacing = (-0.2).sp,
+                )
+
+                val hasFirmware = candidate.firmwareVersion.isNotBlank()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.primaryTint)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (hasFirmware) colors.primaryTint else colors.warnTint)
+                        .border(
+                            width = 1.25.dp,
+                            color = if (hasFirmware) colors.primaryTint2 else colors.warn.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
-                    Icon(
-                        imageVector = NavBeamIcons.Check,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Profile checks passed — ready to use.",
-                        color = colors.primary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 15.sp,
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (hasFirmware) colors.primary else colors.warn),
+                    ) {
+                        Icon(
+                            imageVector = NavBeamIcons.Dash,
+                            contentDescription = null,
+                            tint = when {
+                                hasFirmware -> colors.onPrimary
+                                colors.isDark -> colors.bg0
+                                else -> Color.White
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    Spacer(Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "FIRMWARE VERSION",
+                            color = if (hasFirmware) colors.primary else colors.warn,
+                            fontSize = 10.sp,
+                            fontFamily = GeistMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Text(
+                            text = if (hasFirmware) "v${candidate.firmwareVersion}" else "Unspecified",
+                            color = colors.textHi,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = GeistMonoFamily,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 1.dp),
+                        )
+                    }
+
+                    if (candidate.version > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Schema v${candidate.version}",
+                            color = colors.textMid,
+                            fontSize = 10.5.sp,
+                            fontFamily = GeistMonoFamily,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.surf1)
+                                .border(1.dp, colors.line, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        VerifySpecTile(
+                            label = "DISPLAY",
+                            value = "${candidate.display.width}×${candidate.display.height}",
+                            sub = "$shapeLabel · ${candidate.display.activeBitrateBps / 1000} kbps",
+                            modifier = Modifier.weight(1f),
+                        )
+                        VerifySpecTile(
+                            label = "WI-FI",
+                            value = candidate.network.gatewayIp.ifBlank { "Unspecified" },
+                            sub = "SSID ${candidate.network.defaultSsidPrefix}*",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        VerifySpecTile(
+                            label = "PROTOCOL",
+                            value = authLabel,
+                            sub = "Magic ${candidate.protocol.magic}",
+                            modifier = Modifier.weight(1f),
+                        )
+                        VerifySpecTile(
+                            label = "CONTROLS",
+                            value = "${candidate.inputs.size} buttons",
+                            sub = "${candidate.maneuvers.size} turn icons",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text("Activate Profile", color = colors.primary, fontWeight = FontWeight.SemiBold)
+
+            NavBeamDivider()
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                NavBeamButton(
+                    label = "Cancel",
+                    onClick = onDismiss,
+                    variant = BtnVariant.Ghost,
+                    size = BtnSize.Md,
+                    modifier = Modifier.weight(1f),
+                )
+                NavBeamButton(
+                    label = "Activate Profile",
+                    onClick = onConfirm,
+                    icon = NavBeamIcons.Check,
+                    variant = BtnVariant.Primary,
+                    size = BtnSize.Md,
+                    modifier = Modifier.weight(1.5f),
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.textMid)
-            }
-        },
-    )
+        }
 }
 
 @Composable
@@ -672,27 +834,113 @@ fun ShareProfilePasswordDialog(
 }
 
 @Composable
-private fun VerifySpecLine(label: String, value: String) {
+private fun VerifySpecTile(
+    label: String,
+    value: String,
+    sub: String,
+    modifier: Modifier = Modifier,
+) {
     val colors = NavBeamTheme.colors
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surf2)
+            .border(1.dp, colors.line, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Text(
             text = label,
             color = colors.textLo,
-            fontSize = 11.5.sp,
-            fontFamily = GeistFamily,
+            fontSize = 10.sp,
+            fontFamily = GeistMonoFamily,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
         )
-        Spacer(Modifier.width(12.dp))
         Text(
             text = value,
             color = colors.textHi,
-            fontSize = 11.5.sp,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
             fontFamily = GeistMonoFamily,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 3.dp),
         )
+        Text(
+            text = sub,
+            color = colors.textMid,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}
+
+private fun previewPendingProfile(): PendingProfileImport = PendingProfileImport(
+    profile = DashProfile(
+        id = "standard_k1g",
+        name = "Standard K1G TFT (FW 11.63)",
+        version = 1,
+        firmwareVersion = "11.63",
+        description = "Standard profile for K1G round TFT displays on firmware 11.63",
+        network = NetworkConfig(
+            defaultSsidPrefix = "DASH_",
+            gatewayIp = "192.168.1.1",
+            controlTxPort = 2000,
+            controlRxPort = 2002,
+            videoRtpPort = 5000,
+        ),
+        display = DisplayConfig(
+            width = 526,
+            height = 300,
+            shape = DisplayShape.CIRCLE,
+            activeBitrateBps = 200_000,
+        ),
+        protocol = ProtocolConfig(
+            magic = "K1G",
+            authType = "RSA_AES_256",
+        ),
+        inputs = mapOf("UP" to 1, "DOWN" to 2, "LEFT" to 3, "RIGHT" to 4, "OK" to 5, "BACK" to 6),
+        maneuvers = (1..90).associate { it.let { n -> "m_$n" to n } },
+    ),
+    sourceLabel = "trippledash_k1g_11.63.json",
+)
+
+@Preview(showBackground = true)
+@Composable
+private fun VerifyProfileDialogLightPreview() {
+    NavBeamTheme(mode = ThemeMode.Light) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.scrim),
+        ) {
+            VerifyProfileDialogCard(
+                pending = previewPendingProfile(),
+                onConfirm = {},
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun VerifyProfileDialogDarkPreview() {
+    NavBeamTheme(mode = ThemeMode.Dark) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.scrim),
+        ) {
+            VerifyProfileDialogCard(
+                pending = previewPendingProfile(),
+                onConfirm = {},
+                onDismiss = {},
+            )
+        }
     }
 }

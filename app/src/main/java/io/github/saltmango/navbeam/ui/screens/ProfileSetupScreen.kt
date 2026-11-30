@@ -1,11 +1,8 @@
 package io.github.saltmango.navbeam.ui.screens
 
-import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -35,7 +31,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -76,6 +71,8 @@ fun ProfileSetupScreen(
         }
     }
 
+    val currentIsOnboarding by rememberUpdatedState(isOnboarding)
+    val currentOnComplete by rememberUpdatedState(onComplete)
     LaunchedEffect(profileSetupViewModel) {
         profileSetupViewModel.events.collect { event ->
             when (event) {
@@ -91,7 +88,11 @@ fun ProfileSetupScreen(
                         }
                     }
                 }
-                is ProfileSetupEvent.Activated -> Unit
+                is ProfileSetupEvent.Activated -> {
+                    if (currentIsOnboarding) {
+                        currentOnComplete()
+                    }
+                }
             }
         }
     }
@@ -105,54 +106,13 @@ fun ProfileSetupScreen(
         }
     }
 
-    val requestedPermissions = remember {
-        buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            }
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                add(Manifest.permission.BLUETOOTH_CONNECT)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
-    }
-
-    fun hasAllPermissions(): Boolean = requestedPermissions.all {
-        ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
-    }
-
-    var allPermissionsGranted by remember { mutableStateOf(hasAllPermissions()) }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
-        allPermissionsGranted = hasAllPermissions()
-        onComplete()
-    }
-
-    fun handleContinue() {
-        if (!isOnboarding) {
-            onBack?.invoke() ?: onComplete()
-            return
-        }
-        if (hasAllPermissions()) {
-            onComplete()
-        } else {
-            permissionLauncher.launch(requestedPermissions)
-        }
-    }
-
     fun openExternalUrl(url: String) {
         if (!appViewModel.openExternalUrl(url)) {
             Toast.makeText(ctx, "No browser app found to open link.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    val showBottomCta = isOnboarding || onBack == null
+    val skipAction = onSkip?.takeIf { !activeProfile.isConfigured && isOnboarding }
     val readingExternalFile = incomingImportState is IncomingProfileImportState.Loading
 
     val bgBrush = if (isOnboarding) {
@@ -249,7 +209,7 @@ fun ProfileSetupScreen(
                         .fillMaxWidth()
                         .heightIn(min = maxHeight)
                         .verticalScroll(rememberScrollState())
-                        .then(if (showBottomCta) Modifier else Modifier.navigationBarsPadding())
+                        .then(if (skipAction != null) Modifier else Modifier.navigationBarsPadding())
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -442,73 +402,37 @@ fun ProfileSetupScreen(
                 }
             }
 
-            if (showBottomCta) {
-                val hasProfile = activeProfile.isConfigured
-                if (!hasProfile && isOnboarding && onSkip != null) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+            if (skipAction != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                            .heightIn(min = 44.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = skipAction)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onSkip)
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = "Skip for now",
-                                color = colors.primary,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = GeistFamily,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = NavBeamIcons.ChevronRight,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            // Frosted glass CTA bar: semi-transparent surface over the gradient
-                            .background(colors.surf1.copy(alpha = if (colors.isDark) 0.72f else 0.88f))
-                            .navigationBarsPadding(),
-                    ) {
-                        NavBeamDivider()
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            val ctaLabel = when {
-                                !hasProfile -> "Upload a Profile to Continue"
-                                !isOnboarding -> "Done"
-                                allPermissionsGranted -> "Continue to NavBeam"
-                                else -> "Continue & Grant Permissions"
-                            }
-                            NavBeamButton(
-                                label = ctaLabel,
-                                onClick = ::handleContinue,
-                                enabled = hasProfile,
-                                variant = if (hasProfile) BtnVariant.Primary else BtnVariant.Secondary,
-                                size = BtnSize.Lg,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .alpha(if (hasProfile) 1f else 0.55f),
-                            )
-                        }
+                        Text(
+                            text = "Skip for now",
+                            color = colors.primary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = GeistFamily,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = NavBeamIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(17.dp),
+                        )
                     }
                 }
             }
@@ -556,7 +480,7 @@ fun ProfileSetupScreen(
                 profileSetupViewModel.activatePendingProfile(
                     hasActiveConnection = hasActiveConnection,
                     onDisconnect = { dashViewModel.disconnect() },
-                    markOnboarded = false,
+                    markOnboarded = isOnboarding,
                 )
             },
             onDismiss = { profileSetupViewModel.dismissPendingVerification() },
