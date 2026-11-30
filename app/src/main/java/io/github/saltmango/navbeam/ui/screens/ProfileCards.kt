@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,57 +33,68 @@ import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 
 @Composable
-fun EmptyProfileHeroCard() {
+fun EmptyProfileHeroCard(
+    modifier: Modifier = Modifier,
+) {
     val colors = NavBeamTheme.colors
-    val shape = NavBeamTheme.shapes.card
+
+    val glassShape = RoundedCornerShape(22.dp)
+    val glassBg = if (colors.isDark) Color(0xA611202E) else Color(0xCCFFFFFF)
+    val borderTop = if (colors.isDark) colors.primary.copy(alpha = 0.38f) else Color.White
+    val borderBottom = if (colors.isDark) colors.primary.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.18f)
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(colors.surf1)
-            .border(1.dp, colors.alert.copy(alpha = 0.4f), shape)
-            .padding(20.dp),
+            .clip(glassShape)
+            .background(glassBg)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(borderTop, borderBottom)),
+                shape = glassShape,
+            )
+            .padding(16.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(colors.primaryTint)
+                .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.alertTint)
-                    .border(1.dp, colors.alert.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
-            ) {
-                Icon(
-                    imageVector = NavBeamIcons.MissingFile,
-                    contentDescription = null,
-                    tint = colors.alert,
-                    modifier = Modifier.size(21.dp),
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "No Display Profile",
-                    color = colors.textHi,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = GeistFamily,
-                )
-                Text(
-                    text = "Add a config file to get started",
-                    color = colors.textMid,
-                    fontSize = 14.sp,
-                    fontFamily = GeistFamily,
-                )
-            }
+            Icon(
+                imageVector = NavBeamIcons.Motor,
+                contentDescription = "Add Display Profile",
+                tint = colors.primary,
+                modifier = Modifier.size(22.dp),
+            )
         }
-        Spacer(Modifier.width(8.dp))
-        NavBeamChip(label = "NOT SET", tone = ChipTone.Alert, dot = true)
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Add Your Display Profile",
+                color = colors.textHi,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = GeistFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Import a config below to pair your motorcycle dash",
+                color = colors.textMid,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+                fontFamily = GeistFamily,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
     }
 }
 
