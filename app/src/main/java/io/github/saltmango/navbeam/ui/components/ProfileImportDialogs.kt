@@ -3,13 +3,17 @@ package io.github.saltmango.navbeam.ui.components
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -31,16 +35,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
@@ -251,6 +260,245 @@ fun LoadProfileModal(
 }
 
 @Composable
+private fun ApplyDialogWindowBlur(
+    blurRadius: Dp = 22.dp,
+    dimAmount: Float = 0.42f,
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val radiusPx = with(density) { blurRadius.roundToPx() }
+    DisposableEffect(view, radiusPx, dimAmount) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+        if (window != null) {
+            window.setDimAmount(dimAmount)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes = window.attributes.apply {
+                    blurBehindRadius = radiusPx
+                }
+            }
+        }
+        onDispose {}
+    }
+}
+
+@Composable
+private fun GlassImportDialogShell(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onDismiss: () -> Unit,
+    closeEnabled: Boolean = true,
+    body: @Composable ColumnScope.() -> Unit,
+    footer: @Composable RowScope.() -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val dialogShape = RoundedCornerShape(26.dp)
+    val cardBg = if (colors.isDark) Color(0xEB11202E) else Color(0xF5FFFFFF)
+    val borderBrush = Brush.verticalGradient(
+        if (colors.isDark) {
+            listOf(colors.primary.copy(alpha = 0.36f), colors.line.copy(alpha = 0.85f))
+        } else {
+            listOf(Color.White, colors.line2)
+        },
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp)
+            .widthIn(max = 420.dp)
+            .heightIn(max = 660.dp)
+            .shadow(
+                elevation = 24.dp,
+                shape = dialogShape,
+                ambientColor = colors.shadow,
+                spotColor = colors.shadow,
+            )
+            .clip(dialogShape)
+            .background(cardBg)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        colors.primary.copy(alpha = if (colors.isDark) 0.12f else 0.06f),
+                        Color.Transparent,
+                    ),
+                    radius = 520f,
+                ),
+            )
+            .border(1.dp, borderBrush, dialogShape),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 16.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(colors.primaryTint)
+                    .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+
+            Spacer(Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = colors.textHi,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = GeistFamily,
+                    letterSpacing = (-0.3).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    color = colors.textMid,
+                    fontSize = 12.5.sp,
+                    fontFamily = GeistFamily,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.surf2)
+                    .border(1.dp, colors.line, CircleShape)
+                    .clickable(enabled = closeEnabled, onClick = onDismiss),
+            ) {
+                Icon(
+                    imageVector = NavBeamIcons.X,
+                    contentDescription = "Close",
+                    tint = if (closeEnabled) colors.textMid else colors.textLo,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
+        NavBeamDivider()
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            content = body,
+        )
+
+        NavBeamDivider()
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            content = footer,
+        )
+    }
+}
+
+@Composable
+private fun ModalFieldLabelRow(
+    label: String,
+    enabled: Boolean = true,
+    onPasteFromClipboard: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = label,
+            color = colors.textLo,
+            fontSize = 10.5.sp,
+            fontFamily = GeistMonoFamily,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.primaryTint)
+                .border(1.dp, colors.primary.copy(alpha = 0.24f), RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onPasteFromClipboard)
+                .padding(horizontal = 9.dp, vertical = 5.dp),
+        ) {
+            Icon(
+                imageVector = NavBeamIcons.Paste,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = "From Clipboard",
+                color = colors.primary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = GeistFamily,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModalErrorBanner(message: String) {
+    val colors = NavBeamTheme.colors
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.alertTint)
+            .border(1.dp, colors.alert.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Icon(
+            imageVector = NavBeamIcons.ErrorOutline,
+            contentDescription = null,
+            tint = colors.alert,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(16.dp),
+        )
+        Text(
+            text = message,
+            color = colors.alert,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontFamily = GeistFamily,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
 fun PasteProfileJsonDialog(
     pastedJson: String,
     pasteError: String?,
@@ -260,89 +508,101 @@ fun PasteProfileJsonDialog(
     onDismiss: () -> Unit,
     confirmLabel: String = "Validate",
 ) {
-    val colors = NavBeamTheme.colors
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.surf1,
-        title = {
-            Text(
-                text = "Paste Profile JSON",
-                color = colors.textHi,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = GeistFamily,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        ApplyDialogWindowBlur()
+        PasteProfileJsonDialogCard(
+            pastedJson = pastedJson,
+            pasteError = pasteError,
+            onJsonChange = onJsonChange,
+            onPasteFromClipboard = onPasteFromClipboard,
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+            confirmLabel = confirmLabel,
+        )
+    }
+}
+
+@Composable
+private fun PasteProfileJsonDialogCard(
+    pastedJson: String,
+    pasteError: String?,
+    onJsonChange: (String) -> Unit,
+    onPasteFromClipboard: () -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    confirmLabel: String = "Validate",
+) {
+    val colors = NavBeamTheme.colors
+    val fieldShape = RoundedCornerShape(14.dp)
+
+    GlassImportDialogShell(
+        icon = NavBeamIcons.Paste,
+        title = "Paste Profile JSON",
+        subtitle = "Raw .json or .navbeam configuration",
+        onDismiss = onDismiss,
+        body = {
+            ModalFieldLabelRow(
+                label = "JSON PAYLOAD",
+                onPasteFromClipboard = onPasteFromClipboard,
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+
+            OutlinedTextField(
+                value = pastedJson,
+                onValueChange = onJsonChange,
+                shape = fieldShape,
+                placeholder = {
                     Text(
-                        text = "Paste your profile JSON below:",
+                        "{\n  \"id\": \"my_dash\",\n  ...\n}",
                         color = colors.textLo,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onPasteFromClipboard) {
-                        Text(
-                            "From Clipboard",
-                            color = colors.primary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = pastedJson,
-                    onValueChange = onJsonChange,
-                    placeholder = {
-                        Text(
-                            "{\n  \"id\": \"my_dash\",\n  ...\n}",
-                            color = colors.textLo,
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 11.5.sp,
-                        )
-                    },
-                    textStyle = TextStyle(
-                        color = colors.textHi,
                         fontFamily = GeistMonoFamily,
-                        fontSize = 11.5.sp,
-                    ),
-                    minLines = 6,
-                    maxLines = 10,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.line2,
-                        focusedContainerColor = colors.surf2,
-                        unfocusedContainerColor = colors.surf2,
-                        cursorColor = colors.primary,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (pasteError != null) {
-                    Text(
-                        text = pasteError,
-                        color = colors.alert,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.5.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
                     )
-                }
+                },
+                textStyle = TextStyle(
+                    color = colors.textHi,
+                    fontFamily = GeistMonoFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                ),
+                minLines = 6,
+                maxLines = 9,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.line2,
+                    focusedContainerColor = colors.surf2,
+                    unfocusedContainerColor = colors.surf2,
+                    cursorColor = colors.primary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (pasteError != null) {
+                ModalErrorBanner(message = pasteError)
             }
         },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(confirmLabel, color = colors.primary, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.textMid)
-            }
+        footer = {
+            NavBeamButton(
+                label = "Cancel",
+                onClick = onDismiss,
+                variant = BtnVariant.Ghost,
+                size = BtnSize.Md,
+                modifier = Modifier.weight(1f),
+            )
+            NavBeamButton(
+                label = confirmLabel,
+                onClick = onConfirm,
+                icon = NavBeamIcons.Check,
+                variant = BtnVariant.Primary,
+                size = BtnSize.Md,
+                modifier = Modifier.weight(1.4f),
+            )
         },
     )
 }
@@ -358,75 +618,113 @@ fun ImportProfileUrlDialog(
     onImport: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = NavBeamTheme.colors
-    AlertDialog(
+    Dialog(
         onDismissRequest = { if (!isImporting) onDismiss() },
-        containerColor = colors.surf1,
-        title = {
-            Text(
-                text = "Import Profile from URL",
-                color = colors.textHi,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = GeistFamily,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        ApplyDialogWindowBlur()
+        ImportProfileUrlDialogCard(
+            urlInput = urlInput,
+            previewHost = previewHost,
+            urlError = urlError,
+            isImporting = isImporting,
+            onUrlChange = onUrlChange,
+            onPasteFromClipboard = onPasteFromClipboard,
+            onImport = onImport,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun ImportProfileUrlDialogCard(
+    urlInput: String,
+    previewHost: String?,
+    urlError: String?,
+    isImporting: Boolean,
+    onUrlChange: (String) -> Unit,
+    onPasteFromClipboard: () -> Unit,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val fieldShape = RoundedCornerShape(14.dp)
+
+    GlassImportDialogShell(
+        icon = NavBeamIcons.Link,
+        title = "Import Profile from URL",
+        subtitle = "HTTPS or GitHub link (.json / .navbeam)",
+        onDismiss = onDismiss,
+        closeEnabled = !isImporting,
+        body = {
+            ModalFieldLabelRow(
+                label = "PROFILE URL",
+                enabled = !isImporting,
+                onPasteFromClipboard = onPasteFromClipboard,
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = onUrlChange,
+                enabled = !isImporting,
+                singleLine = true,
+                shape = fieldShape,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                placeholder = {
                     Text(
-                        text = "Paste an HTTPS or GitHub profile link (.json / .navbeam):",
+                        "https://github.com/...",
                         color = colors.textLo,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        enabled = !isImporting,
-                        onClick = onPasteFromClipboard,
-                    ) {
-                        Text(
-                            "From Clipboard",
-                            color = colors.primary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = onUrlChange,
-                    enabled = !isImporting,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    placeholder = {
-                        Text(
-                            "https://github.com/...",
-                            color = colors.textLo,
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 12.sp,
-                        )
-                    },
-                    textStyle = TextStyle(
-                        color = colors.textHi,
                         fontFamily = GeistMonoFamily,
-                        fontSize = 12.sp,
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.line2,
-                        focusedContainerColor = colors.surf2,
-                        unfocusedContainerColor = colors.surf2,
-                        cursorColor = colors.primary,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                        fontSize = 12.5.sp,
+                    )
+                },
+                trailingIcon = if (urlInput.isNotEmpty() && !isImporting) {
+                    {
+                        IconButton(onClick = { onUrlChange("") }) {
+                            Icon(
+                                imageVector = NavBeamIcons.X,
+                                contentDescription = "Clear URL",
+                                tint = colors.textLo,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                } else null,
+                textStyle = TextStyle(
+                    color = colors.textHi,
+                    fontFamily = GeistMonoFamily,
+                    fontSize = 12.5.sp,
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.line2,
+                    focusedContainerColor = colors.surf2,
+                    unfocusedContainerColor = colors.surf2,
+                    cursorColor = colors.primary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
 
-                if (previewHost != null) {
+            if (previewHost != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surf2)
+                        .border(1.dp, colors.line, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Link,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
                     Text(
                         text = "Target host: $previewHost",
                         color = colors.textMid,
@@ -436,56 +734,56 @@ fun ImportProfileUrlDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
 
-                if (isImporting) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(top = 2.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            color = colors.primary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Downloading & validating profile…",
-                            color = colors.textMid,
-                            fontSize = 12.sp,
-                            fontFamily = GeistFamily,
-                        )
-                    }
-                }
-
-                if (urlError != null) {
+            if (isImporting) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.primaryTint)
+                        .border(1.dp, colors.primaryTint2, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        color = colors.primary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Text(
-                        text = urlError,
-                        color = colors.alert,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.5.sp,
+                        text = "Downloading & validating profile…",
+                        color = colors.textHi,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = GeistFamily,
                     )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !isImporting,
-                onClick = onImport,
-            ) {
-                Text(
-                    text = if (isImporting) "Fetching…" else "Import",
-                    color = colors.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
+
+            if (urlError != null) {
+                ModalErrorBanner(message = urlError)
             }
         },
-        dismissButton = {
-            TextButton(
-                enabled = !isImporting,
+        footer = {
+            NavBeamButton(
+                label = "Cancel",
                 onClick = onDismiss,
-            ) {
-                Text("Cancel", color = colors.textMid)
-            }
+                variant = BtnVariant.Ghost,
+                size = BtnSize.Md,
+                enabled = !isImporting,
+                modifier = Modifier.weight(1f),
+            )
+            NavBeamButton(
+                label = if (isImporting) "Fetching…" else "Import",
+                onClick = onImport,
+                icon = if (isImporting) null else NavBeamIcons.Download,
+                variant = BtnVariant.Primary,
+                size = BtnSize.Md,
+                enabled = !isImporting,
+                modifier = Modifier.weight(1.4f),
+            )
         },
     )
 }
@@ -500,6 +798,7 @@ fun VerifyProfileDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        ApplyDialogWindowBlur()
         VerifyProfileDialogCard(
             pending = pending,
             onConfirm = onConfirm,
@@ -939,6 +1238,98 @@ private fun VerifyProfileDialogDarkPreview() {
             VerifyProfileDialogCard(
                 pending = previewPendingProfile(),
                 onConfirm = {},
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun PasteProfileJsonDialogLightPreview() {
+    NavBeamTheme(mode = ThemeMode.Light) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.scrim),
+        ) {
+            PasteProfileJsonDialogCard(
+                pastedJson = "",
+                pasteError = null,
+                onJsonChange = {},
+                onPasteFromClipboard = {},
+                onConfirm = {},
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun PasteProfileJsonDialogDarkPreview() {
+    NavBeamTheme(mode = ThemeMode.Dark) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.scrim),
+        ) {
+            PasteProfileJsonDialogCard(
+                pastedJson = "",
+                pasteError = null,
+                onJsonChange = {},
+                onPasteFromClipboard = {},
+                onConfirm = {},
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun ImportProfileUrlDialogLightPreview() {
+    NavBeamTheme(mode = ThemeMode.Light) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.scrim),
+        ) {
+            ImportProfileUrlDialogCard(
+                urlInput = "",
+                previewHost = null,
+                urlError = null,
+                isImporting = false,
+                onUrlChange = {},
+                onPasteFromClipboard = {},
+                onImport = {},
+                onDismiss = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun ImportProfileUrlDialogDarkPreview() {
+    NavBeamTheme(mode = ThemeMode.Dark) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.scrim),
+        ) {
+            ImportProfileUrlDialogCard(
+                urlInput = "",
+                previewHost = null,
+                urlError = null,
+                isImporting = false,
+                onUrlChange = {},
+                onPasteFromClipboard = {},
+                onImport = {},
                 onDismiss = {},
             )
         }
