@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -120,36 +119,6 @@ fun NoProfileHomeContent(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 24.dp),
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(88.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(88.dp)
-                                .clip(CircleShape)
-                                .background(colors.alertTint)
-                                .border(1.dp, colors.alert.copy(alpha = 0.25f), CircleShape),
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(colors.surf2)
-                                .border(1.5.dp, colors.alert.copy(alpha = 0.45f), CircleShape),
-                        ) {
-                            Icon(
-                                imageVector = NavBeamIcons.MissingFile,
-                                contentDescription = "Missing Display Profile",
-                                tint = colors.alert,
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(18.dp))
-
                     NavBeamChip(label = "NO PROFILE LOADED", tone = ChipTone.Alert, dot = true)
 
                     Spacer(Modifier.height(14.dp))
