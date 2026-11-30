@@ -160,8 +160,6 @@ fun HomeScreen(
         label = "pulse",
     )
 
-    var showApiKeyDialog by remember { mutableStateOf(false) }
-
     val profileUiState by profileSetupViewModel.uiState.collectAsState()
     val openDocumentMimeTypes = remember { arrayOf("*/*") }
     val profileImportLauncher = rememberLauncherForActivityResult(
@@ -340,18 +338,11 @@ fun HomeScreen(
                 }
 
                 val isOsmMissingZones = menuUi.mapProviderMode == MapProviderMode.OSM && menuUi.downloadedZones.isEmpty()
-                val isGoogleMissingKey = menuUi.mapProviderMode.requiresGoogleKey && !menuUi.hasRequiredMapsKey
-                if (isOsmMissingZones || isGoogleMissingKey) {
+                if (isOsmMissingZones) {
                     NavBeamCard(
                         glow = true,
                         padding = 14.dp,
-                        onClick = {
-                            if (isOsmMissingZones) {
-                                onNavigate("offline_maps")
-                            } else {
-                                showApiKeyDialog = true
-                            }
-                        },
+                        onClick = { onNavigate("offline_maps") },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -363,7 +354,7 @@ fun HomeScreen(
                                     .background(colors.alertTint),
                             ) {
                                 Icon(
-                                    imageVector = if (isOsmMissingZones) NavBeamIcons.Download else NavBeamIcons.LocationPin,
+                                    imageVector = NavBeamIcons.Download,
                                     contentDescription = "Map Setup Warning",
                                     tint = colors.alert,
                                     modifier = Modifier.size(18.dp),
@@ -372,21 +363,13 @@ fun HomeScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isOsmMissingZones) {
-                                        "OFFLINE INDIA ZONE REQUIRED"
-                                    } else {
-                                        "${menuUi.mapProviderMode.displayName.uppercase()} KEY REQUIRED"
-                                    },
+                                    text = "OFFLINE INDIA ZONE REQUIRED",
                                     color = colors.alert,
                                     style = NavBeamTheme.typography.badge,
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = if (isOsmMissingZones) {
-                                        "No offline India zone downloaded yet. Tap to download a zone."
-                                    } else {
-                                        "${menuUi.mapProviderMode.displayName} key is missing. Tap to configure."
-                                    },
+                                    text = "No offline India zone downloaded yet. Tap to download a zone.",
                                     color = colors.textHi,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -855,19 +838,6 @@ fun HomeScreen(
                 }
             }
         }
-    }
-
-    if (showApiKeyDialog) {
-        MapProviderKeyDialog(
-            initialMode = menuUi.mapProviderMode,
-            directionsApiKey = menuUi.directionsApiKey,
-            routesApiKey = menuUi.routesApiKey,
-            onSave = { selectedMode, key ->
-                menuViewModel.saveApiKey(selectedMode, key, alsoSelectMode = true)
-                showApiKeyDialog = false
-            },
-            onDismiss = { showApiKeyDialog = false },
-        )
     }
 
     if (!activeProfile.isConfigured && profileUiState.pasteDialogVisible) {
