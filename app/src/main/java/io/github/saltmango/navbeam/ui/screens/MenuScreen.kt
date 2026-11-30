@@ -23,6 +23,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -52,7 +53,6 @@ fun MenuScreen(
     var showCustomConfigDialog by remember { mutableStateOf(false) }
     var showBikeNameDialog by remember { mutableStateOf(false) }
     var editingKeyMode by remember { mutableStateOf<MapProviderMode?>(null) }
-    var showOsmInfoDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
@@ -222,7 +222,7 @@ fun MenuScreen(
                         text = when (uiState.mapProviderMode) {
                             MapProviderMode.DIRECTIONS -> "Google Directions API · Road & two-wheeler routing"
                             MapProviderMode.ROUTES -> "Google Routes API · v2 computeRoutes with traffic"
-                            MapProviderMode.OSM -> "OpenStreetMap · Coming soon (keyless tiles & OSRM routing)"
+                            MapProviderMode.OSM -> "Offline OSM · 6 India Zones (Mapsforge & BRouter, zero API key)"
                         },
                         color = colors.textLo,
                         style = NavBeamTheme.typography.caption,
@@ -274,15 +274,24 @@ fun MenuScreen(
                         )
                     }
                     MapProviderMode.OSM -> {
+                        val zoneCount = uiState.downloadedZones.size
                         NavBeamRow(
-                            icon = NavBeamIcons.Route,
-                            iconTone = IconTone.Neutral,
-                            title = "OpenStreetMap Options",
-                            sub = "Coming soon · Keyless tiles & open routing (no API key required)",
-                            trailingContent = {
-                                NavBeamChip(label = "Soon", tone = ChipTone.Off)
+                            icon = NavBeamIcons.Download,
+                            iconTone = if (zoneCount > 0) IconTone.Primary else IconTone.Alert,
+                            title = "Offline India Zones",
+                            sub = if (zoneCount > 0) {
+                                "$zoneCount of ${IndiaZone.entries.size} zones ready · Tap to manage"
+                            } else {
+                                "No zones downloaded · Tap to download India map zones"
                             },
-                            onClick = { showOsmInfoDialog = true },
+                            trailingContent = {
+                                NavBeamChip(
+                                    label = if (zoneCount > 0) "$zoneCount/${IndiaZone.entries.size}" else "Setup",
+                                    tone = if (zoneCount > 0) ChipTone.Primary else ChipTone.Alert,
+                                    dot = true,
+                                )
+                            },
+                            onClick = { onNavigate("offline_maps") },
                         )
                     }
                 }
@@ -561,16 +570,6 @@ fun MenuScreen(
                 editingKeyMode = null
             },
             onDismiss = { editingKeyMode = null },
-        )
-    }
-
-    if (showOsmInfoDialog) {
-        OsmInfoDialog(
-            onSwitchToDirections = {
-                menuViewModel.setMapProviderMode(MapProviderMode.DIRECTIONS)
-                showOsmInfoDialog = false
-            },
-            onDismiss = { showOsmInfoDialog = false },
         )
     }
 }

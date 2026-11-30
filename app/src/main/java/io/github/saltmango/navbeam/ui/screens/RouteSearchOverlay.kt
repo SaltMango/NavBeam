@@ -37,10 +37,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.nav.data.PlacePrediction
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.NavBeamCard
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
+import io.github.saltmango.navbeam.ui.components.RouteMapProviderChipButton
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
@@ -61,6 +63,8 @@ fun RouteSearchOverlay(
     onRemoveStop: (Int) -> Unit,
     onMoveStop: (Int, Int) -> Unit,
     onFinalizeStopOrder: () -> Unit,
+    mapProviderMode: MapProviderMode,
+    onOpenMapProviderSheet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = NavBeamTheme.colors
@@ -73,17 +77,22 @@ fun RouteSearchOverlay(
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        if (stops.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .clip(CircleShape)
-                    .background(colors.bg1)
-                    .border(1.dp, colors.line3, CircleShape)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
+        Row(
+            verticalAlignment = if (stops.isEmpty()) Alignment.CenterVertically else Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (stops.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                        .clip(CircleShape)
+                        .background(colors.bg1)
+                        .border(1.dp, colors.line3, CircleShape)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
@@ -136,16 +145,16 @@ fun RouteSearchOverlay(
                                 },
                         )
                     }
+                    }
                 }
-            }
-        } else {
-            var draggedIndex by remember { mutableStateOf<Int?>(null) }
-            var dragOffset by remember { mutableStateOf(0f) }
+            } else {
+                var draggedIndex by remember { mutableStateOf<Int?>(null) }
+                var dragOffset by remember { mutableStateOf(0f) }
 
-            NavBeamCard(
-                modifier = Modifier.fillMaxWidth(),
-                padding = 8.dp,
-            ) {
+                NavBeamCard(
+                    modifier = Modifier.weight(1f),
+                    padding = 8.dp,
+                ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     stops.forEachIndexed { index, stop ->
                         val isDragging = draggedIndex == index
@@ -337,6 +346,12 @@ fun RouteSearchOverlay(
                     }
                 }
             }
+            }
+
+            RouteMapProviderChipButton(
+                selectedMode = mapProviderMode,
+                onClick = onOpenMapProviderSheet,
+            )
         }
 
         if (predictions.isNotEmpty() || searchError != null) {

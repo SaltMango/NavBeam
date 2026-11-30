@@ -90,6 +90,7 @@ open class RouteRouter(
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val directionsFetcher: (String, GeoPoint, List<GeoPoint>) -> RouteOutcome = GoogleDirectionsRouter::fetch,
     private val routesFetcher: (String, GeoPoint, List<GeoPoint>) -> RouteOutcome = GoogleRoutesRouter::fetch,
+    private val osmFetcher: ((GeoPoint, List<GeoPoint>) -> RouteOutcome)? = null,
 ) {
     companion object {
         private const val TAG = "RouteRouter"
@@ -140,9 +141,9 @@ open class RouteRouter(
             }
 
             MapProviderMode.OSM -> {
-                RouteOutcome.Failure(
+                osmFetcher?.invoke(from, stops) ?: RouteOutcome.Failure(
                     RouteError.PROVIDER_UNAVAILABLE,
-                    "OpenStreetMap routing is coming soon. Switch to Directions or Routes in Menu.",
+                    "Offline OSM turn-by-turn routing engine is not installed in this build yet. Load a saved offline route or switch to Directions / Routes.",
                 )
             }
         }

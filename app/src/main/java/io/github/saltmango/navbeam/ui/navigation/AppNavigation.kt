@@ -31,10 +31,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.CrashReportDialog
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
@@ -47,6 +49,7 @@ import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.IncomingProfileImportState
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
 import io.github.saltmango.navbeam.viewmodel.NavBeamViewModelFactory
+import io.github.saltmango.navbeam.viewmodel.OfflineZonesViewModel
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
 import io.github.saltmango.navbeam.viewmodel.RidesViewModel
 import io.github.saltmango.navbeam.viewmodel.RoutePrefetchCommand
@@ -60,6 +63,10 @@ sealed class Screen(val route: String) {
     object Dash : Screen("dash")
     object Menu : Screen("menu")
     object Rides : Screen("rides")
+    object OfflineMaps : Screen("offline_maps?zone={zone}") {
+        fun createRoute(zoneId: String? = null): String =
+            if (zoneId.isNullOrBlank()) "offline_maps" else "offline_maps?zone=$zoneId"
+    }
 }
 
 private data class NavTab(val screen: Screen, val icon: ImageVector, val label: String)
@@ -78,6 +85,7 @@ fun AppNavigation(
     ridesViewModel: RidesViewModel = viewModel(factory = NavBeamViewModelFactory),
     profileSetupViewModel: ProfileSetupViewModel = viewModel(factory = NavBeamViewModelFactory),
     menuViewModel: MenuViewModel = viewModel(factory = NavBeamViewModelFactory),
+    offlineZonesViewModel: OfflineZonesViewModel = viewModel(factory = NavBeamViewModelFactory),
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -289,6 +297,7 @@ fun AppNavigation(
                                     "rides" -> navController.navigate(Screen.Rides.route)
                                     "menu" -> navigateTab(Screen.Menu.route)
                                     "profile_setup" -> navController.navigate(Screen.ProfileSetup.route)
+                                    "offline_maps" -> navController.navigate(Screen.OfflineMaps.createRoute())
                                 }
                             },
                         )
@@ -301,6 +310,9 @@ fun AppNavigation(
                             appViewModel = appViewModel,
                             menuViewModel = menuViewModel,
                             profileSetupViewModel = profileSetupViewModel,
+                            onOpenOfflineZones = { zone ->
+                                navController.navigate(Screen.OfflineMaps.createRoute(zone?.id))
+                            },
                             onSentToDash = { destName ->
                                 dashViewModel.setDestination(
                                     name = destName,
@@ -342,6 +354,7 @@ fun AppNavigation(
                                     "rides" -> navController.navigate(Screen.Rides.route)
                                     "dash" -> navigateTab(Screen.Dash.route)
                                     "profile_setup" -> navController.navigate(Screen.ProfileSetup.route)
+                                    "offline_maps" -> navController.navigate(Screen.OfflineMaps.createRoute())
                                 }
                             },
                         )
@@ -350,6 +363,23 @@ fun AppNavigation(
                     composable(Screen.Rides.route) {
                         RidesScreen(
                             ridesViewModel = ridesViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(
+                        route = Screen.OfflineMaps.route,
+                        arguments = listOf(
+                            navArgument("zone") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            },
+                        ),
+                    ) { entry ->
+                        OfflineZonesScreen(
+                            viewModel = offlineZonesViewModel,
+                            highlightedZoneId = entry.arguments?.getString("zone"),
                             onBack = { navController.popBackStack() },
                         )
                     }

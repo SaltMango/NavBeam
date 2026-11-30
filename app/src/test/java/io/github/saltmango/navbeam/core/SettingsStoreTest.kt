@@ -43,7 +43,7 @@ class SettingsStoreTest {
         assertTrue(MapProviderMode.ROUTES.isAvailable)
 
         assertFalse(MapProviderMode.OSM.requiresGoogleKey)
-        assertFalse(MapProviderMode.OSM.isAvailable)
+        assertTrue(MapProviderMode.OSM.isAvailable)
     }
 
     @Test

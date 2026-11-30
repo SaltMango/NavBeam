@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.ui
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Wifi
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LocalGasStation
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Navigation
@@ -73,6 +75,7 @@ object NavBeamIcons {
     val Gear          = Icons.Outlined.Settings
     val Bt            = Icons.Outlined.Bluetooth
     val Wifi          = Icons.Outlined.Wifi
+    val ArrowForward  = Icons.AutoMirrored.Outlined.ArrowForward
     val ChevronRight  = Icons.Outlined.ChevronRight
     val ChevronLeft   = Icons.Outlined.ChevronLeft
     val ChevronDown   = Icons.Outlined.ExpandMore
@@ -106,6 +109,7 @@ object NavBeamIcons {
     val Flag          = Icons.Outlined.Flag
     val Clock         = Icons.Outlined.Schedule
     val Road          = Icons.Outlined.Straighten
+    val Map           = Icons.Outlined.Map
     val Target        = Icons.Outlined.GpsFixed
     val Thermo        = Icons.Outlined.Thermostat
     val Edit          = Icons.Outlined.Edit

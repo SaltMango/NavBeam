@@ -7,6 +7,7 @@ import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,7 @@ data class MenuUiState(
     val diagSummary: DiagLogStore.DiagSummary = DiagLogStore.DiagSummary(0, 0, 0, 0L),
     val exportingDiag: Boolean = false,
     val appVersion: String = "0",
+    val downloadedZones: Set<IndiaZone> = emptySet(),
 )
 
 sealed interface MenuEvent {
@@ -96,6 +98,7 @@ class MenuViewModel(
     private val diagnostics: MenuDiagnosticsPort,
     val activeProfile: StateFlow<DashProfile>,
     private val dispatchers: AppDispatchers = AppDispatchers,
+    private val downloadedZonesFlow: StateFlow<Set<IndiaZone>> = MutableStateFlow(emptySet()),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(readInitialState())
@@ -108,6 +111,11 @@ class MenuViewModel(
         viewModelScope.launch(dispatchers.main) {
             settings.voiceMode.collect { vm ->
                 _uiState.update { it.copy(voiceMode = vm) }
+            }
+        }
+        viewModelScope.launch(dispatchers.main) {
+            downloadedZonesFlow.collect { zones ->
+                _uiState.update { it.copy(downloadedZones = zones) }
             }
         }
     }
@@ -134,6 +142,7 @@ class MenuViewModel(
             voiceMode = settings.voiceMode.value,
             mediaAccessGranted = settings.isMediaAccessGranted(),
             appVersion = settings.appVersionName(),
+            downloadedZones = downloadedZonesFlow.value,
         )
     }
 

@@ -32,7 +32,7 @@ enum class MapProviderMode(
         displayName = "OpenStreetMap",
         shortName = "OSM",
         requiresGoogleKey = false,
-        isAvailable = false,
+        isAvailable = true,
     );
 
     companion object {

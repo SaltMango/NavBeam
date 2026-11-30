@@ -6,6 +6,7 @@ import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.nav.data.NavigationRepository
 import io.github.saltmango.navbeam.nav.data.PlacePrediction
@@ -13,6 +14,10 @@ import io.github.saltmango.navbeam.nav.data.PlacesSearchResult
 import io.github.saltmango.navbeam.nav.data.PlacesSearchService
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedRoute
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
+import io.github.saltmango.navbeam.nav.offline.ZoneCoverageValidator
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteJsonCodec
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
@@ -20,12 +25,14 @@ import io.github.saltmango.navbeam.nav.routing.RouteRouter
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.nav.routing.SharedLocationParser
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -48,6 +55,8 @@ data class RouteState(
     val durationText: String? = null,
     val etaText: String? = null,
     val trafficDelaySeconds: Double = 0.0,
+    val downloadedZones: Set<IndiaZone> = emptySet(),
+    val zoneCoverageIssue: ZoneCoverageResult.Issue? = null,
 ) {
     val destination: SharedLocation?
         get() = stops.lastOrNull { it.location != null }?.location
@@ -72,12 +81,16 @@ class RouteViewModel(
     private val lastKnownOriginProvider: () -> GeoPoint?,
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val timeSource: TimeSource = AndroidTimeSource,
+    private val offlineZoneStore: OfflineZoneStore? = null,
+    private val activeMapModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
     private val onEvent: (String, Array<Pair<String, Any?>>) -> Unit = { name, attrs ->
         AppLog.event(name, *attrs)
     },
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(RouteState())
+    private val _state = MutableStateFlow(
+        RouteState(downloadedZones = offlineZoneStore?.downloadedZones?.value ?: emptySet())
+    )
     val state = _state.asStateFlow()
 
     private val _predictions = MutableStateFlow<List<PlacePrediction>>(emptyList())
@@ -104,10 +117,21 @@ class RouteViewModel(
     private val _prefetchCommands = MutableSharedFlow<RoutePrefetchCommand>(extraBufferCapacity = 4)
     val prefetchCommands = _prefetchCommands.asSharedFlow()
 
+    private var routeJob: Job? = null
+
     init {
         reloadSaved()
         loadRecents()
         viewModelScope.launch { repo.revision.collect { reloadSaved() } }
+
+        if (offlineZoneStore != null) {
+            viewModelScope.launch(dispatchers.main) {
+                offlineZoneStore.downloadedZones.collect { zones ->
+                    _state.update { it.copy(downloadedZones = zones) }
+                    evaluateOsmZoneCoverage(recomputeIfCovered = true)
+                }
+            }
+        }
 
         viewModelScope.launch {
             _searchQuery
@@ -203,10 +227,13 @@ class RouteViewModel(
     fun handleSharedText(text: String) {
         val dest = SharedLocationParser.parseSharedText(text)
         if (dest != null) {
-            _state.value = RouteState(
-                stops = listOf(RouteStop(location = dest)),
-                pendingNavigate = true,
-            )
+            _state.update {
+                RouteState(
+                    stops = listOf(RouteStop(location = dest)),
+                    pendingNavigate = true,
+                    downloadedZones = it.downloadedZones,
+                )
+            }
             computeRouteFromCurrentStops()
         } else {
             AppLog.w(TAG, "Could not extract coordinates from shared text (len=${text.length})")
@@ -293,61 +320,169 @@ class RouteViewModel(
         }
     }
 
+    fun onMapProviderModeChanged() {
+        evaluateOsmZoneCoverage(recomputeIfCovered = true)
+    }
+
+    private fun evaluateOsmZoneCoverage(recomputeIfCovered: Boolean) {
+        val current = _state.value
+        if (activeMapModeProvider() != MapProviderMode.OSM) {
+            val existingIssue = current.zoneCoverageIssue
+            if (existingIssue != null) {
+                _state.update {
+                    it.copy(
+                        zoneCoverageIssue = null,
+                        routeError = if (it.routeError == existingIssue.message) null else it.routeError,
+                    )
+                }
+            }
+            if (recomputeIfCovered && existingIssue != null && current.stops.any { it.location != null }) {
+                computeRouteFromCurrentStops()
+            }
+            return
+        }
+
+        val resolvedStops = current.stops.mapNotNull { it.location }
+        val coverage = ZoneCoverageValidator.validate(
+            origin = lastKnownOriginProvider(),
+            stops = resolvedStops.map { it.name to GeoPoint(it.lat, it.lng) },
+            downloadedZones = current.downloadedZones,
+        )
+        when (coverage) {
+            is ZoneCoverageResult.Issue -> {
+                routeJob?.cancel()
+                _state.update {
+                    it.copy(
+                        route = null,
+                        routing = false,
+                        routeError = if (resolvedStops.isNotEmpty()) coverage.message else null,
+                        distanceText = null,
+                        durationText = null,
+                        etaText = null,
+                        trafficDelaySeconds = 0.0,
+                        zoneCoverageIssue = coverage,
+                    )
+                }
+            }
+            is ZoneCoverageResult.Covered -> {
+                val hadIssue = current.zoneCoverageIssue != null
+                _state.update {
+                    it.copy(
+                        zoneCoverageIssue = null,
+                        routeError = if (hadIssue) null else it.routeError,
+                    )
+                }
+                if (recomputeIfCovered && hadIssue && resolvedStops.isNotEmpty()) {
+                    computeRouteFromCurrentStops()
+                }
+            }
+        }
+    }
+
     fun computeRouteFromCurrentStops() {
+        routeJob?.cancel()
         val resolvedStops = _state.value.stops.mapNotNull { it.location }
         if (resolvedStops.isEmpty()) {
-            _state.value = _state.value.copy(
-                route = null,
-                routing = false,
-                routeError = null,
-                distanceText = null,
-                durationText = null,
-                etaText = null,
-                trafficDelaySeconds = 0.0,
-            )
+            val osmIssue = if (activeMapModeProvider() == MapProviderMode.OSM) {
+                ZoneCoverageValidator.validate(
+                    origin = lastKnownOriginProvider(),
+                    stops = emptyList(),
+                    downloadedZones = _state.value.downloadedZones,
+                ) as? ZoneCoverageResult.Issue
+            } else {
+                null
+            }
+            _state.update {
+                it.copy(
+                    route = null,
+                    routing = false,
+                    routeError = null,
+                    distanceText = null,
+                    durationText = null,
+                    etaText = null,
+                    trafficDelaySeconds = 0.0,
+                    zoneCoverageIssue = osmIssue,
+                )
+            }
             return
         }
-
-        _state.value = _state.value.copy(routing = true, routeError = null)
 
         val origin = lastKnownOriginProvider()
+
+        if (activeMapModeProvider() == MapProviderMode.OSM) {
+            val coverage = ZoneCoverageValidator.validate(
+                origin = origin,
+                stops = resolvedStops.map { it.name to GeoPoint(it.lat, it.lng) },
+                downloadedZones = _state.value.downloadedZones,
+            )
+            if (coverage is ZoneCoverageResult.Issue) {
+                _state.update {
+                    it.copy(
+                        route = null,
+                        routing = false,
+                        routeError = coverage.message,
+                        distanceText = null,
+                        durationText = null,
+                        etaText = null,
+                        trafficDelaySeconds = 0.0,
+                        zoneCoverageIssue = coverage,
+                    )
+                }
+                return
+            }
+            _state.update { it.copy(zoneCoverageIssue = null) }
+        } else if (_state.value.zoneCoverageIssue != null) {
+            _state.update { it.copy(zoneCoverageIssue = null) }
+        }
+
+        _state.update { it.copy(routing = true, routeError = null) }
+
         if (origin == null) {
             AppLog.w(TAG, "computeRouteFromCurrentStops: no last-known location — GPS not fixed yet")
-            _state.value = _state.value.copy(
-                routing = false,
-                routeError = "Waiting for GPS fix to calculate route.",
-            )
+            _state.update {
+                it.copy(
+                    routing = false,
+                    routeError = "Waiting for GPS fix to calculate route.",
+                )
+            }
             return
         }
 
-        viewModelScope.launch {
+        val requestedMode = activeMapModeProvider()
+        routeJob = viewModelScope.launch {
             val stopGeoPoints = resolvedStops.map { GeoPoint(it.lat, it.lng) }
-            when (val outcome = routeRouter.routeWithOutcome(origin, stopGeoPoints)) {
+            val outcome = routeRouter.routeWithOutcome(origin, stopGeoPoints, mode = requestedMode)
+            if (activeMapModeProvider() != requestedMode) return@launch
+            when (outcome) {
                 is RouteOutcome.Success -> {
                     val r = outcome.route
                     val lastStop = resolvedStops.last()
                     _recents.value = repo.addRecent(lastStop)
 
-                    _state.value = _state.value.copy(
-                        route = r,
-                        routing = false,
-                        routeError = null,
-                        distanceText = fmtKm(r.totalMeters),
-                        durationText = fmtDuration(r.totalSeconds),
-                        etaText = fmtEta(r.totalSeconds),
-                        trafficDelaySeconds = maxOf(0.0, r.totalSeconds - r.staticSeconds),
-                    )
+                    _state.update {
+                        it.copy(
+                            route = r,
+                            routing = false,
+                            routeError = null,
+                            distanceText = fmtKm(r.totalMeters),
+                            durationText = fmtDuration(r.totalSeconds),
+                            etaText = fmtEta(r.totalSeconds),
+                            trafficDelaySeconds = maxOf(0.0, r.totalSeconds - r.staticSeconds),
+                        )
+                    }
                 }
                 is RouteOutcome.Failure -> {
-                    _state.value = _state.value.copy(
-                        route = null,
-                        routing = false,
-                        routeError = outcome.message,
-                        distanceText = null,
-                        durationText = null,
-                        etaText = null,
-                        trafficDelaySeconds = 0.0,
-                    )
+                    _state.update {
+                        it.copy(
+                            route = null,
+                            routing = false,
+                            routeError = outcome.message,
+                            distanceText = null,
+                            durationText = null,
+                            etaText = null,
+                            trafficDelaySeconds = 0.0,
+                        )
+                    }
                 }
             }
         }
@@ -408,15 +543,47 @@ class RouteViewModel(
 
         val destLocation = SharedLocation(name = destName, lat = destLat, lng = destLng)
 
-        _state.value = RouteState(
-            stops = listOf(RouteStop(location = destLocation)),
-            route = r,
-            routing = false,
-            distanceText = fmtKm(r.totalMeters),
-            durationText = fmtDuration(r.totalSeconds),
-            etaText = fmtEta(r.totalSeconds),
-            trafficDelaySeconds = 0.0,
-        )
+        val savedIssue = if (activeMapModeProvider() == MapProviderMode.OSM) {
+            val originPt = if (isReturn) {
+                GeoPoint(savedRoute.toLat, savedRoute.toLng)
+            } else {
+                GeoPoint(savedRoute.fromLat, savedRoute.fromLng)
+            }
+            ZoneCoverageValidator.validate(
+                origin = originPt,
+                stops = listOf(destName to GeoPoint(destLat, destLng)),
+                downloadedZones = _state.value.downloadedZones,
+            ) as? ZoneCoverageResult.Issue
+        } else {
+            null
+        }
+
+        if (savedIssue != null) {
+            _state.update {
+                RouteState(
+                    stops = listOf(RouteStop(location = destLocation)),
+                    route = null,
+                    routing = false,
+                    routeError = savedIssue.message,
+                    downloadedZones = it.downloadedZones,
+                    zoneCoverageIssue = savedIssue,
+                )
+            }
+            return
+        }
+
+        _state.update {
+            RouteState(
+                stops = listOf(RouteStop(location = destLocation)),
+                route = r,
+                routing = false,
+                distanceText = fmtKm(r.totalMeters),
+                durationText = fmtDuration(r.totalSeconds),
+                etaText = fmtEta(r.totalSeconds),
+                trafficDelaySeconds = 0.0,
+                downloadedZones = it.downloadedZones,
+            )
+        }
 
         _prefetchCommands.tryEmit(
             RoutePrefetchCommand.SetDestinationAndPrefetch(
@@ -443,8 +610,11 @@ class RouteViewModel(
     }
 
     fun clear() {
-        _state.value = RouteState()
+        routeJob?.cancel()
+        val currentZones = _state.value.downloadedZones
+        _state.value = RouteState(downloadedZones = currentZones)
         _activeStopIndex.value = null
+        evaluateOsmZoneCoverage(recomputeIfCovered = false)
     }
 
     private fun fmtKm(m: Double) = "%.0f km".format(m / 1000.0)

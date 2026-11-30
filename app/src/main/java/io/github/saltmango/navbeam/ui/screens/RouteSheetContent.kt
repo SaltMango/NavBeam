@@ -28,9 +28,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.render.PrefetchProgress
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedRoute
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -50,7 +52,9 @@ fun ColumnScope.RouteSheetContent(
     savedRoutes: List<SavedRoute>,
     prefetchProgress: PrefetchProgress,
     voiceMode: VoiceMode,
+    mapProviderMode: MapProviderMode,
     sending: Boolean,
+    onOpenOfflineZones: (IndiaZone?) -> Unit,
     onOpenQuickSettings: () -> Unit,
     onClearDestination: () -> Unit,
     onSelectRecent: (SharedLocation) -> Unit,
@@ -144,6 +148,14 @@ fun ColumnScope.RouteSheetContent(
             .padding(bottom = 8.dp),
     ) {
         Spacer(Modifier.height(12.dp))
+
+        if (mapProviderMode == MapProviderMode.OSM && routeState.zoneCoverageIssue != null) {
+            OsmZoneCoverageBanner(
+                issue = routeState.zoneCoverageIssue,
+                onOpenOfflineZones = onOpenOfflineZones,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
 
         if (dest == null) {
             Column(
@@ -405,7 +417,8 @@ fun ColumnScope.RouteSheetContent(
                 )
             }
 
-            if (!routing && !routeState.routeError.isNullOrBlank()) {
+            val isZoneBlocked = mapProviderMode == MapProviderMode.OSM && routeState.zoneCoverageIssue != null
+            if (!routing && !routeState.routeError.isNullOrBlank() && !isZoneBlocked) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -499,6 +512,7 @@ fun ColumnScope.RouteSheetContent(
                 icon = NavBeamIcons.Save,
                 variant = BtnVariant.Secondary,
                 size = BtnSize.Lg,
+                enabled = routeState.route != null && !routeState.routing && !isZoneBlocked,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -544,6 +558,7 @@ fun ColumnScope.RouteSheetContent(
     if (dest != null) {
         val savedItem = savedList.find { it.lat == dest.lat && it.lng == dest.lng }
         val isSaved = savedItem != null
+        val isZoneBlocked = mapProviderMode == MapProviderMode.OSM && routeState.zoneCoverageIssue != null
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -554,6 +569,7 @@ fun ColumnScope.RouteSheetContent(
             NavBeamButton(
                 label = when {
                     sending -> "Starting..."
+                    isZoneBlocked -> "Zone Required"
                     routeState.routing -> "Routing..."
                     else -> "Start Navigation"
                 },
@@ -561,7 +577,7 @@ fun ColumnScope.RouteSheetContent(
                 icon = if (sending) NavBeamIcons.Check else NavBeamIcons.Navi,
                 variant = if (sending) BtnVariant.Secondary else BtnVariant.Primary,
                 size = BtnSize.Lg,
-                enabled = !sending,
+                enabled = !sending && !isZoneBlocked,
                 modifier = Modifier.weight(1f),
             )
             NavBeamIconButton(

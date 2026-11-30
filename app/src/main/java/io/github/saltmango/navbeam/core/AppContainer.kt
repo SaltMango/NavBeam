@@ -46,6 +46,8 @@ import io.github.saltmango.navbeam.nav.data.SqliteSavedRouteStore
 import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
 import io.github.saltmango.navbeam.nav.engine.NavigationEngine
 import io.github.saltmango.navbeam.nav.location.LocationTracker
+import io.github.saltmango.navbeam.nav.offline.AndroidOfflineZoneManager
+import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.routing.RouteRouter
 import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
@@ -124,6 +126,16 @@ class AppContainer(context: Context) {
 
     val locationTracker: LocationTracker by lazy {
         LocationTracker(appContext, applicationScope)
+    }
+
+    val offlineZoneStore: OfflineZoneStore by lazy {
+        AndroidOfflineZoneManager(
+            context = appContext,
+            scope = applicationScope,
+            dispatchers = appDispatchers,
+            timeSource = timeSource,
+            appVersion = GitHubReleaseClient.currentVersionName(appContext),
+        )
     }
 
     val voiceManager: VoiceManager by lazy { VoiceManager.get(appContext) }

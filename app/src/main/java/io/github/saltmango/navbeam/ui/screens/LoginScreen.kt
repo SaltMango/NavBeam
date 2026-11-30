@@ -1,8 +1,10 @@
 package io.github.saltmango.navbeam.ui.screens
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -183,13 +184,7 @@ private fun CompactThemeSelector(
 }
 
 /**
- * Rider-focused ignition / starter button.
- * Styled after motorcycle cockpit controls and digital dash start triggers:
- * - Rich Mountain Dusk cockpit gradient with crisp specular top rim
- * - Motorcycle dial badge with two-wheeler icon
- * - Monospace cockpit typography
- * - Dynamic throttle speed chevrons & diagonal hash marks
- * - Mechanical spring press compression & tactile haptic feedback
+ * Primary oval pill CTA for the welcome screen.
  */
 @Composable
 fun RiderGetStartedButton(
@@ -202,149 +197,80 @@ fun RiderGetStartedButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.965f else 1f,
+        targetValue = if (isPressed) 0.975f else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow,
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
         ),
         label = "rider-button-scale",
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "throttle-chevrons")
-    val chevronOffset by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "chevron-offset",
-    )
-
-    val shape = NavBeamTheme.shapes.button
-    val gradientStops = if (colors.isDark) {
-        listOf(
-            colors.surf2,
-            colors.surf3,
-            colors.surf2,
-        )
+    val shape = CircleShape
+    val surfaceGradient = if (colors.isDark) {
+        listOf(colors.primary, colors.primaryDeep)
     } else {
-        listOf(
-            colors.primaryDeep,
-            colors.primary,
-            colors.primaryBright,
-        )
+        listOf(colors.primaryBright, colors.primary)
     }
-    val contentColor = if (colors.isDark) colors.textHi else colors.onPrimary
-    val accentColor = if (colors.isDark) colors.primary else colors.onPrimary
-    val borderHighlight = if (colors.isDark) colors.primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.40f)
-    val borderEdge = if (colors.isDark) colors.primary.copy(alpha = 0.25f) else colors.primaryDeep.copy(alpha = 0.50f)
+    val rimHighlight = if (colors.isDark) {
+        Color.White.copy(alpha = 0.40f)
+    } else {
+        Color.White.copy(alpha = 0.22f)
+    }
 
     Box(
         modifier = modifier
+            .widthIn(max = 300.dp)
             .fillMaxWidth()
-            .height(58.dp)
+            .height(54.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .shadow(
-                elevation = 12.dp,
+                elevation = if (isPressed) 4.dp else 10.dp,
                 shape = shape,
                 ambientColor = colors.primaryGlow,
                 spotColor = colors.primaryGlow,
             )
             .clip(shape)
-            .background(Brush.horizontalGradient(gradientStops))
+            .background(Brush.verticalGradient(surfaceGradient))
             .border(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
-                    listOf(
-                        borderHighlight,
-                        borderEdge,
-                        borderHighlight,
-                    ),
+                    listOf(rimHighlight, Color.Transparent),
                 ),
                 shape = shape,
             )
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = LocalIndication.current,
             ) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
             }
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize().clip(shape)) {
-            val strokeWidth = 1.5.dp.toPx()
-            val streakColor = contentColor.copy(alpha = 0.1f)
-            val width = size.width
-            val height = size.height
-            for (i in 0..3) {
-                val startX = width - (i * 12.dp.toPx()) - 36.dp.toPx()
-                drawLine(
-                    color = streakColor,
-                    start = Offset(startX, 0f),
-                    end = Offset(startX - 16.dp.toPx(), height),
-                    strokeWidth = strokeWidth,
-                )
-            }
-        }
-
         Row(
-            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (colors.isDark) colors.primaryTint else contentColor.copy(alpha = 0.14f))
-                    .border(1.dp, if (colors.isDark) colors.primaryTint2 else contentColor.copy(alpha = 0.24f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = NavBeamIcons.Motor,
-                    contentDescription = "Motorcycle Icon",
-                    tint = accentColor,
-                    modifier = Modifier.size(23.dp),
-                )
-            }
-
             Text(
-                text = "GET STARTED",
-                color = contentColor,
-                fontFamily = GeistMonoFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.5.sp,
-                letterSpacing = 1.2.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f),
+                text = "Get Started",
+                color = colors.onPrimary,
+                fontFamily = GeistFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                letterSpacing = 0.2.sp,
+                maxLines = 1,
             )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier
-                    .width(40.dp)
-                    .offset(x = chevronOffset.dp),
-            ) {
-                Icon(
-                    imageVector = NavBeamIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = accentColor.copy(alpha = 0.45f),
-                    modifier = Modifier.size(19.dp),
-                )
-                Icon(
-                    imageVector = NavBeamIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = accentColor.copy(alpha = 0.95f),
-                    modifier = Modifier.size(19.dp),
-                )
-            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = NavBeamIcons.ArrowForward,
+                contentDescription = null,
+                tint = colors.onPrimary,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

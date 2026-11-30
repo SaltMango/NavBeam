@@ -79,6 +79,8 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
             },
             dispatchers = container.appDispatchers,
             timeSource = container.timeSource,
+            offlineZoneStore = container.offlineZoneStore,
+            activeMapModeProvider = { container.menuSettingsPort.getMapProviderMode() },
         )
     }
     initializer {
@@ -109,6 +111,15 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
             settings = container.menuSettingsPort,
             diagnostics = container.menuDiagnosticsPort,
             activeProfile = container.profileStorePort.activeProfile,
+            dispatchers = container.appDispatchers,
+            downloadedZonesFlow = container.offlineZoneStore.downloadedZones,
+        )
+    }
+    initializer {
+        val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
+        val container = app.container
+        OfflineZonesViewModel(
+            zoneStore = container.offlineZoneStore,
             dispatchers = container.appDispatchers,
         )
     }

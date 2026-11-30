@@ -171,4 +171,27 @@ class MenuViewModelTest {
         vm.cycleVoiceMode()
         assertEquals(VoiceMode.TONE, vm.uiState.value.voiceMode)
     }
+
+    @Test
+    fun `downloadedZonesFlow updates menu ui state for osm zone readiness`() = runTest {
+        val settings = FakeSettingsPort()
+        val zonesFlow = MutableStateFlow(emptySet<io.github.saltmango.navbeam.nav.offline.IndiaZone>())
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+            downloadedZonesFlow = zonesFlow,
+        )
+
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.downloadedZones.isEmpty())
+
+        zonesFlow.value = setOf(io.github.saltmango.navbeam.nav.offline.IndiaZone.SOUTHERN)
+        advanceUntilIdle()
+        assertEquals(
+            setOf(io.github.saltmango.navbeam.nav.offline.IndiaZone.SOUTHERN),
+            vm.uiState.value.downloadedZones,
+        )
+    }
 }

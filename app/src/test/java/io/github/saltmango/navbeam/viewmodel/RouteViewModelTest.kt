@@ -13,6 +13,10 @@ import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedPlaceStore
 import io.github.saltmango.navbeam.nav.data.SavedRoute
 import io.github.saltmango.navbeam.nav.data.SavedRouteStore
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
+import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.Route
@@ -20,9 +24,13 @@ import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouteRouter
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
@@ -41,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RouteViewModelTest {
@@ -125,6 +134,28 @@ class RouteViewModelTest {
         cumulative = doubleArrayOf(0.0, 35_000.0),
     )
 
+    private class FakeZoneStore(
+        initialZones: Set<IndiaZone> = emptySet(),
+    ) : OfflineZoneStore {
+        private val _zonesState = MutableStateFlow(emptyMap<IndiaZone, ZoneDownloadState>())
+        override val zonesState: StateFlow<Map<IndiaZone, ZoneDownloadState>> = _zonesState.asStateFlow()
+        private val _downloadedZones = MutableStateFlow(initialZones)
+        override val downloadedZones: StateFlow<Set<IndiaZone>> = _downloadedZones.asStateFlow()
+
+        fun setDownloadedZones(zones: Set<IndiaZone>) {
+            _downloadedZones.value = zones
+        }
+
+        override fun downloadZone(zone: IndiaZone) = Unit
+        override fun cancelDownload(zone: IndiaZone) = Unit
+        override fun deleteZone(zone: IndiaZone) = Unit
+        override suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?): Result<String> =
+            Result.success("ok")
+        override fun mapFileFor(zone: IndiaZone): File? = null
+        override fun poiFileFor(zone: IndiaZone): File? = null
+        override fun segmentsDirFor(zone: IndiaZone): File? = null
+    }
+
     private fun createVm(
         origin: GeoPoint? = GeoPoint(12.9716, 77.5946),
         routeHandler: (GeoPoint, List<GeoPoint>) -> RouteOutcome = { from, stops ->
@@ -134,6 +165,8 @@ class RouteViewModelTest {
         routeStore: FakeRouteStore = FakeRouteStore(),
         recentStore: FakeRecentStore = FakeRecentStore(),
         placesService: FakePlacesSearchService = FakePlacesSearchService(),
+        offlineZoneStore: OfflineZoneStore? = null,
+        activeMapModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
     ): RouteViewModel {
         val dispatchers = testDispatchers(mainRule.dispatcher)
         var sidCounter = 0
@@ -145,7 +178,7 @@ class RouteViewModelTest {
             sidGenerator = { "sid-${++sidCounter}" },
         )
         val router = RouteRouter(
-            activeModeProvider = { MapProviderMode.DIRECTIONS },
+            activeModeProvider = activeMapModeProvider,
             apiKeyProvider = { "test-key" },
             dispatchers = dispatchers,
             directionsFetcher = { _, from, stops -> routeHandler(from, stops) },
@@ -161,6 +194,8 @@ class RouteViewModelTest {
             lastKnownOriginProvider = { origin },
             dispatchers = dispatchers,
             timeSource = timeSource,
+            offlineZoneStore = offlineZoneStore,
+            activeMapModeProvider = activeMapModeProvider,
             onEvent = { _, _ -> },
         )
     }
@@ -257,5 +292,97 @@ class RouteViewModelTest {
             assertEquals(12.9716, loaded.lat, 1e-4)
 
             collector.cancel()
+        }
+
+    @Test
+    fun osmMode_blocksMissingAndCrossZoneDestinationsAndClearsWhenSwitchingToDirections() =
+        runTest(mainRule.dispatcher) {
+            var currentMode = MapProviderMode.OSM
+            val zoneStore = FakeZoneStore(initialZones = emptySet())
+            val vm = createVm(
+                origin = GeoPoint(11.8745, 75.3704), // Kannur (Southern Zone)
+                offlineZoneStore = zoneStore,
+                activeMapModeProvider = { currentMode },
+            )
+            advanceUntilIdle()
+
+            // Selecting destination with no zone downloaded is rejected cleanly
+            vm.computeRoute(9.9312, 76.2673, "Kochi")
+            advanceUntilIdle()
+            assertNull(vm.state.value.route)
+            assertTrue(vm.state.value.zoneCoverageIssue is ZoneCoverageResult.Issue.NoZonesDownloaded)
+
+            // Download Southern Zone, then attempt cross-zone Kannur -> Delhi (with Northern also downloaded)
+            zoneStore.setDownloadedZones(setOf(IndiaZone.SOUTHERN, IndiaZone.NORTHERN))
+            advanceUntilIdle()
+            assertNull(vm.state.value.zoneCoverageIssue)
+
+            vm.computeRoute(28.6139, 77.2090, "Delhi")
+            advanceUntilIdle()
+            assertNull(vm.state.value.route)
+            assertTrue(vm.state.value.zoneCoverageIssue is ZoneCoverageResult.Issue.CrossZoneNotSupported)
+
+            // Switching to Google Directions clears the OSM coverage issue and routes normally
+            currentMode = MapProviderMode.DIRECTIONS
+            vm.onMapProviderModeChanged()
+            advanceUntilIdle()
+            assertNull(vm.state.value.zoneCoverageIssue)
+            assertNotNull(vm.state.value.route)
+        }
+
+    @Test
+    fun switchingToOsmWhileGoogleRouteIsInFlightCancelsStaleRouteResult() =
+        runTest(mainRule.dispatcher) {
+            var currentMode = MapProviderMode.DIRECTIONS
+            val zoneStore = FakeZoneStore(initialZones = emptySet())
+            val dispatchers = testDispatchers(mainRule.dispatcher)
+            val pendingRoute = CompletableDeferred<RouteOutcome>()
+            val suspendingRouter = object : RouteRouter(
+                activeModeProvider = { currentMode },
+                apiKeyProvider = { "test-key" },
+                dispatchers = dispatchers,
+            ) {
+                override suspend fun routeWithOutcome(
+                    from: GeoPoint,
+                    stops: List<GeoPoint>,
+                    mode: MapProviderMode,
+                    dispatcher: CoroutineDispatcher,
+                ): RouteOutcome = pendingRoute.await()
+            }
+            val repo = NavigationRepository(
+                placeStore = FakePlaceStore(),
+                routeStore = FakeRouteStore(),
+                recentStore = FakeRecentStore(),
+                dispatchers = dispatchers,
+                sidGenerator = { "sid-1" },
+            )
+            val vm = RouteViewModel(
+                repo = repo,
+                placesSearchService = FakePlacesSearchService(),
+                routeRouter = suspendingRouter,
+                lastKnownOriginProvider = { GeoPoint(11.8745, 75.3704) },
+                dispatchers = dispatchers,
+                timeSource = object : TimeSource {
+                    override fun wallTimeMs(): Long = 1_700_000_000_000L
+                    override fun monotonicNanos(): Long = 1_000_000L
+                },
+                offlineZoneStore = zoneStore,
+                activeMapModeProvider = { currentMode },
+                onEvent = { _, _ -> },
+            )
+            advanceUntilIdle()
+
+            // Start in-flight Google route, then switch to OSM before it completes
+            vm.computeRoute(9.9312, 76.2673, "Kochi")
+            currentMode = MapProviderMode.OSM
+            vm.onMapProviderModeChanged()
+            pendingRoute.complete(
+                RouteOutcome.Success(sampleRoute(GeoPoint(11.8745, 75.3704), GeoPoint(9.9312, 76.2673)))
+            )
+            advanceUntilIdle()
+
+            assertNull(vm.state.value.route)
+            assertFalse(vm.state.value.routing)
+            assertTrue(vm.state.value.zoneCoverageIssue is ZoneCoverageResult.Issue.NoZonesDownloaded)
         }
 }

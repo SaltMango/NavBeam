@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -17,11 +18,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.R
+import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
+import io.github.saltmango.navbeam.viewmodel.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,8 +39,16 @@ fun NavBeamScreenHeader(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = NavBeamTheme.colors
-    Column(modifier = modifier.fillMaxWidth()) {
+    val hasTwoLines = !wordmark && (eyebrow != null && title != null)
+    val barHeight = if (hasTwoLines) 76.dp else TopAppBarDefaults.TopAppBarExpandedHeight
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.bg1),
+    ) {
         TopAppBar(
+            expandedHeight = barHeight,
             windowInsets = TopAppBarDefaults.windowInsets,
             title = {
                 if (wordmark) {
@@ -47,7 +60,7 @@ fun NavBeamScreenHeader(
                             painter = painterResource(id = R.drawable.ic_navbeam_brand),
                             contentDescription = "NavBeam Logo",
                             tint = Color.Unspecified,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                         Text(
                             text = "NavBeam",
@@ -60,15 +73,19 @@ fun NavBeamScreenHeader(
                         )
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.Center) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(vertical = if (hasTwoLines) 8.dp else 0.dp),
+                    ) {
                         if (eyebrow != null) {
                             Text(
                                 text = eyebrow.uppercase(),
-                                color = colors.textLo,
-                                fontSize = 10.sp,
+                                color = if (colors.isDark) colors.primary else colors.textLo,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = GeistMonoFamily,
-                                letterSpacing = 0.8.sp,
+                                letterSpacing = 1.0.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -77,7 +94,11 @@ fun NavBeamScreenHeader(
                             Text(
                                 text = title,
                                 color = colors.textHi,
-                                style = NavBeamTheme.typography.screenTitle,
+                                fontFamily = GeistFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 22.sp,
+                                lineHeight = 28.sp,
+                                letterSpacing = (-0.25).sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -100,6 +121,7 @@ fun NavBeamScreenHeader(
                 if (trailing != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.padding(end = 4.dp),
                         content = trailing,
                     )
@@ -107,11 +129,82 @@ fun NavBeamScreenHeader(
             },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = colors.surf1,
+                scrolledContainerColor = colors.surf1,
                 titleContentColor = colors.textHi,
                 navigationIconContentColor = colors.textHi,
                 actionIconContentColor = colors.textMid,
             ),
         )
-        HorizontalDivider(thickness = 1.dp, color = colors.line)
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = colors.line.copy(alpha = 0.75f),
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun NavBeamHeaderLightPreview() {
+    NavBeamTheme(mode = ThemeMode.Light) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.bg1),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            NavBeamScreenHeader(
+                eyebrow = "Setup",
+                title = "Hardware Profile",
+                trailing = {
+                    IconButton(onClick = {}) {
+                        Icon(NavBeamIcons.Share, contentDescription = null, tint = NavBeamTheme.colors.textMid)
+                    }
+                },
+            )
+            NavBeamScreenHeader(
+                eyebrow = "Telemetry",
+                title = "Ride History",
+                onBack = {},
+            )
+            NavBeamScreenHeader(wordmark = true)
+            NavBeamScreenHeader(
+                title = "Dash View",
+                trailing = {
+                    NavBeamChip("LIVE", ChipTone.Primary, dot = true)
+                    IconButton(onClick = {}) {
+                        Icon(NavBeamIcons.Gear, contentDescription = null, tint = NavBeamTheme.colors.textMid)
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun NavBeamHeaderDarkPreview() {
+    NavBeamTheme(mode = ThemeMode.Dark) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.bg1),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            NavBeamScreenHeader(
+                eyebrow = "Setup",
+                title = "Hardware Profile",
+                trailing = {
+                    IconButton(onClick = {}) {
+                        Icon(NavBeamIcons.Share, contentDescription = null, tint = NavBeamTheme.colors.textMid)
+                    }
+                },
+            )
+            NavBeamScreenHeader(
+                eyebrow = "Telemetry",
+                title = "Ride History",
+                onBack = {},
+            )
+            NavBeamScreenHeader(wordmark = true)
+        }
     }
 }

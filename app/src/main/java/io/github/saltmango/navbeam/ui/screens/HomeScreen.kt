@@ -187,8 +187,10 @@ fun HomeScreen(
             NoProfileHomeContent(
                 mapMode = menuUi.mapProviderMode,
                 hasMapsKey = menuUi.hasRequiredMapsKey,
+                hasDownloadedOsmZone = menuUi.downloadedZones.isNotEmpty(),
                 onSetupProfile = { showLoadProfileModal = true },
                 onOpenApiKeyDialog = { showApiKeyDialog = true },
+                onOpenOfflineZones = { onNavigate("offline_maps") },
                 onOpenExternalUrl = { url ->
                     if (!appViewModel.openExternalUrl(url)) {
                         Toast.makeText(ctx, "No browser app found to open link.", Toast.LENGTH_SHORT).show()
@@ -300,11 +302,19 @@ fun HomeScreen(
                     }
                 }
 
-                if (menuUi.mapProviderMode == MapProviderMode.OSM || !menuUi.hasRequiredMapsKey) {
+                val isOsmMissingZones = menuUi.mapProviderMode == MapProviderMode.OSM && menuUi.downloadedZones.isEmpty()
+                val isGoogleMissingKey = menuUi.mapProviderMode.requiresGoogleKey && !menuUi.hasRequiredMapsKey
+                if (isOsmMissingZones || isGoogleMissingKey) {
                     NavBeamCard(
                         glow = true,
                         padding = 14.dp,
-                        onClick = { showApiKeyDialog = true },
+                        onClick = {
+                            if (isOsmMissingZones) {
+                                onNavigate("offline_maps")
+                            } else {
+                                showApiKeyDialog = true
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -316,8 +326,8 @@ fun HomeScreen(
                                     .background(colors.alertTint),
                             ) {
                                 Icon(
-                                    imageVector = NavBeamIcons.LocationPin,
-                                    contentDescription = "Maps Key Warning",
+                                    imageVector = if (isOsmMissingZones) NavBeamIcons.Download else NavBeamIcons.LocationPin,
+                                    contentDescription = "Map Setup Warning",
                                     tint = colors.alert,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -325,8 +335,8 @@ fun HomeScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = if (menuUi.mapProviderMode == MapProviderMode.OSM) {
-                                        "OPENSTREETMAP COMING SOON"
+                                    text = if (isOsmMissingZones) {
+                                        "OFFLINE INDIA ZONE REQUIRED"
                                     } else {
                                         "${menuUi.mapProviderMode.displayName.uppercase()} KEY REQUIRED"
                                     },
@@ -335,8 +345,8 @@ fun HomeScreen(
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = if (menuUi.mapProviderMode == MapProviderMode.OSM) {
-                                        "OpenStreetMap is not active yet. Tap to switch to Directions or Routes API."
+                                    text = if (isOsmMissingZones) {
+                                        "No offline India zone downloaded yet. Tap to download a zone."
                                     } else {
                                         "${menuUi.mapProviderMode.displayName} key is missing. Tap to configure."
                                     },

@@ -35,8 +35,10 @@ private const val HOME_TEMPLATE_SCHEMA_URL = "https://github.com/SaltMango/NavBe
 fun NoProfileHomeContent(
     mapMode: MapProviderMode,
     hasMapsKey: Boolean,
+    hasDownloadedOsmZone: Boolean = false,
     onSetupProfile: () -> Unit,
     onOpenApiKeyDialog: () -> Unit,
+    onOpenOfflineZones: () -> Unit = {},
     onOpenExternalUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -52,7 +54,9 @@ fun NoProfileHomeContent(
                 .padding(horizontal = 24.dp)
                 .padding(top = 12.dp, bottom = 28.dp),
         ) {
-            if (mapMode == MapProviderMode.OSM || !hasMapsKey) {
+            val isOsmMissingZones = mapMode == MapProviderMode.OSM && !hasDownloadedOsmZone
+            val isGoogleMissingKey = mapMode.requiresGoogleKey && !hasMapsKey
+            if (isOsmMissingZones || isGoogleMissingKey) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -61,18 +65,20 @@ fun NoProfileHomeContent(
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.alertTint)
                         .border(1.dp, colors.alert.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenApiKeyDialog)
+                        .clickable {
+                            if (isOsmMissingZones) onOpenOfflineZones() else onOpenApiKeyDialog()
+                        }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Icon(
-                        imageVector = NavBeamIcons.LocationPin,
-                        contentDescription = "Maps Key Warning",
+                        imageVector = if (isOsmMissingZones) NavBeamIcons.Download else NavBeamIcons.LocationPin,
+                        contentDescription = "Map Setup Warning",
                         tint = colors.alert,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = if (mapMode == MapProviderMode.OSM) {
-                            "OpenStreetMap coming soon · Tap to switch mode"
+                        text = if (isOsmMissingZones) {
+                            "Offline India zone required · Tap to download"
                         } else {
                             "${mapMode.displayName} key missing · Tap to add"
                         },

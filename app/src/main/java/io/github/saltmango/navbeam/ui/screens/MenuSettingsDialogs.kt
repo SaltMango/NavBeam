@@ -353,33 +353,3 @@ fun ApiKeyEditDialog(
         containerColor = colors.surf1,
     )
 }
-
-@Composable
-fun OsmInfoDialog(
-    onSwitchToDirections: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = NavBeamTheme.colors
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("OK", color = colors.primary)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onSwitchToDirections) {
-                Text("Switch to Directions", color = colors.textMid)
-            }
-        },
-        title = { Text("OpenStreetMap (Coming Soon)", color = colors.textHi) },
-        text = {
-            Text(
-                text = "OpenStreetMap mode will support keyless MapLibre basemaps and open OSRM/Valhalla routing without a Google API key. Switch to Directions API or Routes API for active maps and routing today.",
-                color = colors.textLo,
-                fontSize = 12.5.sp,
-            )
-        },
-        containerColor = colors.surf1,
-    )
-}

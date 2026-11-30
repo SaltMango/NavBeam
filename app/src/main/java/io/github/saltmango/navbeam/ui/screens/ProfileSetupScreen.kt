@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -38,6 +39,7 @@ import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.IncomingProfileImportState
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupEvent
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
+import io.github.saltmango.navbeam.viewmodel.ThemeMode
 
 private const val COMMUNITY_GITHUB_URL = "https://github.com/SaltMango/NavBeam"
 private const val TEMPLATE_SCHEMA_URL = "https://github.com/SaltMango/NavBeam/blob/main/DashProfile.json"
@@ -152,22 +154,29 @@ fun ProfileSetupScreen(
             .fillMaxSize()
             .background(colors.bg1),
     ) {
-        NavBeamScreenHeader(
-            eyebrow = if (isOnboarding) "Setup" else "Configuration",
-            title = "Hardware Profile",
-            onBack = onBack,
-            trailing = {
-                if (activeProfile.isConfigured) {
-                    IconButton(onClick = profileSetupViewModel::requestShareActiveProfile) {
-                        Icon(
-                            imageVector = NavBeamIcons.Share,
-                            contentDescription = "Share active profile",
-                            tint = colors.textMid,
-                        )
+        if (isOnboarding) {
+            OnboardingProfileHeader(
+                showShare = activeProfile.isConfigured,
+                onShare = profileSetupViewModel::requestShareActiveProfile,
+            )
+        } else {
+            NavBeamScreenHeader(
+                eyebrow = "Configuration",
+                title = "Hardware Profile",
+                onBack = onBack,
+                trailing = {
+                    if (activeProfile.isConfigured) {
+                        IconButton(onClick = profileSetupViewModel::requestShareActiveProfile) {
+                            Icon(
+                                imageVector = NavBeamIcons.Share,
+                                contentDescription = "Share active profile",
+                                tint = colors.textMid,
+                            )
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -546,5 +555,101 @@ fun ProfileSetupScreen(
             onShareWithPassword = { profileSetupViewModel.shareActiveProfile(redactPassword = false) },
             onDismiss = profileSetupViewModel::dismissSharePasswordDialog,
         )
+    }
+}
+
+@Composable
+private fun OnboardingProfileHeader(
+    showShare: Boolean,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = NavBeamTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.bg1)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            )
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = "SETUP",
+                color = colors.textLo,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = GeistMonoFamily,
+                letterSpacing = 1.2.sp,
+                maxLines = 1,
+            )
+            Text(
+                text = "Hardware Profile",
+                color = colors.textHi,
+                fontFamily = GeistFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 28.sp,
+                lineHeight = 34.sp,
+                letterSpacing = (-0.5).sp,
+                maxLines = 1,
+            )
+        }
+
+        if (showShare) {
+            IconButton(onClick = onShare) {
+                Icon(
+                    imageVector = NavBeamIcons.Share,
+                    contentDescription = "Share active profile",
+                    tint = colors.textMid,
+                )
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun OnboardingProfileHeaderLightPreview() {
+    NavBeamTheme(mode = ThemeMode.Light) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.bg1),
+        ) {
+            OnboardingProfileHeader(showShare = false, onShare = {})
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                EmptyProfileHeroCard()
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun OnboardingProfileHeaderDarkPreview() {
+    NavBeamTheme(mode = ThemeMode.Dark) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.bg1),
+        ) {
+            OnboardingProfileHeader(showShare = true, onShare = {})
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                EmptyProfileHeroCard()
+            }
+        }
     }
 }

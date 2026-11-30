@@ -33,8 +33,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.render.PrefetchProgress
 import io.github.saltmango.navbeam.nav.data.SavedLocation
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -53,6 +55,7 @@ fun RouteScreen(
     appViewModel: AppViewModel,
     menuViewModel: MenuViewModel,
     profileSetupViewModel: ProfileSetupViewModel,
+    onOpenOfflineZones: (IndiaZone?) -> Unit = {},
     onSentToDash: (String) -> Unit,
 ) {
     val colors = NavBeamTheme.colors
@@ -81,6 +84,7 @@ fun RouteScreen(
     var showLoadProfileModal by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SavedLocation?>(null) }
     var showQuickSettings by remember { mutableStateOf(false) }
+    var showMapProviderSheet by remember { mutableStateOf(false) }
 
     val scaffoldState = rememberBottomSheetScaffoldState(
         bottomSheetState = rememberStandardBottomSheetState(
@@ -99,6 +103,7 @@ fun RouteScreen(
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
+        routeViewModel.onMapProviderModeChanged()
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -106,6 +111,7 @@ fun RouteScreen(
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 menuViewModel.refreshState()
+                routeViewModel.onMapProviderModeChanged()
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -190,7 +196,9 @@ fun RouteScreen(
                     savedRoutes = savedRoutes,
                     prefetchProgress = prefetchProgress,
                     voiceMode = menuUi.voiceMode,
+                    mapProviderMode = menuUi.mapProviderMode,
                     sending = sent,
+                    onOpenOfflineZones = onOpenOfflineZones,
                     onOpenQuickSettings = { showQuickSettings = true },
                     onClearDestination = routeViewModel::clear,
                     onSelectRecent = routeViewModel::selectRecent,
@@ -258,15 +266,29 @@ fun RouteScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colors.surf1),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (sent || isRedirecting) {
+                    if (sent || isRedirecting) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colors.surf1),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             CircularProgressIndicator(color = colors.primary)
-                        } else {
+                        }
+                    } else if (menuUi.mapProviderMode == MapProviderMode.OSM) {
+                        OsmOfflineMapPanel(
+                            downloadedZones = routeState.downloadedZones,
+                            zoneCoverageIssue = routeState.zoneCoverageIssue,
+                            onOpenOfflineZones = onOpenOfflineZones,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colors.surf1),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
@@ -280,11 +302,7 @@ fun RouteScreen(
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = if (!menuUi.mapProviderMode.requiresGoogleKey) {
-                                        "OpenStreetMap Coming Soon"
-                                    } else {
-                                        "${menuUi.mapProviderMode.displayName} Key Required"
-                                    },
+                                    text = "${menuUi.mapProviderMode.displayName} Key Required",
                                     color = colors.textHi,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -292,11 +310,7 @@ fun RouteScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = if (!menuUi.mapProviderMode.requiresGoogleKey) {
-                                        "OpenStreetMap basemaps & routing are planned. Switch to Directions or Routes in Menu settings."
-                                    } else {
-                                        "To search routes and view the map, add your ${menuUi.mapProviderMode.displayName} key in Menu settings."
-                                    },
+                                    text = "To search routes and view the map, add your ${menuUi.mapProviderMode.displayName} key in Menu settings.",
                                     color = colors.textLo,
                                     fontSize = 12.sp,
                                     textAlign = TextAlign.Center,
@@ -321,6 +335,8 @@ fun RouteScreen(
                     onRemoveStop = routeViewModel::removeStop,
                     onMoveStop = routeViewModel::moveStop,
                     onFinalizeStopOrder = routeViewModel::finalizeStopOrder,
+                    mapProviderMode = menuUi.mapProviderMode,
+                    onOpenMapProviderSheet = { showMapProviderSheet = true },
                     modifier = Modifier.align(Alignment.TopStart),
                 )
             }
@@ -370,6 +386,18 @@ fun RouteScreen(
                 onRouteLineWidthChange = menuViewModel::setRouteLineWidth,
                 onKeepAwakeChange = menuViewModel::setKeepAwake,
                 onDismiss = { showQuickSettings = false },
+            )
+        }
+
+        if (showMapProviderSheet) {
+            RouteMapProviderBottomSheet(
+                selectedMode = menuUi.mapProviderMode,
+                downloadedZoneCount = routeState.downloadedZones.size,
+                onSelectMode = { mode ->
+                    menuViewModel.setMapProviderMode(mode)
+                    routeViewModel.onMapProviderModeChanged()
+                },
+                onDismiss = { showMapProviderSheet = false },
             )
         }
 
