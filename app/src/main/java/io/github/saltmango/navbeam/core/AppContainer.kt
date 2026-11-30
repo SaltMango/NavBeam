@@ -48,6 +48,8 @@ import io.github.saltmango.navbeam.nav.engine.NavigationEngine
 import io.github.saltmango.navbeam.nav.location.LocationTracker
 import io.github.saltmango.navbeam.nav.offline.AndroidOfflineZoneManager
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.routing.GoogleApiKeyVerifier
+import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouteRouter
 import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
@@ -410,6 +412,8 @@ class AppContainer(context: Context) {
             override fun setApiKey(mode: MapProviderMode, value: String) = SettingsStore.setApiKey(appContext, mode, value)
             override fun applyMapsKey() = MapsKeyManager.applyKey(appContext)
             override fun hasRequiredMapsKey(): Boolean = MapsKeyManager.hasRequiredKey(appContext)
+            override fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome =
+                GoogleApiKeyVerifier.verify(mode, key)
             override fun maskKey(key: String): String = MapsKeyManager.maskKey(key)
             override fun getRouteColor(): String = SettingsStore.getRouteColor(appContext)
             override fun setRouteColor(value: String) = SettingsStore.setRouteColor(appContext, value)

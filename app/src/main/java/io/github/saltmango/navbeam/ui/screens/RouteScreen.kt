@@ -392,12 +392,26 @@ fun RouteScreen(
         if (showMapProviderSheet) {
             RouteMapProviderBottomSheet(
                 selectedMode = menuUi.mapProviderMode,
+                hasDirectionsKey = menuUi.directionsApiKey.isNotBlank(),
+                hasRoutesKey = menuUi.routesApiKey.isNotBlank(),
                 downloadedZoneCount = routeState.downloadedZones.size,
+                verifyingMode = menuUi.apiKeyVerifyingMode,
+                verifyError = menuUi.apiKeyVerifyError,
                 onSelectMode = { mode ->
                     menuViewModel.setMapProviderMode(mode)
                     routeViewModel.onMapProviderModeChanged()
                 },
-                onDismiss = { showMapProviderSheet = false },
+                onVerifyAndSaveKey = { mode, key ->
+                    menuViewModel.verifyAndSaveApiKey(mode, key) {
+                        routeViewModel.onMapProviderModeChanged()
+                        showMapProviderSheet = false
+                    }
+                },
+                onClearVerifyError = menuViewModel::clearApiKeyVerifyError,
+                onDismiss = {
+                    menuViewModel.clearApiKeyVerifyError()
+                    showMapProviderSheet = false
+                },
             )
         }
 

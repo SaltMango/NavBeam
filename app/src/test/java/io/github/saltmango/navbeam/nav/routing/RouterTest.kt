@@ -286,4 +286,45 @@ class RouterTest {
         val stream = ByteArrayInputStream(ByteArray(128))
         RouterSupport.readBoundedUtf8(stream, maxBytes = 64)
     }
+
+    @Test
+    fun googleApiKeyVerifier_dispatchesAndRejectsBlankOrOsm() {
+        val blank = GoogleApiKeyVerifier.verify(MapProviderMode.DIRECTIONS, "   ")
+        assertEquals(RouteError.MISSING_API_KEY, (blank as RouteOutcome.Failure).error)
+
+        val osm = GoogleApiKeyVerifier.verify(MapProviderMode.OSM, "AIzaSy123")
+        assertEquals(RouteError.INVALID_REQUEST, (osm as RouteOutcome.Failure).error)
+
+        var dirCalledWithKey: String? = null
+        var routesCalledWithKey: String? = null
+        val okRoute = Route(
+            geometry = listOf(GoogleApiKeyVerifier.PROBE_FROM, GoogleApiKeyVerifier.PROBE_TO),
+            maneuvers = emptyList(),
+            totalMeters = 150.0,
+            totalSeconds = 20.0,
+            cumulative = doubleArrayOf(0.0, 150.0),
+        )
+
+        val dirRes = GoogleApiKeyVerifier.verify(
+            mode = MapProviderMode.DIRECTIONS,
+            apiKey = "  AIzaDirKey  ",
+            directionsFetcher = { key, _, _ ->
+                dirCalledWithKey = key
+                RouteOutcome.Success(okRoute)
+            },
+        )
+        assertTrue(dirRes is RouteOutcome.Success)
+        assertEquals("AIzaDirKey", dirCalledWithKey)
+
+        val routesRes = GoogleApiKeyVerifier.verify(
+            mode = MapProviderMode.ROUTES,
+            apiKey = "AIzaRoutesKey",
+            routesFetcher = { key, _, _ ->
+                routesCalledWithKey = key
+                RouteOutcome.Failure(RouteError.REQUEST_DENIED, "Routes API disabled")
+            },
+        )
+        assertEquals(RouteError.REQUEST_DENIED, (routesRes as RouteOutcome.Failure).error)
+        assertEquals("AIzaRoutesKey", routesCalledWithKey)
+    }
 }

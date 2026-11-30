@@ -149,3 +149,35 @@ open class RouteRouter(
         }
     }
 }
+
+/**
+ * Probes the Google Directions or Routes endpoint with a minimal local route request to verify
+ * that an API key is valid and authorized for the selected [MapProviderMode] before saving it.
+ */
+object GoogleApiKeyVerifier {
+    internal val PROBE_FROM = GeoPoint(12.9716, 77.5946)
+    internal val PROBE_TO = GeoPoint(12.9726, 77.5956)
+
+    fun verify(
+        mode: MapProviderMode,
+        apiKey: String,
+        directionsFetcher: (String, GeoPoint, List<GeoPoint>) -> RouteOutcome = GoogleDirectionsRouter::fetch,
+        routesFetcher: (String, GeoPoint, List<GeoPoint>) -> RouteOutcome = GoogleRoutesRouter::fetch,
+    ): RouteOutcome {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) {
+            return RouteOutcome.Failure(
+                RouteError.MISSING_API_KEY,
+                "Please enter a ${mode.displayName} key.",
+            )
+        }
+        return when (mode) {
+            MapProviderMode.DIRECTIONS -> directionsFetcher(trimmed, PROBE_FROM, listOf(PROBE_TO))
+            MapProviderMode.ROUTES -> routesFetcher(trimmed, PROBE_FROM, listOf(PROBE_TO))
+            MapProviderMode.OSM -> RouteOutcome.Failure(
+                RouteError.INVALID_REQUEST,
+                "OSM does not require an API key.",
+            )
+        }
+    }
+}

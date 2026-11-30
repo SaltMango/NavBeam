@@ -5,6 +5,9 @@ import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
+import io.github.saltmango.navbeam.nav.routing.Route
+import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +65,21 @@ class MenuViewModelTest {
         var modeState = MapProviderMode.DIRECTIONS
         val keys = mutableMapOf<MapProviderMode, String>()
         var applyCount = 0
+        var verifyCalls = 0
+        var verifyResult: (MapProviderMode, String) -> RouteOutcome = { _, _ ->
+            RouteOutcome.Success(
+                Route(
+                    geometry = listOf(
+                        io.github.saltmango.navbeam.core.GeoPoint(12.9716, 77.5946),
+                        io.github.saltmango.navbeam.core.GeoPoint(12.9726, 77.5956),
+                    ),
+                    maneuvers = emptyList(),
+                    totalMeters = 150.0,
+                    totalSeconds = 20.0,
+                    cumulative = doubleArrayOf(0.0, 150.0),
+                )
+            )
+        }
         var routeColorState = "Laser Purple"
         var customColorState = "#FF00FF"
         var routeWidthState = 8f
@@ -86,6 +104,10 @@ class MenuViewModelTest {
         override fun setApiKey(mode: MapProviderMode, value: String) { keys[mode] = value }
         override fun applyMapsKey() { applyCount++ }
         override fun hasRequiredMapsKey(): Boolean = !modeState.requiresGoogleKey || !keys[modeState].isNullOrBlank()
+        override fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome {
+            verifyCalls++
+            return verifyResult(mode, key)
+        }
         override fun maskKey(key: String): String = if (key.isBlank()) "" else "AIza••"
         override fun getRouteColor(): String = routeColorState
         override fun setRouteColor(value: String) { routeColorState = value }
@@ -193,5 +215,77 @@ class MenuViewModelTest {
             setOf(io.github.saltmango.navbeam.nav.offline.IndiaZone.SOUTHERN),
             vm.uiState.value.downloadedZones,
         )
+    }
+
+    @Test
+    fun `verifyAndSaveApiKey saves and selects mode only when verification succeeds`() = runTest {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        var verifiedCallbackCalled = false
+        vm.verifyAndSaveApiKey(MapProviderMode.ROUTES, "  AIzaSyWorkingKey1234  ") {
+            verifiedCallbackCalled = true
+        }
+        advanceUntilIdle()
+
+        assertTrue(verifiedCallbackCalled)
+        assertEquals(1, settings.verifyCalls)
+        assertEquals(MapProviderMode.ROUTES, vm.uiState.value.mapProviderMode)
+        assertEquals("AIzaSyWorkingKey1234", vm.uiState.value.routesApiKey)
+        assertTrue(vm.uiState.value.hasRequiredMapsKey)
+        assertEquals(null, vm.uiState.value.apiKeyVerifyingMode)
+        assertEquals(null, vm.uiState.value.apiKeyVerifyError)
+    }
+
+    @Test
+    fun `verifyAndSaveApiKey surfaces error and does not save when verification fails`() = runTest {
+        val settings = FakeSettingsPort().apply {
+            modeState = MapProviderMode.OSM
+            verifyResult = { _, _ ->
+                RouteOutcome.Failure(RouteError.REQUEST_DENIED, "API key not valid.")
+            }
+        }
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        var verifiedCallbackCalled = false
+        vm.verifyAndSaveApiKey(MapProviderMode.DIRECTIONS, "AIzaSyInvalidKey0000") {
+            verifiedCallbackCalled = true
+        }
+        advanceUntilIdle()
+
+        assertFalse(verifiedCallbackCalled)
+        assertEquals(1, settings.verifyCalls)
+        assertEquals(MapProviderMode.OSM, vm.uiState.value.mapProviderMode)
+        assertEquals("", vm.uiState.value.directionsApiKey)
+        assertEquals(null, vm.uiState.value.apiKeyVerifyingMode)
+        assertEquals("API key not valid.", vm.uiState.value.apiKeyVerifyError)
+
+        vm.clearApiKeyVerifyError()
+        assertEquals(null, vm.uiState.value.apiKeyVerifyError)
+    }
+
+    @Test
+    fun `verifyAndSaveApiKey rejects blank input without hitting network verifier`() {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        vm.verifyAndSaveApiKey(MapProviderMode.DIRECTIONS, "   ")
+        assertEquals(0, settings.verifyCalls)
+        assertTrue(vm.uiState.value.apiKeyVerifyError?.contains("Directions") == true)
     }
 }

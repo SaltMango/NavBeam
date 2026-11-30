@@ -8,6 +8,7 @@ import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +33,8 @@ data class MenuUiState(
     val directionsApiKeyMasked: String = "",
     val routesApiKeyMasked: String = "",
     val hasRequiredMapsKey: Boolean = false,
+    val apiKeyVerifyingMode: MapProviderMode? = null,
+    val apiKeyVerifyError: String? = null,
     val routeColorName: String = "Laser Purple",
     val customRouteColorHex: String = "#FF00FF",
     val routeLineWidth: Float = 8f,
@@ -67,6 +70,7 @@ interface MenuSettingsPort {
     fun setApiKey(mode: MapProviderMode, value: String)
     fun applyMapsKey()
     fun hasRequiredMapsKey(): Boolean
+    fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome
     fun maskKey(key: String): String
     fun getRouteColor(): String
     fun setRouteColor(value: String)
@@ -241,6 +245,66 @@ class MenuViewModel(
                 routesApiKeyMasked = if (mode == MapProviderMode.ROUTES) masked else current.routesApiKeyMasked,
                 hasRequiredMapsKey = settings.hasRequiredMapsKey(),
             )
+        }
+    }
+
+    fun clearApiKeyVerifyError() {
+        if (_uiState.value.apiKeyVerifyError != null) {
+            _uiState.update { it.copy(apiKeyVerifyError = null) }
+        }
+    }
+
+    fun verifyAndSaveApiKey(
+        mode: MapProviderMode,
+        rawKey: String,
+        onVerified: () -> Unit = {},
+    ) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    apiKeyVerifyingMode = null,
+                    apiKeyVerifyError = "Please enter a ${mode.displayName} key.",
+                )
+            }
+            return
+        }
+        if (_uiState.value.apiKeyVerifyingMode != null) return
+
+        _uiState.update {
+            it.copy(
+                apiKeyVerifyingMode = mode,
+                apiKeyVerifyError = null,
+            )
+        }
+
+        viewModelScope.launch(dispatchers.main) {
+            val outcome = withContext(dispatchers.networking) {
+                settings.verifyApiKey(mode, trimmed)
+            }
+            when (outcome) {
+                is RouteOutcome.Success -> {
+                    saveApiKey(mode, trimmed, alsoSelectMode = true)
+                    _uiState.update {
+                        it.copy(
+                            apiKeyVerifyingMode = null,
+                            apiKeyVerifyError = null,
+                        )
+                    }
+                    _events.tryEmit(MenuEvent.ShowToast("${mode.displayName} key verified and saved"))
+                    onVerified()
+                }
+                is RouteOutcome.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            apiKeyVerifyingMode = null,
+                            apiKeyVerifyError = outcome.message.ifBlank {
+                                "API key verification failed."
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 
