@@ -159,28 +159,42 @@ fun NoProfileHomeContent(
 
             Spacer(Modifier.weight(1f))
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                NavBeamButton(
-                    label = "GitHub Repo",
-                    onClick = { onOpenExternalUrl(HOME_COMMUNITY_GITHUB_URL) },
-                    icon = NavBeamIcons.OpenInNew,
-                    variant = BtnVariant.Ghost,
-                    size = BtnSize.Sm,
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = "Need help? Check the GitHub repo or grab the JSON template.",
+                    color = colors.textLo,
+                    fontSize = 12.5.sp,
+                    fontFamily = GeistFamily,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                NavBeamButton(
-                    label = "JSON Template",
-                    onClick = { onOpenExternalUrl(HOME_TEMPLATE_SCHEMA_URL) },
-                    icon = NavBeamIcons.Code,
-                    variant = BtnVariant.Ghost,
-                    size = BtnSize.Sm,
-                    modifier = Modifier.weight(1f),
-                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    NavBeamButton(
+                        label = "GitHub Repo",
+                        onClick = { onOpenExternalUrl(HOME_COMMUNITY_GITHUB_URL) },
+                        icon = NavBeamIcons.OpenInNew,
+                        variant = BtnVariant.Ghost,
+                        size = BtnSize.Sm,
+                        modifier = Modifier.weight(1f),
+                    )
+                    NavBeamButton(
+                        label = "JSON Template",
+                        onClick = { onOpenExternalUrl(HOME_TEMPLATE_SCHEMA_URL) },
+                        icon = NavBeamIcons.Code,
+                        variant = BtnVariant.Ghost,
+                        size = BtnSize.Sm,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

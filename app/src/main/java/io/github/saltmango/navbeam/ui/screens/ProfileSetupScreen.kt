@@ -369,7 +369,7 @@ fun ProfileSetupScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Need a config? Find your bike on GitHub or grab the template.",
+                            text = "Need help? Check the GitHub repo or grab the JSON template.",
                             color = colors.textLo,
                             fontSize = 12.5.sp,
                             fontFamily = GeistFamily,
