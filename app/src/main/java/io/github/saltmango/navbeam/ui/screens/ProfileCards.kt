@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -23,7 +24,10 @@ import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.DashProfileSummary
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.BtnSize
+import io.github.saltmango.navbeam.ui.components.BtnVariant
 import io.github.saltmango.navbeam.ui.components.ChipTone
+import io.github.saltmango.navbeam.ui.components.NavBeamButton
 import io.github.saltmango.navbeam.ui.components.NavBeamCard
 import io.github.saltmango.navbeam.ui.components.NavBeamChip
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
@@ -34,66 +38,178 @@ import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 
 @Composable
 fun EmptyProfileHeroCard(
+    onUploadFile: () -> Unit,
+    onImportUrl: () -> Unit,
+    onPasteJson: () -> Unit,
     modifier: Modifier = Modifier,
+    isImportingFile: Boolean = false,
+    isImportingUrl: Boolean = false,
 ) {
     val colors = NavBeamTheme.colors
 
-    val glassShape = RoundedCornerShape(22.dp)
-    val glassBg = if (colors.isDark) Color(0xA611202E) else Color(0xCCFFFFFF)
-    val borderTop = if (colors.isDark) colors.primary.copy(alpha = 0.38f) else Color.White
-    val borderBottom = if (colors.isDark) colors.primary.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.18f)
+    val glassShape = RoundedCornerShape(26.dp)
+    val glassBg = if (colors.isDark) Color(0xBA11202E) else Color(0xD9FFFFFF)
+    val borderTop = if (colors.isDark) colors.primary.copy(alpha = 0.42f) else Color.White
+    val borderBottom = if (colors.isDark) colors.primary.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.20f)
+    val controlsEnabled = !isImportingFile && !isImportingUrl
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(glassShape)
             .background(glassBg)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        colors.primary.copy(alpha = if (colors.isDark) 0.14f else 0.08f),
+                        Color.Transparent,
+                    ),
+                    radius = 540f,
+                ),
+            )
             .border(
-                width = 1.dp,
+                width = 1.25.dp,
                 brush = Brush.verticalGradient(listOf(borderTop, borderBottom)),
                 shape = glassShape,
-            )
-            .padding(16.dp),
+            ),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(colors.primaryTint)
-                .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
         ) {
-            Icon(
-                imageVector = NavBeamIcons.Motor,
-                contentDescription = "Add Display Profile",
-                tint = colors.primary,
-                modifier = Modifier.size(22.dp),
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary.copy(alpha = if (colors.isDark) 0.10f else 0.07f))
+                    .border(1.dp, colors.primary.copy(alpha = 0.20f), CircleShape),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(colors.primaryTint)
+                        .border(1.dp, colors.primary.copy(alpha = 0.32f), CircleShape),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Motor,
+                        contentDescription = "Display Profile",
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Add Display Profile",
+                        color = colors.textHi,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistFamily,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isImportingFile) {
+                        CircularProgressIndicator(
+                            color = colors.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "Import your display profile data (.navbeam or .json), or paste via URL.",
+                    color = colors.textMid,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontFamily = GeistFamily,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
         }
 
-        Spacer(Modifier.width(12.dp))
+        NavBeamDivider()
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Add Your Display Profile",
-                color = colors.textHi,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = GeistFamily,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            NavBeamButton(
+                label = if (isImportingFile) "Reading…" else "Upload Profile File",
+                onClick = onUploadFile,
+                icon = NavBeamIcons.UploadFile,
+                variant = BtnVariant.Primary,
+                size = BtnSize.Lg,
+                enabled = controlsEnabled,
+                modifier = Modifier.fillMaxWidth(),
             )
-            Text(
-                text = "Import a config below to pair your motorcycle dash",
-                color = colors.textMid,
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
-                fontFamily = GeistFamily,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(colors.line.copy(alpha = 0.65f)),
+                )
+                Text(
+                    text = "OR",
+                    color = colors.textLo,
+                    fontSize = 10.5.sp,
+                    fontFamily = GeistMonoFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp,
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(colors.line.copy(alpha = 0.65f)),
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                NavBeamButton(
+                    label = "Import URL",
+                    onClick = onImportUrl,
+                    icon = NavBeamIcons.Link,
+                    variant = BtnVariant.Secondary,
+                    size = BtnSize.Md,
+                    enabled = controlsEnabled,
+                    modifier = Modifier.weight(1f),
+                )
+                NavBeamButton(
+                    label = "Paste JSON",
+                    onClick = onPasteJson,
+                    icon = NavBeamIcons.Paste,
+                    variant = BtnVariant.Secondary,
+                    size = BtnSize.Md,
+                    enabled = controlsEnabled,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

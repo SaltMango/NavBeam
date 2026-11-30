@@ -218,7 +218,7 @@ fun ProfileSetupScreen(
             if (isOnboarding) {
                 OnboardingProfileHeader(
                     showShare = activeProfile.isConfigured,
-                    onShare = profileSetupViewModel::requestShareActiveProfile,
+                    onShare = { profileSetupViewModel.requestShareActiveProfile() },
                 )
             } else {
                 NavBeamScreenHeader(
@@ -227,7 +227,7 @@ fun ProfileSetupScreen(
                     onBack = onBack,
                     trailing = {
                         if (activeProfile.isConfigured) {
-                            IconButton(onClick = profileSetupViewModel::requestShareActiveProfile) {
+                            IconButton(onClick = { profileSetupViewModel.requestShareActiveProfile() }) {
                                 Icon(
                                     imageVector = NavBeamIcons.Share,
                                     contentDescription = "Share active profile",
@@ -255,14 +255,6 @@ fun ProfileSetupScreen(
                 ) {
                     if (activeProfile.isConfigured) {
                         ActiveProfileHeroCard(profile = activeProfile)
-                    } else {
-                        EmptyProfileHeroCard(
-                            onAddClick = if (!uiState.isImportingFile && !uiState.isImportingUrl) {
-                                { importLauncher.launch(openDocumentMimeTypes) }
-                            } else {
-                                null
-                            },
-                        )
                     }
 
                     if (readingExternalFile) {
@@ -326,7 +318,7 @@ fun ProfileSetupScreen(
                                 )
                             }
                             IconButton(
-                                onClick = profileSetupViewModel::dismissImportError,
+                                onClick = { profileSetupViewModel.dismissImportError() },
                                 modifier = Modifier.size(24.dp),
                             ) {
                                 Icon(
@@ -342,115 +334,13 @@ fun ProfileSetupScreen(
                     if (availableProfiles.isEmpty() && !activeProfile.isConfigured) {
                         Spacer(Modifier.weight(0.45f))
 
-                        val glassShape = RoundedCornerShape(26.dp)
-                        val glassBg = if (colors.isDark) Color(0xBA11202E) else Color(0xCCFFFFFF)
-                        val borderTop = if (colors.isDark) colors.primary.copy(alpha = 0.42f) else Color.White
-                        val borderBottom = if (colors.isDark) colors.primary.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.18f)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(glassShape)
-                                .background(glassBg)
-                                .border(
-                                    1.25.dp,
-                                    Brush.verticalGradient(listOf(borderTop, borderBottom)),
-                                    glassShape,
-                                )
-                                .padding(22.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = "Add Config File",
-                                        color = colors.textHi,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = GeistFamily,
-                                        letterSpacing = (-0.3).sp,
-                                    )
-                                    if (uiState.isImportingFile) {
-                                        CircularProgressIndicator(
-                                            color = colors.primary,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "Select a .navbeam or .json file from your phone, or import via URL.",
-                                    color = colors.textMid,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
-                                    fontFamily = GeistFamily,
-                                )
-                            }
-
-                            NavBeamButton(
-                                label = if (uiState.isImportingFile) "Reading…" else "Upload Profile File",
-                                onClick = { importLauncher.launch(openDocumentMimeTypes) },
-                                icon = NavBeamIcons.UploadFile,
-                                variant = BtnVariant.Primary,
-                                size = BtnSize.Lg,
-                                enabled = !uiState.isImportingFile && !uiState.isImportingUrl,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(1.dp)
-                                        .background(colors.line.copy(alpha = 0.65f)),
-                                )
-                                Text(
-                                    text = "OR",
-                                    color = colors.textLo,
-                                    fontSize = 10.5.sp,
-                                    fontFamily = GeistMonoFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp,
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(1.dp)
-                                        .background(colors.line.copy(alpha = 0.65f)),
-                                )
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                NavBeamButton(
-                                    label = "Import URL",
-                                    onClick = profileSetupViewModel::openUrlDialog,
-                                    icon = NavBeamIcons.Link,
-                                    variant = BtnVariant.Secondary,
-                                    size = BtnSize.Md,
-                                    enabled = !uiState.isImportingFile && !uiState.isImportingUrl,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                NavBeamButton(
-                                    label = "Paste JSON",
-                                    onClick = profileSetupViewModel::openPasteDialog,
-                                    icon = NavBeamIcons.Paste,
-                                    variant = BtnVariant.Secondary,
-                                    size = BtnSize.Md,
-                                    enabled = !uiState.isImportingFile && !uiState.isImportingUrl,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
+                        EmptyProfileHeroCard(
+                            onUploadFile = { importLauncher.launch(openDocumentMimeTypes) },
+                            onImportUrl = { profileSetupViewModel.openUrlDialog() },
+                            onPasteJson = { profileSetupViewModel.openPasteDialog() },
+                            isImportingFile = uiState.isImportingFile,
+                            isImportingUrl = uiState.isImportingUrl,
+                        )
                     }
 
                     if (availableProfiles.isNotEmpty()) {
@@ -492,7 +382,7 @@ fun ProfileSetupScreen(
                                 )
                                 NavBeamButton(
                                     label = "Import URL",
-                                    onClick = profileSetupViewModel::openUrlDialog,
+                                    onClick = { profileSetupViewModel.openUrlDialog() },
                                     icon = NavBeamIcons.Link,
                                     variant = BtnVariant.Secondary,
                                     size = BtnSize.Md,
@@ -502,7 +392,7 @@ fun ProfileSetupScreen(
                             }
                             NavBeamButton(
                                 label = "Paste JSON",
-                                onClick = profileSetupViewModel::openPasteDialog,
+                                onClick = { profileSetupViewModel.openPasteDialog() },
                                 icon = NavBeamIcons.Paste,
                                 variant = BtnVariant.Ghost,
                                 size = BtnSize.Sm,
@@ -555,9 +445,8 @@ fun ProfileSetupScreen(
             if (showBottomCta) {
                 val hasProfile = activeProfile.isConfigured
                 if (!hasProfile && isOnboarding && onSkip != null) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
@@ -567,38 +456,26 @@ fun ProfileSetupScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 44.dp)
                                 .clip(CircleShape)
-                                .background(if (colors.isDark) Color(0x1AFFFFFF) else Color(0x88FFFFFF))
-                                .border(
-                                    1.dp,
-                                    if (colors.isDark) Color(0x26FFFFFF) else colors.line2.copy(alpha = 0.6f),
-                                    CircleShape,
-                                )
                                 .clickable(onClick = onSkip)
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
                             Text(
                                 text = "Skip for now",
-                                color = colors.textMid,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = colors.primary,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 fontFamily = GeistFamily,
                             )
                             Spacer(Modifier.width(4.dp))
                             Icon(
                                 imageVector = NavBeamIcons.ChevronRight,
                                 contentDescription = null,
-                                tint = colors.textLo,
-                                modifier = Modifier.size(16.dp),
+                                tint = colors.primary,
+                                modifier = Modifier.size(17.dp),
                             )
                         }
-                        Text(
-                            text = "You can add one later in Menu → Hardware Profile.",
-                            color = colors.textLo,
-                            fontSize = 12.sp,
-                            fontFamily = GeistFamily,
-                        )
                     }
                 } else {
                     Column(
@@ -642,14 +519,14 @@ fun ProfileSetupScreen(
         PasteProfileJsonDialog(
             pastedJson = uiState.pastedJson,
             pasteError = uiState.pasteError,
-            onJsonChange = profileSetupViewModel::onPastedJsonChange,
+            onJsonChange = { profileSetupViewModel.onPastedJsonChange(it) },
             onPasteFromClipboard = {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
                 profileSetupViewModel.pasteJsonFromClipboard(clipText)
             },
-            onConfirm = profileSetupViewModel::validatePastedJson,
-            onDismiss = profileSetupViewModel::dismissPasteDialog,
+            onConfirm = { profileSetupViewModel.validatePastedJson() },
+            onDismiss = { profileSetupViewModel.dismissPasteDialog() },
             confirmLabel = "Validate",
         )
     }
@@ -660,14 +537,14 @@ fun ProfileSetupScreen(
             previewHost = uiState.urlPreviewHost,
             urlError = uiState.urlError,
             isImporting = uiState.isImportingUrl,
-            onUrlChange = profileSetupViewModel::onUrlInputChange,
+            onUrlChange = { profileSetupViewModel.onUrlInputChange(it) },
             onPasteFromClipboard = {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
                 profileSetupViewModel.pasteUrlFromClipboard(clipText)
             },
-            onImport = profileSetupViewModel::importFromUrl,
-            onDismiss = profileSetupViewModel::dismissUrlDialog,
+            onImport = { profileSetupViewModel.importFromUrl() },
+            onDismiss = { profileSetupViewModel.dismissUrlDialog() },
         )
     }
 
@@ -678,18 +555,18 @@ fun ProfileSetupScreen(
             onConfirm = {
                 profileSetupViewModel.activatePendingProfile(
                     hasActiveConnection = hasActiveConnection,
-                    onDisconnect = dashViewModel::disconnect,
+                    onDisconnect = { dashViewModel.disconnect() },
                     markOnboarded = false,
                 )
             },
-            onDismiss = profileSetupViewModel::dismissPendingVerification,
+            onDismiss = { profileSetupViewModel.dismissPendingVerification() },
         )
     }
 
     if (uiState.pendingSwitchProfileId != null) {
         SwitchProfileConfirmDialog(
-            onConfirm = { profileSetupViewModel.confirmSwitchProfile(dashViewModel::disconnect) },
-            onDismiss = profileSetupViewModel::dismissSwitchProfile,
+            onConfirm = { profileSetupViewModel.confirmSwitchProfile { dashViewModel.disconnect() } },
+            onDismiss = { profileSetupViewModel.dismissSwitchProfile() },
         )
     }
 
@@ -697,7 +574,7 @@ fun ProfileSetupScreen(
         ShareProfilePasswordDialog(
             onShareRedacted = { profileSetupViewModel.shareActiveProfile(redactPassword = true) },
             onShareWithPassword = { profileSetupViewModel.shareActiveProfile(redactPassword = false) },
-            onDismiss = profileSetupViewModel::dismissSharePasswordDialog,
+            onDismiss = { profileSetupViewModel.dismissSharePasswordDialog() },
         )
     }
 }
@@ -709,8 +586,8 @@ private fun OnboardingProfileHeader(
     modifier: Modifier = Modifier,
 ) {
     val colors = NavBeamTheme.colors
-    val pillBg = if (colors.isDark) colors.primaryTint else Color(0x99FFFFFF)
-    val pillBorder = if (colors.isDark) colors.primary.copy(alpha = 0.35f) else Color.White
+    val badgeBg = if (colors.isDark) colors.primaryTint else Color(0xCCFFFFFF)
+    val badgeBorder = if (colors.isDark) colors.primary.copy(alpha = 0.35f) else Color.White
 
     Box(
         modifier = modifier
@@ -718,42 +595,53 @@ private fun OnboardingProfileHeader(
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 44.dp, bottom = 10.dp),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(pillBg)
-                    .border(1.dp, pillBorder, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            Box(
+                modifier = Modifier.size(56.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(badgeBg)
+                        .border(1.dp, badgeBorder, RoundedCornerShape(16.dp)),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Dash,
+                        contentDescription = "Display Profile",
+                        tint = colors.primary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(20.dp)
                         .clip(CircleShape)
-                        .background(colors.primary),
-                )
-                Text(
-                    text = "STEP 1 OF 2  ·  HARDWARE PROFILE",
-                    color = colors.primary,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = GeistMonoFamily,
-                    letterSpacing = 0.8.sp,
-                    maxLines = 1,
-                )
+                        .background(colors.primary)
+                        .border(1.5.dp, colors.bg1, CircleShape),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Plus,
+                        contentDescription = null,
+                        tint = colors.onPrimary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(18.dp))
 
             Text(
-                text = "Connect Your Dash",
+                text = "Load Display Profile",
                 color = colors.textHi,
                 fontFamily = GeistFamily,
                 fontWeight = FontWeight.Bold,
@@ -764,10 +652,10 @@ private fun OnboardingProfileHeader(
                 maxLines = 2,
             )
 
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "Import your display's config file to enable Wi-Fi streaming and dash navigation.",
+                text = "Load your bike's display profile data to enable dash navigation.",
                 color = colors.textMid,
                 fontFamily = GeistFamily,
                 fontSize = 13.5.sp,
@@ -810,7 +698,11 @@ private fun OnboardingProfileHeaderLightPreview() {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                EmptyProfileHeroCard(onAddClick = {})
+                EmptyProfileHeroCard(
+                    onUploadFile = {},
+                    onImportUrl = {},
+                    onPasteJson = {},
+                )
             }
         }
     }
@@ -834,7 +726,11 @@ private fun OnboardingProfileHeaderDarkPreview() {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                EmptyProfileHeroCard(onAddClick = {})
+                EmptyProfileHeroCard(
+                    onUploadFile = {},
+                    onImportUrl = {},
+                    onPasteJson = {},
+                )
             }
         }
     }
