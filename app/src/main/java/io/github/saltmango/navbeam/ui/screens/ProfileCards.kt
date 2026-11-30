@@ -51,7 +51,6 @@ fun EmptyProfileHeroCard(
     val glassBg = if (colors.isDark) Color(0xBA11202E) else Color(0xD9FFFFFF)
     val borderTop = if (colors.isDark) colors.primary.copy(alpha = 0.42f) else Color.White
     val borderBottom = if (colors.isDark) colors.primary.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.20f)
-    val controlsEnabled = !isImportingFile && !isImportingUrl
 
     Column(
         modifier = modifier
@@ -144,72 +143,92 @@ fun EmptyProfileHeroCard(
 
         NavBeamDivider()
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ProfileImportButtons(
+            onUploadFile = onUploadFile,
+            onImportUrl = onImportUrl,
+            onPasteJson = onPasteJson,
+            isImportingFile = isImportingFile,
+            isImportingUrl = isImportingUrl,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
+        )
+    }
+}
+
+@Composable
+fun ProfileImportButtons(
+    onUploadFile: () -> Unit,
+    onImportUrl: () -> Unit,
+    onPasteJson: () -> Unit,
+    modifier: Modifier = Modifier,
+    isImportingFile: Boolean = false,
+    isImportingUrl: Boolean = false,
+) {
+    val colors = NavBeamTheme.colors
+    val controlsEnabled = !isImportingFile && !isImportingUrl
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        NavBeamButton(
+            label = if (isImportingFile) "Reading…" else "Upload Profile File",
+            onClick = onUploadFile,
+            icon = NavBeamIcons.UploadFile,
+            variant = BtnVariant.Primary,
+            size = BtnSize.Lg,
+            enabled = controlsEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(1.dp)
+                    .background(colors.line.copy(alpha = 0.65f)),
+            )
+            Text(
+                text = "OR",
+                color = colors.textLo,
+                fontSize = 10.5.sp,
+                fontFamily = GeistMonoFamily,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.sp,
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(1.dp)
+                    .background(colors.line.copy(alpha = 0.65f)),
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             NavBeamButton(
-                label = if (isImportingFile) "Reading…" else "Upload Profile File",
-                onClick = onUploadFile,
-                icon = NavBeamIcons.UploadFile,
-                variant = BtnVariant.Primary,
-                size = BtnSize.Lg,
+                label = "Import URL",
+                onClick = onImportUrl,
+                icon = NavBeamIcons.Link,
+                variant = BtnVariant.Secondary,
+                size = BtnSize.Md,
                 enabled = controlsEnabled,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
             )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(1.dp)
-                        .background(colors.line.copy(alpha = 0.65f)),
-                )
-                Text(
-                    text = "OR",
-                    color = colors.textLo,
-                    fontSize = 10.5.sp,
-                    fontFamily = GeistMonoFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.sp,
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(1.dp)
-                        .background(colors.line.copy(alpha = 0.65f)),
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                NavBeamButton(
-                    label = "Import URL",
-                    onClick = onImportUrl,
-                    icon = NavBeamIcons.Link,
-                    variant = BtnVariant.Secondary,
-                    size = BtnSize.Md,
-                    enabled = controlsEnabled,
-                    modifier = Modifier.weight(1f),
-                )
-                NavBeamButton(
-                    label = "Paste JSON",
-                    onClick = onPasteJson,
-                    icon = NavBeamIcons.Paste,
-                    variant = BtnVariant.Secondary,
-                    size = BtnSize.Md,
-                    enabled = controlsEnabled,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            NavBeamButton(
+                label = "Paste JSON",
+                onClick = onPasteJson,
+                icon = NavBeamIcons.Paste,
+                variant = BtnVariant.Secondary,
+                size = BtnSize.Md,
+                enabled = controlsEnabled,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

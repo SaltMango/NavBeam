@@ -1,7 +1,10 @@
 package io.github.saltmango.navbeam.ui.screens
 
 import android.Manifest
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,6 +48,7 @@ import io.github.saltmango.navbeam.viewmodel.AppViewModel
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
+import io.github.saltmango.navbeam.viewmodel.ProfileSetupEvent
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
 import io.github.saltmango.navbeam.viewmodel.RidesViewModel
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
@@ -157,7 +161,16 @@ fun HomeScreen(
     )
 
     var showApiKeyDialog by remember { mutableStateOf(false) }
-    var showLoadProfileModal by remember { mutableStateOf(false) }
+
+    val profileUiState by profileSetupViewModel.uiState.collectAsState()
+    val openDocumentMimeTypes = remember { arrayOf("*/*") }
+    val profileImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            profileSetupViewModel.importFromUri(uri)
+        }
+    }
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
@@ -165,6 +178,29 @@ fun HomeScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(profileSetupViewModel, lifecycleOwner) {
+        profileSetupViewModel.events.collect { event ->
+            if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                return@collect
+            }
+            when (event) {
+                is ProfileSetupEvent.ShowToast -> {
+                    Toast.makeText(ctx, event.message, Toast.LENGTH_SHORT).show()
+                }
+                is ProfileSetupEvent.LaunchIntent -> {
+                    runCatching {
+                        ctx.startActivity(event.intent)
+                    }.onFailure {
+                        event.fallbackToast?.let { msg ->
+                            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                is ProfileSetupEvent.Activated -> Unit
+            }
+        }
+    }
+
     val uiState = rememberUpdatedState(dashUi)
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -185,17 +221,18 @@ fun HomeScreen(
 
         if (!activeProfile.isConfigured) {
             NoProfileHomeContent(
-                mapMode = menuUi.mapProviderMode,
-                hasMapsKey = menuUi.hasRequiredMapsKey,
-                hasDownloadedOsmZone = menuUi.downloadedZones.isNotEmpty(),
-                onSetupProfile = { showLoadProfileModal = true },
-                onOpenApiKeyDialog = { showApiKeyDialog = true },
-                onOpenOfflineZones = { onNavigate("offline_maps") },
+                onUploadFile = { profileImportLauncher.launch(openDocumentMimeTypes) },
+                onImportUrl = { profileSetupViewModel.openUrlDialog() },
+                onPasteJson = { profileSetupViewModel.openPasteDialog() },
                 onOpenExternalUrl = { url ->
                     if (!appViewModel.openExternalUrl(url)) {
                         Toast.makeText(ctx, "No browser app found to open link.", Toast.LENGTH_SHORT).show()
                     }
                 },
+                isImportingFile = profileUiState.isImportingFile,
+                isImportingUrl = profileUiState.isImportingUrl,
+                importError = profileUiState.importError,
+                onDismissImportError = { profileSetupViewModel.dismissImportError() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -833,13 +870,53 @@ fun HomeScreen(
         )
     }
 
-    LoadProfileModal(
-        visible = showLoadProfileModal,
-        profileSetupViewModel = profileSetupViewModel,
-        hasActiveConnection = dashUi.stage != ConnStage.OFFLINE && dashUi.stage != ConnStage.ERROR,
-        onDisconnect = dashViewModel::disconnect,
-        onDismiss = { showLoadProfileModal = false },
-    )
+    if (!activeProfile.isConfigured && profileUiState.pasteDialogVisible) {
+        PasteProfileJsonDialog(
+            pastedJson = profileUiState.pastedJson,
+            pasteError = profileUiState.pasteError,
+            onJsonChange = profileSetupViewModel::onPastedJsonChange,
+            onPasteFromClipboard = {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                profileSetupViewModel.pasteJsonFromClipboard(clipText)
+            },
+            onConfirm = profileSetupViewModel::validatePastedJson,
+            onDismiss = profileSetupViewModel::dismissPasteDialog,
+            confirmLabel = "Validate",
+        )
+    }
+
+    if (!activeProfile.isConfigured && profileUiState.urlDialogVisible) {
+        ImportProfileUrlDialog(
+            urlInput = profileUiState.urlInput,
+            previewHost = profileUiState.urlPreviewHost,
+            urlError = profileUiState.urlError,
+            isImporting = profileUiState.isImportingUrl,
+            onUrlChange = profileSetupViewModel::onUrlInputChange,
+            onPasteFromClipboard = {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                profileSetupViewModel.pasteUrlFromClipboard(clipText)
+            },
+            onImport = profileSetupViewModel::importFromUrl,
+            onDismiss = profileSetupViewModel::dismissUrlDialog,
+        )
+    }
+
+    val pendingProfile = profileUiState.pendingVerification
+    if (!activeProfile.isConfigured && pendingProfile != null) {
+        VerifyProfileDialog(
+            pending = pendingProfile,
+            onConfirm = {
+                profileSetupViewModel.activatePendingProfile(
+                    hasActiveConnection = dashUi.stage != ConnStage.OFFLINE && dashUi.stage != ConnStage.ERROR,
+                    onDisconnect = dashViewModel::disconnect,
+                    markOnboarded = true,
+                )
+            },
+            onDismiss = profileSetupViewModel::dismissPendingVerification,
+        )
+    }
 }
 
 @Composable
