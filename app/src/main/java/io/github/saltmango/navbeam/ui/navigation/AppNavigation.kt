@@ -29,6 +29,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -38,11 +45,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.BatteryOptimizationDialog
 import io.github.saltmango.navbeam.ui.components.CrashReportDialog
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
 import io.github.saltmango.navbeam.ui.components.UpdatePrompt
 import io.github.saltmango.navbeam.ui.screens.*
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
+import io.github.saltmango.navbeam.viewmodel.AppEvent
 import io.github.saltmango.navbeam.viewmodel.AppViewModel
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
@@ -91,6 +100,34 @@ fun AppNavigation(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
+    val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val batteryOptLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        appViewModel.refreshSystemReadiness()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                appViewModel.refreshSystemReadiness()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(appViewModel) {
+        appViewModel.events.collect { event ->
+            when (event) {
+                is AppEvent.ShowToast -> {
+                    Toast.makeText(ctx, event.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(currentRoute) {
         currentRoute?.let { appViewModel.logScreen(it) }
     }
@@ -102,6 +139,9 @@ fun AppNavigation(
     LaunchedEffect(currentRoute) {
         if (currentRoute != null && currentRoute != Screen.Login.route) {
             appViewModel.checkPendingCrashReport()
+        }
+        if (currentRoute == Screen.Home.route) {
+            appViewModel.checkBatteryOptimizationModal()
         }
     }
 
@@ -133,6 +173,7 @@ fun AppNavigation(
     val incomingProfileImport by appViewModel.incomingProfileImport.collectAsState()
     val pendingCrashReport by appViewModel.pendingCrashReport.collectAsState()
     val updatePromptState by appViewModel.updatePromptState.collectAsState()
+    val showBatteryOptimizationModal by appViewModel.showBatteryOptimizationModal.collectAsState()
     val dashUiState = dashViewModel.ui.collectAsState()
 
     LaunchedEffect(routeState.destination?.lat, routeState.destination?.lng) {
@@ -398,6 +439,25 @@ fun AppNavigation(
                     onReportGitHub = appViewModel::reportCrashOnGitHub,
                     onShareZip = appViewModel::shareCrashZip,
                     onDismiss = appViewModel::dismissCrashReport,
+                )
+            }
+
+            if (showBatteryOptimizationModal &&
+                currentRoute == Screen.Home.route &&
+                pendingCrashReport == null
+            ) {
+                BatteryOptimizationDialog(
+                    onTurnOff = {
+                        appViewModel.dismissBatteryOptimizationModal()
+                        val launched = runCatching {
+                            batteryOptLauncher.launch(appViewModel.batteryExemptionIntent())
+                        }.isSuccess
+                        if (!launched) {
+                            runCatching { ctx.startActivity(appViewModel.appSettingsIntent()) }
+                        }
+                    },
+                    onLater = appViewModel::dismissBatteryOptimizationModal,
+                    onNeverShow = appViewModel::neverShowBatteryOptimizationModal,
                 )
             }
 

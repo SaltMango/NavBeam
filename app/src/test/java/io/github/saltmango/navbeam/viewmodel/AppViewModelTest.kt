@@ -10,8 +10,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -108,12 +110,15 @@ class AppViewModelTest {
         var batteryIgnored = false
         var shouldPromptBattery = true
         var markedBatteryAsked = false
+        var batteryModalNeverShow = false
         var wifiEnabled = true
         var locationEnabled = true
         val loggedScreens = mutableListOf<String>()
         override fun isIgnoringBatteryOptimizations(): Boolean = batteryIgnored
         override fun shouldPromptBatteryExemption(): Boolean = shouldPromptBattery
         override fun markBatteryExemptionAsked() { markedBatteryAsked = true }
+        override fun isBatteryOptimizationModalNeverShow(): Boolean = batteryModalNeverShow
+        override fun setBatteryOptimizationModalNeverShow(value: Boolean) { batteryModalNeverShow = value }
         override fun batteryExemptionIntent(): Intent = Intent()
         override fun appSettingsIntent(): Intent = Intent()
         override fun isWifiEnabled(): Boolean = wifiEnabled
@@ -233,5 +238,91 @@ class AppViewModelTest {
 
         sys.shouldPromptBattery = false
         assertNull(vm.consumeBatteryExemptionPromptIfNeeded())
+    }
+
+    @Test
+    fun `checkBatteryOptimizationModal shows modal when optimization active and not never-show`() {
+        val sys = FakeSystemPort().apply {
+            batteryIgnored = false
+            batteryModalNeverShow = false
+        }
+        val vm = createVm(systemPort = sys)
+
+        assertFalse(vm.showBatteryOptimizationModal.value)
+        vm.checkBatteryOptimizationModal()
+        assertTrue(vm.showBatteryOptimizationModal.value)
+
+        vm.dismissBatteryOptimizationModal()
+        assertFalse(vm.showBatteryOptimizationModal.value)
+        assertFalse(sys.batteryModalNeverShow)
+
+        // Calling again within same app session does not re-open once dismissed.
+        vm.checkBatteryOptimizationModal()
+        assertFalse(vm.showBatteryOptimizationModal.value)
+    }
+
+    @Test
+    fun `neverShowBatteryOptimizationModal persists opt-out and suppresses future opens`() {
+        val sys = FakeSystemPort().apply {
+            batteryIgnored = false
+            batteryModalNeverShow = false
+        }
+        val vm = createVm(systemPort = sys)
+
+        vm.checkBatteryOptimizationModal()
+        assertTrue(vm.showBatteryOptimizationModal.value)
+
+        vm.neverShowBatteryOptimizationModal()
+        assertFalse(vm.showBatteryOptimizationModal.value)
+        assertTrue(sys.batteryModalNeverShow)
+
+        // Simulating a subsequent app open with the same persisted flag.
+        val nextSessionVm = createVm(systemPort = sys)
+        nextSessionVm.checkBatteryOptimizationModal()
+        assertFalse(nextSessionVm.showBatteryOptimizationModal.value)
+    }
+
+    @Test
+    fun `checkBatteryOptimizationModal does not show when already ignoring battery optimizations`() {
+        val sys = FakeSystemPort().apply {
+            batteryIgnored = true
+            batteryModalNeverShow = false
+        }
+        val vm = createVm(systemPort = sys)
+
+        vm.checkBatteryOptimizationModal()
+        assertFalse(vm.showBatteryOptimizationModal.value)
+    }
+
+    @Test
+    fun `refreshSystemReadiness dismisses modal and emits toast once when enabled`() = runTest {
+        val sys = FakeSystemPort().apply {
+            batteryIgnored = false
+            batteryModalNeverShow = false
+        }
+        val vm = createVm(systemPort = sys)
+        val events = mutableListOf<AppEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events.add(it) }
+        }
+
+        vm.checkBatteryOptimizationModal()
+        assertTrue(vm.showBatteryOptimizationModal.value)
+
+        // Still disabled: no toast yet
+        vm.refreshSystemReadiness()
+        assertTrue(events.isEmpty())
+
+        // Enabled now: dismisses modal and emits success toast once
+        sys.batteryIgnored = true
+        vm.refreshSystemReadiness()
+        assertTrue(vm.batteryOptimizationIgnored.value)
+        assertFalse(vm.showBatteryOptimizationModal.value)
+        assertEquals(listOf(AppEvent.ShowToast("Background running enabled")), events)
+
+        // Subsequent refreshes do not re-emit
+        vm.refreshSystemReadiness()
+        assertEquals(1, events.size)
+        job.cancel()
     }
 }

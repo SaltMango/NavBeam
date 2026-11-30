@@ -8,8 +8,11 @@ import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.ImportedProfilePayload
 import io.github.saltmango.navbeam.dash.profile.ProfileUrlImporter
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -19,6 +22,10 @@ import java.net.URL
 
 enum class ConnectionState { Connected, Searching, Offline }
 enum class ThemeMode { Light, Dark, System }
+
+sealed interface AppEvent {
+    data class ShowToast(val message: String) : AppEvent
+}
 
 sealed interface IncomingProfileImportState {
     data object Idle : IncomingProfileImportState
@@ -89,6 +96,8 @@ interface AppSystemPort {
     fun isIgnoringBatteryOptimizations(): Boolean
     fun shouldPromptBatteryExemption(): Boolean
     fun markBatteryExemptionAsked()
+    fun isBatteryOptimizationModalNeverShow(): Boolean
+    fun setBatteryOptimizationModalNeverShow(value: Boolean)
     fun batteryExemptionIntent(): Intent
     fun appSettingsIntent(): Intent
     fun isWifiEnabled(): Boolean
@@ -134,8 +143,15 @@ class AppViewModel(
     private val _batteryOptimizationIgnored = MutableStateFlow(systemPort.isIgnoringBatteryOptimizations())
     val batteryOptimizationIgnored: StateFlow<Boolean> = _batteryOptimizationIgnored.asStateFlow()
 
+    private val _showBatteryOptimizationModal = MutableStateFlow(false)
+    val showBatteryOptimizationModal: StateFlow<Boolean> = _showBatteryOptimizationModal.asStateFlow()
+
+    private val _events = MutableSharedFlow<AppEvent>(extraBufferCapacity = 4)
+    val events: SharedFlow<AppEvent> = _events.asSharedFlow()
+
     private var crashCheckRan = false
     private var updateCheckRan = false
+    private var batteryModalCheckRan = false
 
     fun setConn(state: ConnectionState) {
         _conn.value = state
@@ -323,7 +339,34 @@ class AppViewModel(
     }
 
     fun refreshSystemReadiness() {
-        _batteryOptimizationIgnored.value = systemPort.isIgnoringBatteryOptimizations()
+        val wasIgnoring = _batteryOptimizationIgnored.value
+        val ignoring = systemPort.isIgnoringBatteryOptimizations()
+        _batteryOptimizationIgnored.value = ignoring
+        if (ignoring) {
+            _showBatteryOptimizationModal.value = false
+            if (!wasIgnoring) {
+                _events.tryEmit(AppEvent.ShowToast("Background running enabled"))
+            }
+        }
+    }
+
+    fun checkBatteryOptimizationModal() {
+        if (batteryModalCheckRan) return
+        batteryModalCheckRan = true
+        val ignoring = systemPort.isIgnoringBatteryOptimizations()
+        _batteryOptimizationIgnored.value = ignoring
+        if (!ignoring && !systemPort.isBatteryOptimizationModalNeverShow()) {
+            _showBatteryOptimizationModal.value = true
+        }
+    }
+
+    fun dismissBatteryOptimizationModal() {
+        _showBatteryOptimizationModal.value = false
+    }
+
+    fun neverShowBatteryOptimizationModal() {
+        systemPort.setBatteryOptimizationModalNeverShow(true)
+        _showBatteryOptimizationModal.value = false
     }
 
     fun consumeBatteryExemptionPromptIfNeeded(): Intent? {

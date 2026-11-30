@@ -14,6 +14,7 @@ import android.provider.Settings
 object DeviceReadiness {
     private const val PREFS = "navbeam_readiness"
     private const val KEY_BATTERY_ASKED = "battery_exemption_asked"
+    private const val KEY_BATTERY_MODAL_NEVER_SHOW = "battery_opt_modal_never_show"
 
     /** True if the OS won't throttle/kill us in the background (needed for screen-off streaming). */
     fun isIgnoringBatteryOptimizations(ctx: Context): Boolean {
@@ -22,16 +23,27 @@ object DeviceReadiness {
     }
 
     fun batteryExemptionAsked(ctx: Context): Boolean =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_BATTERY_ASKED, false)
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BATTERY_ASKED, false)
 
     fun markBatteryExemptionAsked(ctx: Context) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_BATTERY_ASKED, true).apply()
+    }
+
+    fun isBatteryOptimizationModalNeverShow(ctx: Context): Boolean =
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BATTERY_MODAL_NEVER_SHOW, false)
+
+    fun setBatteryOptimizationModalNeverShow(ctx: Context, value: Boolean) {
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_BATTERY_MODAL_NEVER_SHOW, value).apply()
     }
 
     fun shouldPromptBatteryExemption(ctx: Context): Boolean {
         if (isIgnoringBatteryOptimizations(ctx)) return false
         if (batteryExemptionAsked(ctx)) return false
+        if (isBatteryOptimizationModalNeverShow(ctx)) return false
         val manufacturer = android.os.Build.MANUFACTURER.uppercase()
         val aggressiveOems = listOf("SAMSUNG", "XIAOMI", "ONEPLUS", "OPPO", "REALME", "VIVO")
         return aggressiveOems.any { manufacturer.contains(it) }

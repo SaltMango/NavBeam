@@ -36,7 +36,7 @@ import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.ThemeMode
 
-enum class BtnVariant { Primary, Secondary, Ghost, Danger }
+enum class BtnVariant { Primary, Secondary, Ghost, Danger, Success }
 enum class BtnSize { Lg, Md, Sm }
 
 private data class ButtonStyle(
@@ -151,6 +151,22 @@ fun NavBeamButton(
             fgColor = colors.alert,
             iconColor = colors.alert,
             hasShadow = false,
+        )
+        BtnVariant.Success -> ButtonStyle(
+            bgBrush = Brush.verticalGradient(
+                if (colors.isDark) listOf(Color(0xFF34D399), Color(0xFF10B981))
+                else listOf(Color(0xFFDCFCE7), Color(0xFFBBF7D0)),
+            ),
+            borderBrush = Brush.verticalGradient(
+                if (colors.isDark) {
+                    listOf(Color.White.copy(alpha = 0.40f), Color.Transparent)
+                } else {
+                    listOf(Color(0xFF4ADE80).copy(alpha = 0.70f), Color(0xFF16A34A).copy(alpha = 0.35f))
+                },
+            ),
+            fgColor = if (colors.isDark) Color(0xFF042216) else Color(0xFF0B4F28),
+            iconColor = if (colors.isDark) Color(0xFF042216) else Color(0xFF0F6B35),
+            hasShadow = colors.isDark,
         )
     }
 

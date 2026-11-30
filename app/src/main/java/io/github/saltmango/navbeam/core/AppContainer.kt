@@ -352,6 +352,12 @@ class AppContainer(context: Context) {
             override fun markBatteryExemptionAsked() =
                 DeviceReadiness.markBatteryExemptionAsked(appContext)
 
+            override fun isBatteryOptimizationModalNeverShow(): Boolean =
+                DeviceReadiness.isBatteryOptimizationModalNeverShow(appContext)
+
+            override fun setBatteryOptimizationModalNeverShow(value: Boolean) =
+                DeviceReadiness.setBatteryOptimizationModalNeverShow(appContext, value)
+
             override fun batteryExemptionIntent(): Intent =
                 DeviceReadiness.batteryExemptionIntent(appContext)
 
