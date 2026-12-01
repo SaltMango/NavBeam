@@ -318,48 +318,6 @@ fun ProfileSetupScreen(
                                 )
                             },
                         )
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            NavBeamEyebrow(
-                                text = "Add Another Profile",
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                NavBeamButton(
-                                    label = if (uiState.isImportingFile) "Reading…" else "Upload File",
-                                    onClick = { importLauncher.launch(openDocumentMimeTypes) },
-                                    icon = NavBeamIcons.UploadFile,
-                                    variant = BtnVariant.Secondary,
-                                    size = BtnSize.Md,
-                                    enabled = !uiState.isImportingFile && !uiState.isImportingUrl,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                NavBeamButton(
-                                    label = "Import URL",
-                                    onClick = { profileSetupViewModel.openUrlDialog() },
-                                    icon = NavBeamIcons.Link,
-                                    variant = BtnVariant.Secondary,
-                                    size = BtnSize.Md,
-                                    enabled = !uiState.isImportingFile && !uiState.isImportingUrl,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            NavBeamButton(
-                                label = "Paste JSON",
-                                onClick = { profileSetupViewModel.openPasteDialog() },
-                                icon = NavBeamIcons.Paste,
-                                variant = BtnVariant.Ghost,
-                                size = BtnSize.Sm,
-                                enabled = !uiState.isImportingFile && !uiState.isImportingUrl,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
                     }
 
                     Spacer(Modifier.weight(1f))
