@@ -55,57 +55,6 @@ import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.ThemeMode
 
 /**
- * Returns the compact display label shown in the Route search active-map pill.
- */
-fun activeMapProviderLabel(mode: MapProviderMode?): String = when (mode) {
-    MapProviderMode.DIRECTIONS -> "Google Directions"
-    MapProviderMode.ROUTES -> "Google Routes"
-    MapProviderMode.OSM -> "OSM"
-    null -> "Select"
-}
-
-/**
- * Compact pill placed directly below the Route search bar displaying the active map engine
- * (or "Select" when unset) and opening the map engine selector sheet on tap.
- */
-@Composable
-fun RouteActiveMapChip(
-    selectedMode: MapProviderMode?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = NavBeamTheme.colors
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = modifier
-            .height(28.dp)
-            .clip(CircleShape)
-            .background(colors.bg1)
-            .border(1.dp, colors.line3, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 12.dp, end = 8.dp),
-    ) {
-        Text(
-            text = activeMapProviderLabel(selectedMode),
-            color = colors.textHi,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            fontFamily = GeistFamily,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-            imageVector = NavBeamIcons.ChevronDown,
-            contentDescription = "Select map engine",
-            tint = colors.textLo,
-            modifier = Modifier.size(14.dp),
-        )
-    }
-}
-
-/**
  * Modal bottom sheet letting riders choose between Google Directions API, Google Routes API, and OSM.
  * Tapping an available provider highlights it until confirmed via the bottom action button.
  * Selecting a Google mode without a stored API key reveals an inline masked key input and verifies

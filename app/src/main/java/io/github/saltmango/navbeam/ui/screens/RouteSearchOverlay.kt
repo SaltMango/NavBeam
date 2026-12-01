@@ -38,12 +38,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.nav.data.PlacePrediction
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.NavBeamCard
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
-import io.github.saltmango.navbeam.ui.components.RouteActiveMapChip
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
@@ -65,8 +63,6 @@ fun RouteSearchOverlay(
     onRemoveStop: (Int) -> Unit,
     onMoveStop: (Int, Int) -> Unit,
     onFinalizeStopOrder: () -> Unit,
-    mapProviderMode: MapProviderMode?,
-    onOpenMapProviderSheet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = NavBeamTheme.colors
@@ -345,14 +341,6 @@ fun RouteSearchOverlay(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        RouteActiveMapChip(
-            selectedMode = mapProviderMode,
-            onClick = onOpenMapProviderSheet,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
-
         if (predictions.isNotEmpty() || searchError != null) {
             Spacer(Modifier.height(8.dp))
             NavBeamCard(
@@ -441,8 +429,6 @@ private fun RouteSearchOverlayLightPreview() {
                 onRemoveStop = {},
                 onMoveStop = { _, _ -> },
                 onFinalizeStopOrder = {},
-                mapProviderMode = MapProviderMode.DIRECTIONS,
-                onOpenMapProviderSheet = {},
             )
         }
     }
@@ -467,8 +453,6 @@ private fun RouteSearchOverlayDarkPreview() {
                 onRemoveStop = {},
                 onMoveStop = { _, _ -> },
                 onFinalizeStopOrder = {},
-                mapProviderMode = MapProviderMode.OSM,
-                onOpenMapProviderSheet = {},
             )
         }
     }

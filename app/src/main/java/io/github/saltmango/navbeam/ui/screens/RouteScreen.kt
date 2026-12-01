@@ -374,8 +374,6 @@ fun RouteScreen(
                     onRemoveStop = routeViewModel::removeStop,
                     onMoveStop = routeViewModel::moveStop,
                     onFinalizeStopOrder = routeViewModel::finalizeStopOrder,
-                    mapProviderMode = menuUi.mapProviderMode,
-                    onOpenMapProviderSheet = { showMapProviderSheet = true },
                     modifier = Modifier.align(Alignment.TopStart),
                 )
             }
