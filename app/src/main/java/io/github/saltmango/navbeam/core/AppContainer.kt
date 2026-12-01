@@ -409,7 +409,8 @@ class AppContainer(context: Context) {
             override fun getMapProviderMode(): MapProviderMode = SettingsStore.getMapProviderMode(appContext)
             override fun setMapProviderMode(mode: MapProviderMode) = SettingsStore.setMapProviderMode(appContext, mode)
             override fun getApiKey(mode: MapProviderMode): String = SettingsStore.getApiKey(appContext, mode)
-            override fun setApiKey(mode: MapProviderMode, value: String) = SettingsStore.setApiKey(appContext, mode, value)
+            override fun setApiKey(mode: MapProviderMode, value: String): Boolean =
+                SettingsStore.setApiKey(appContext, mode, value)
             override fun applyMapsKey() = MapsKeyManager.applyKey(appContext)
             override fun hasRequiredMapsKey(): Boolean = MapsKeyManager.hasRequiredKey(appContext)
             override fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome =

@@ -81,6 +81,7 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
             timeSource = container.timeSource,
             offlineZoneStore = container.offlineZoneStore,
             activeMapModeProvider = { container.menuSettingsPort.getMapProviderMode() },
+            activeApiKeyProvider = { mode -> container.menuSettingsPort.getApiKey(mode) },
         )
     }
     initializer {

@@ -41,6 +41,14 @@ object MapsKeyManager {
     }
 
     /**
+     * Returns a [Context] whose [android.content.pm.PackageManager] exposes the active mode's
+     * runtime `com.google.android.geo.API_KEY` metadata so Google Maps SDK authorizes without
+     * requiring a build-time key in `AndroidManifest.xml`.
+     */
+    fun wrapContext(context: Context): Context =
+        wrapContextWithMapsApiKey(context) { getKey(context) }
+
+    /**
      * Applies the active mode's key to Google Maps SDK metadata and initializes Places/Maps SDKs.
      * For non-Google modes (such as [MapProviderMode.OSM]) or blank keys, no SDK initialization is performed.
      */
@@ -52,11 +60,18 @@ object MapsKeyManager {
         val appContext = context.applicationContext
 
         try {
-            val info = appContext.applicationInfo
-            if (info.metaData == null) {
-                info.metaData = Bundle()
+            val appInfo = appContext.applicationInfo
+            if (appInfo.metaData == null) {
+                appInfo.metaData = Bundle()
             }
-            info.metaData.putString("com.google.android.geo.API_KEY", key)
+            appInfo.metaData.putString("com.google.android.geo.API_KEY", key)
+            if (context !== appContext) {
+                val ctxInfo = context.applicationInfo
+                if (ctxInfo.metaData == null) {
+                    ctxInfo.metaData = Bundle()
+                }
+                ctxInfo.metaData.putString("com.google.android.geo.API_KEY", key)
+            }
         } catch (e: Exception) {
             AppLog.e(TAG, "Failed to update com.google.android.geo.API_KEY metadata", e)
         }
@@ -73,7 +88,7 @@ object MapsKeyManager {
         }
 
         try {
-            MapsInitializer.initialize(appContext)
+            MapsInitializer.initialize(wrapContext(appContext))
         } catch (e: Exception) {
             AppLog.e(TAG, "Failed to initialize Maps SDK", e)
         }

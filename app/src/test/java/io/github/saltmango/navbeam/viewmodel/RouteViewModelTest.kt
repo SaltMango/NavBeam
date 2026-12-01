@@ -167,6 +167,7 @@ class RouteViewModelTest {
         placesService: FakePlacesSearchService = FakePlacesSearchService(),
         offlineZoneStore: OfflineZoneStore? = null,
         activeMapModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
+        activeApiKeyProvider: (MapProviderMode) -> String = { "test-key" },
     ): RouteViewModel {
         val dispatchers = testDispatchers(mainRule.dispatcher)
         var sidCounter = 0
@@ -179,9 +180,10 @@ class RouteViewModelTest {
         )
         val router = RouteRouter(
             activeModeProvider = activeMapModeProvider,
-            apiKeyProvider = { "test-key" },
+            apiKeyProvider = activeApiKeyProvider,
             dispatchers = dispatchers,
             directionsFetcher = { _, from, stops -> routeHandler(from, stops) },
+            routesFetcher = { _, from, stops -> routeHandler(from, stops) },
         )
         val timeSource = object : TimeSource {
             override fun wallTimeMs(): Long = 1_700_000_000_000L
@@ -196,6 +198,7 @@ class RouteViewModelTest {
             timeSource = timeSource,
             offlineZoneStore = offlineZoneStore,
             activeMapModeProvider = activeMapModeProvider,
+            activeApiKeyProvider = activeApiKeyProvider,
             onEvent = { _, _ -> },
         )
     }
@@ -384,5 +387,158 @@ class RouteViewModelTest {
             assertNull(vm.state.value.route)
             assertFalse(vm.state.value.routing)
             assertTrue(vm.state.value.zoneCoverageIssue is ZoneCoverageResult.Issue.NoZonesDownloaded)
+        }
+
+    @Test
+    fun addingDirectionsApiKey_clearsSearchAndRouteErrorsAndRefreshesPredictionsAndRoute() =
+        runTest(mainRule.dispatcher) {
+            var currentKey = ""
+            var searchCalls = 0
+            var routeCalls = 0
+            val places = object : PlacesSearchService {
+                override suspend fun searchPredictions(query: String): PlacesSearchResult {
+                    searchCalls++
+                    return if (currentKey.isBlank()) {
+                        PlacesSearchResult.Error("Directions API key missing. Add it in Menu settings.")
+                    } else {
+                        PlacesSearchResult.Success(listOf(PlacePrediction("p-1", "Nandi Hills", "Karnataka")))
+                    }
+                }
+
+                override suspend fun fetchPlaceLocation(placeId: String, fallbackName: String): SharedLocation? = null
+                override suspend fun reverseGeocode(lat: Double, lng: Double): String? = null
+            }
+            val dispatchers = testDispatchers(mainRule.dispatcher)
+            val repo = NavigationRepository(
+                placeStore = FakePlaceStore(),
+                routeStore = FakeRouteStore(),
+                recentStore = FakeRecentStore(),
+                dispatchers = dispatchers,
+            )
+            val router = RouteRouter(
+                activeModeProvider = { MapProviderMode.DIRECTIONS },
+                apiKeyProvider = { currentKey },
+                dispatchers = dispatchers,
+                directionsFetcher = { _, from, stops ->
+                    routeCalls++
+                    RouteOutcome.Success(sampleRoute(from, stops.last()))
+                },
+            )
+            val testVm = RouteViewModel(
+                repo = repo,
+                placesSearchService = places,
+                routeRouter = router,
+                lastKnownOriginProvider = { GeoPoint(12.9716, 77.5946) },
+                dispatchers = dispatchers,
+                timeSource = object : TimeSource {
+                    override fun wallTimeMs(): Long = 1_700_000_000_000L
+                    override fun monotonicNanos(): Long = 1_000_000L
+                },
+                activeMapModeProvider = { MapProviderMode.DIRECTIONS },
+                activeApiKeyProvider = { currentKey },
+                onEvent = { _, _ -> },
+            )
+
+            // 1. User types search query before adding key -> searchError shown
+            testVm.setSearchQuery("Nandi")
+            advanceTimeBy(350L)
+            advanceUntilIdle()
+            assertEquals("Directions API key missing. Add it in Menu settings.", testVm.searchError.value)
+            assertTrue(testVm.predictions.value.isEmpty())
+
+            // 2. User selects a saved/dropped pin before adding key -> routeError shown
+            testVm.computeRoute(13.3702, 77.6835, "Nandi Hills")
+            advanceUntilIdle()
+            assertNull(testVm.state.value.route)
+            assertTrue(testVm.state.value.routeError?.contains("missing", ignoreCase = true) == true)
+
+            // 3. User adds the Directions API key and refreshes provider state
+            currentKey = "AIzaSyWorkingDirectionsKey"
+            testVm.setActiveStopIndex(0)
+            testVm.onMapProviderModeChanged()
+            advanceUntilIdle()
+
+            assertNull(testVm.searchError.value)
+            assertEquals(1, testVm.predictions.value.size)
+            assertNull(testVm.state.value.routeError)
+            assertNotNull(testVm.state.value.route)
+            assertEquals(1, routeCalls)
+
+            // 4. Calling onMapProviderModeChanged again without mode/key changes does not refetch
+            val callsBefore = searchCalls to routeCalls
+            testVm.onMapProviderModeChanged()
+            advanceUntilIdle()
+            assertEquals(callsBefore, searchCalls to routeCalls)
+        }
+
+    @Test
+    fun switchingGoogleModeOrKey_recomputesRouteAndDiscardsStaleInFlightResult() =
+        runTest(mainRule.dispatcher) {
+            var currentMode = MapProviderMode.DIRECTIONS
+            var currentKey = "AIzaSyOldKey"
+            val dispatchers = testDispatchers(mainRule.dispatcher)
+            val firstRequest = CompletableDeferred<RouteOutcome>()
+            var callIndex = 0
+            val suspendingRouter = object : RouteRouter(
+                activeModeProvider = { currentMode },
+                apiKeyProvider = { currentKey },
+                dispatchers = dispatchers,
+            ) {
+                override suspend fun routeWithOutcome(
+                    from: GeoPoint,
+                    stops: List<GeoPoint>,
+                    mode: MapProviderMode,
+                    dispatcher: CoroutineDispatcher,
+                ): RouteOutcome {
+                    callIndex++
+                    return when (callIndex) {
+                        1 -> firstRequest.await()
+                        2 -> RouteOutcome.Success(sampleRoute(from, stops.last()).copy(totalMeters = 42_000.0))
+                        else -> RouteOutcome.Success(sampleRoute(from, stops.last()).copy(totalMeters = 51_000.0))
+                    }
+                }
+            }
+            val repo = NavigationRepository(
+                placeStore = FakePlaceStore(),
+                routeStore = FakeRouteStore(),
+                recentStore = FakeRecentStore(),
+                dispatchers = dispatchers,
+            )
+            val vm = RouteViewModel(
+                repo = repo,
+                placesSearchService = FakePlacesSearchService(),
+                routeRouter = suspendingRouter,
+                lastKnownOriginProvider = { GeoPoint(12.9716, 77.5946) },
+                dispatchers = dispatchers,
+                timeSource = object : TimeSource {
+                    override fun wallTimeMs(): Long = 1_700_000_000_000L
+                    override fun monotonicNanos(): Long = 1_000_000L
+                },
+                activeMapModeProvider = { currentMode },
+                activeApiKeyProvider = { currentKey },
+                onEvent = { _, _ -> },
+            )
+
+            // Start route with old key and advance until in-flight, then update key before first request returns
+            vm.computeRoute(13.0827, 80.2707, "Coast")
+            testScheduler.runCurrent()
+            currentKey = "AIzaSyNewKey"
+            vm.onMapProviderModeChanged()
+            advanceUntilIdle()
+            assertEquals("42 km", vm.state.value.distanceText)
+
+            // Late completion of first request must not clobber the newer route
+            firstRequest.complete(
+                RouteOutcome.Failure(RouteError.REQUEST_DENIED, "The provided API key is invalid.")
+            )
+            advanceUntilIdle()
+            assertEquals("42 km", vm.state.value.distanceText)
+            assertNull(vm.state.value.routeError)
+
+            // Switching to Routes API mode recomputes using the new provider
+            currentMode = MapProviderMode.ROUTES
+            vm.onMapProviderModeChanged()
+            advanceUntilIdle()
+            assertEquals("51 km", vm.state.value.distanceText)
         }
 }

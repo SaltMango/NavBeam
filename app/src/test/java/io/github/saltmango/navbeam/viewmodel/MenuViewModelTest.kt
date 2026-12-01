@@ -64,6 +64,7 @@ class MenuViewModelTest {
         var bikeNameState = "Himalayan"
         var modeState = MapProviderMode.DIRECTIONS
         val keys = mutableMapOf<MapProviderMode, String>()
+        var setApiKeyResult = true
         var applyCount = 0
         var verifyCalls = 0
         var verifyResult: (MapProviderMode, String) -> RouteOutcome = { _, _ ->
@@ -101,7 +102,11 @@ class MenuViewModelTest {
         override fun getMapProviderMode(): MapProviderMode = modeState
         override fun setMapProviderMode(mode: MapProviderMode) { this.modeState = mode }
         override fun getApiKey(mode: MapProviderMode): String = keys[mode].orEmpty()
-        override fun setApiKey(mode: MapProviderMode, value: String) { keys[mode] = value }
+        override fun setApiKey(mode: MapProviderMode, value: String): Boolean {
+            if (!setApiKeyResult) return false
+            keys[mode] = value
+            return true
+        }
         override fun applyMapsKey() { applyCount++ }
         override fun hasRequiredMapsKey(): Boolean = !modeState.requiresGoogleKey || !keys[modeState].isNullOrBlank()
         override fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome {
@@ -287,5 +292,31 @@ class MenuViewModelTest {
         vm.verifyAndSaveApiKey(MapProviderMode.DIRECTIONS, "   ")
         assertEquals(0, settings.verifyCalls)
         assertTrue(vm.uiState.value.apiKeyVerifyError?.contains("Directions") == true)
+    }
+
+    @Test
+    fun `saveApiKey and verifyAndSaveApiKey do not report saved when persistence fails`() = runTest {
+        val settings = FakeSettingsPort().apply { setApiKeyResult = false }
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        assertFalse(vm.saveApiKey(MapProviderMode.DIRECTIONS, "AIzaSyWillFailEncrypt"))
+        assertEquals("", vm.uiState.value.directionsApiKey)
+        assertFalse(vm.uiState.value.hasRequiredMapsKey)
+
+        var verifiedCallbackCalled = false
+        vm.verifyAndSaveApiKey(MapProviderMode.DIRECTIONS, "AIzaSyVerifiedButEncryptFails") {
+            verifiedCallbackCalled = true
+        }
+        advanceUntilIdle()
+
+        assertFalse(verifiedCallbackCalled)
+        assertEquals("", vm.uiState.value.directionsApiKey)
+        assertFalse(vm.uiState.value.hasRequiredMapsKey)
+        assertTrue(vm.uiState.value.apiKeyVerifyError?.contains("failed to save", ignoreCase = true) == true)
     }
 }

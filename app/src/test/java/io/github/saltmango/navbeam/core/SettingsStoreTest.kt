@@ -57,8 +57,8 @@ class SettingsStoreTest {
         assertEquals(MapProviderMode.DIRECTIONS, SettingsStore.getMapProviderMode(store))
 
         // Save separate keys for Directions and Routes
-        SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "  AIzaSyDirectionsKey1234  ", encrypt)
-        SettingsStore.setApiKey(store, MapProviderMode.ROUTES, "AIzaSyRoutesKey5678", encrypt)
+        assertTrue(SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "  AIzaSyDirectionsKey1234  ", encrypt))
+        assertTrue(SettingsStore.setApiKey(store, MapProviderMode.ROUTES, "AIzaSyRoutesKey5678", encrypt))
 
         assertEquals(
             "AIzaSyDirectionsKey1234",
@@ -82,14 +82,26 @@ class SettingsStoreTest {
         assertNull(SettingsStore.apiKeyStorageSlot(MapProviderMode.OSM))
         assertEquals("", SettingsStore.getApiKey(store, MapProviderMode.OSM, decrypt))
 
-        // Attempting to store a key under OSM is a no-op
-        SettingsStore.setApiKey(store, MapProviderMode.OSM, "ignored", encrypt)
+        // Attempting to store a key under OSM returns false and is a no-op
+        assertFalse(SettingsStore.setApiKey(store, MapProviderMode.OSM, "ignored", encrypt))
         assertEquals("", SettingsStore.getApiKey(store, MapProviderMode.OSM, decrypt))
 
         // Clearing Directions key leaves Routes key intact
-        SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "   ", encrypt)
+        assertTrue(SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "   ", encrypt))
         assertEquals("", SettingsStore.getApiKey(store, MapProviderMode.DIRECTIONS, decrypt))
         assertEquals("AIzaSyRoutesKey5678", SettingsStore.getApiKey(store, MapProviderMode.ROUTES, decrypt))
+    }
+
+    @Test
+    fun settingsStore_returnsFalseAndPreservesPreviousValueWhenEncryptionFails() {
+        val store = FakeKeyStore()
+        val aesKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val workingEncrypt: (String) -> String = { SecretStore.encryptWithKey(it, aesKey) }
+        val workingDecrypt: (String) -> String? = { SecretStore.decryptWithKey(it, aesKey) }
+
+        assertTrue(SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "AIzaSyInitialKey", workingEncrypt))
+        assertFalse(SettingsStore.setApiKey(store, MapProviderMode.DIRECTIONS, "AIzaSyBrokenSave") { null })
+        assertEquals("AIzaSyInitialKey", SettingsStore.getApiKey(store, MapProviderMode.DIRECTIONS, workingDecrypt))
     }
 
     @Test

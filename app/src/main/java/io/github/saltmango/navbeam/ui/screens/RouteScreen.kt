@@ -43,6 +43,7 @@ import io.github.saltmango.navbeam.ui.theme.*
 import io.github.saltmango.navbeam.viewmodel.AppViewModel
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
+import io.github.saltmango.navbeam.viewmodel.MenuEvent
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
@@ -100,10 +101,38 @@ fun RouteScreen(
     val currentRouteColor = remember(menuUi.routeColorName, menuUi.customRouteColorHex) {
         resolveRouteColor(menuUi.routeColorName, menuUi.customRouteColorHex, colors.routeFallback)
     }
+    val activeApiKey = when (menuUi.mapProviderMode) {
+        MapProviderMode.DIRECTIONS -> menuUi.directionsApiKey
+        MapProviderMode.ROUTES -> menuUi.routesApiKey
+        MapProviderMode.OSM -> ""
+    }
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
         routeViewModel.onMapProviderModeChanged()
+    }
+
+    LaunchedEffect(menuUi.mapProviderMode, menuUi.hasRequiredMapsKey, activeApiKey) {
+        routeViewModel.onMapProviderModeChanged()
+    }
+
+    LaunchedEffect(menuViewModel) {
+        menuViewModel.events.collect { event ->
+            when (event) {
+                is MenuEvent.ShowToast -> {
+                    Toast.makeText(ctx, event.message, Toast.LENGTH_SHORT).show()
+                }
+                is MenuEvent.LaunchIntent -> {
+                    runCatching {
+                        ctx.startActivity(event.intent)
+                    }.onFailure {
+                        event.fallbackToast?.let { msg ->
+                            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -249,22 +278,24 @@ fun RouteScreen(
                 val isRedirecting = dashUi.stage == ConnStage.STREAMING && routeState.destination != null
                 val showGoogleMap = menuUi.mapProviderMode.requiresGoogleKey && menuUi.hasRequiredMapsKey
                 if (showGoogleMap && !sent && !isRedirecting) {
-                    NavBeamMap(
-                        riderLat = null,
-                        riderLng = null,
-                        dest = dest?.let { it.lat to it.lng },
-                        stops = routeState.stops.mapNotNull { it.location },
-                        routePoints = routeState.route?.geometry.orEmpty(),
-                        hasLocationPermission = hasLocationPermission(),
-                        fitRoute = true,
-                        routeColor = currentRouteColor,
-                        routeWidth = menuUi.routeLineWidth,
-                        onRequestCurrentLocation = appViewModel::requestCurrentLocation,
-                        onMapClick = { latLng ->
-                            routeViewModel.selectLocationFromMap(latLng.latitude, latLng.longitude)
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    key(menuUi.mapProviderMode, activeApiKey) {
+                        NavBeamMap(
+                            riderLat = null,
+                            riderLng = null,
+                            dest = dest?.let { it.lat to it.lng },
+                            stops = routeState.stops.mapNotNull { it.location },
+                            routePoints = routeState.route?.geometry.orEmpty(),
+                            hasLocationPermission = hasLocationPermission(),
+                            fitRoute = true,
+                            routeColor = currentRouteColor,
+                            routeWidth = menuUi.routeLineWidth,
+                            onRequestCurrentLocation = appViewModel::requestCurrentLocation,
+                            onMapClick = { latLng ->
+                                routeViewModel.selectLocationFromMap(latLng.latitude, latLng.longitude)
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 } else {
                     if (sent || isRedirecting) {
                         Box(
@@ -310,11 +341,19 @@ fun RouteScreen(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "To search routes and view the map, add your ${menuUi.mapProviderMode.displayName} key in Menu settings.",
+                                    text = "Add your ${menuUi.mapProviderMode.displayName} key to search places, view the map, and calculate routes.",
                                     color = colors.textLo,
                                     fontSize = 12.sp,
                                     textAlign = TextAlign.Center,
                                     fontFamily = GeistFamily,
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                NavBeamButton(
+                                    label = "Add ${menuUi.mapProviderMode.displayName} Key",
+                                    icon = NavBeamIcons.Lock,
+                                    onClick = { showMapProviderSheet = true },
+                                    variant = BtnVariant.Primary,
+                                    size = BtnSize.Sm,
                                 )
                             }
                         }

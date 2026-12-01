@@ -19,6 +19,7 @@ import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.*
 import com.google.maps.android.compose.*
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapsKeyManager
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.MapRoute
@@ -47,6 +48,7 @@ fun NavBeamMap(
     onMapClick: ((LatLng) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val mapsContext = remember(context) { MapsKeyManager.wrapContext(context) }
     val cameraPositionState = rememberCameraPositionState()
 
     val uiSettings = remember {
@@ -77,8 +79,8 @@ fun NavBeamMap(
     var riderIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
     var destIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
 
-    LaunchedEffect(Unit) {
-        MapsInitializer.initialize(context)
+    LaunchedEffect(mapsContext) {
+        MapsInitializer.initialize(mapsContext)
         riderIcon = BitmapDescriptorFactory.fromBitmap(chevronBitmap())
         destIcon = BitmapDescriptorFactory.fromBitmap(destPinBitmap())
     }
@@ -102,13 +104,14 @@ fun NavBeamMap(
     }
 
     Box(modifier = modifier) {
-        GoogleMap(
-            modifier = Modifier.fillMaxSize(),
-            cameraPositionState = cameraPositionState,
-            uiSettings = uiSettings,
-            properties = properties,
-            onMapClick = { onMapClick?.invoke(it) },
-        ) {
+        CompositionLocalProvider(LocalContext provides mapsContext) {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
+                cameraPositionState = cameraPositionState,
+                uiSettings = uiSettings,
+                properties = properties,
+                onMapClick = { onMapClick?.invoke(it) },
+            ) {
             if (routePoints.size >= 2) {
                 Polyline(
                     points = routePoints.map { LatLng(it.lat, it.lng) },
@@ -164,6 +167,7 @@ fun NavBeamMap(
                         flat = true,
                     )
                 }
+            }
             }
         }
 

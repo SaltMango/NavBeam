@@ -3,7 +3,6 @@ package io.github.saltmango.navbeam.core
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -22,30 +21,48 @@ object SecretStore {
     private const val IV_BYTES = 12
     private const val PREFIX = "v1:"
 
-    private val rng = SecureRandom()
+    private const val TAG = "SecretStore"
 
     fun encrypt(plaintext: String): String? {
         if (plaintext.isEmpty()) return ""
-        return runCatching {
-            encryptWithKey(plaintext, getOrCreateKey(), rng)
-        }.getOrNull()
+        return try {
+            encryptWithKey(plaintext, getOrCreateKey())
+        } catch (firstError: Exception) {
+            AppLog.e(TAG, "Failed to encrypt preference; regenerating Keystore key", firstError)
+            runCatching { deleteKey() }.onFailure { deleteError ->
+                AppLog.e(TAG, "Failed to delete broken Keystore key", deleteError)
+            }
+            try {
+                encryptWithKey(plaintext, getOrCreateKey())
+            } catch (retryError: Exception) {
+                AppLog.e(TAG, "Preference encryption failed after Keystore key regeneration", retryError)
+                null
+            }
+        }
     }
 
     fun decrypt(encoded: String?): String? {
         if (encoded.isNullOrEmpty()) return null
-        return runCatching {
+        return try {
             decryptWithKey(encoded, getOrCreateKey())
-        }.getOrNull()
+        } catch (error: Exception) {
+            AppLog.e(TAG, "Failed to decrypt preference", error)
+            null
+        }
     }
 
     internal fun encryptWithKey(
         plaintext: String,
         key: SecretKey,
-        random: SecureRandom = rng,
     ): String {
-        val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        // AndroidKeyStore with randomizedEncryptionRequired=true rejects caller-supplied IVs,
+        // so let the provider generate the 12-byte GCM IV and read it from cipher.iv.
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        require(iv != null && iv.size == IV_BYTES) {
+            "Unexpected GCM IV length: ${iv?.size ?: -1}"
+        }
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         val combined = ByteArray(iv.size + ciphertext.size)
         iv.copyInto(combined, destinationOffset = 0)
@@ -80,5 +97,12 @@ object SecretStore {
             .build()
         keyGen.init(spec)
         return keyGen.generateKey()
+    }
+
+    private fun deleteKey() {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (ks.containsAlias(KEY_ALIAS)) {
+            ks.deleteEntry(KEY_ALIAS)
+        }
     }
 }

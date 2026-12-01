@@ -144,15 +144,16 @@ object SettingsStore {
         mode: MapProviderMode,
         value: String,
         encrypt: (String) -> String? = SecretStore::encrypt,
-    ) {
-        val slot = apiKeyStorageSlot(mode) ?: return
+    ): Boolean {
+        val slot = apiKeyStorageSlot(mode) ?: return false
         val trimmed = value.trim()
         if (trimmed.isEmpty()) {
             store.remove(slot)
-        } else {
-            val encrypted = encrypt(trimmed) ?: return
-            store.putString(slot, encrypted)
+            return true
         }
+        val encrypted = encrypt(trimmed) ?: return false
+        store.putString(slot, encrypted)
+        return true
     }
 
     fun getMapProviderMode(context: Context): MapProviderMode =
@@ -165,9 +166,8 @@ object SettingsStore {
     fun getApiKey(context: Context, mode: MapProviderMode): String =
         getApiKey(androidStore(context), mode)
 
-    fun setApiKey(context: Context, mode: MapProviderMode, value: String) {
+    fun setApiKey(context: Context, mode: MapProviderMode, value: String): Boolean =
         setApiKey(androidStore(context), mode, value)
-    }
 
     fun getActiveApiKey(context: Context): String {
         val store = androidStore(context)

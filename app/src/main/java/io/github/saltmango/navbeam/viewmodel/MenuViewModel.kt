@@ -67,7 +67,7 @@ interface MenuSettingsPort {
     fun getMapProviderMode(): MapProviderMode
     fun setMapProviderMode(mode: MapProviderMode)
     fun getApiKey(mode: MapProviderMode): String
-    fun setApiKey(mode: MapProviderMode, value: String)
+    fun setApiKey(mode: MapProviderMode, value: String): Boolean
     fun applyMapsKey()
     fun hasRequiredMapsKey(): Boolean
     fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome
@@ -226,26 +226,33 @@ class MenuViewModel(
         }
     }
 
-    fun saveApiKey(mode: MapProviderMode, rawKey: String, alsoSelectMode: Boolean = false) {
+    fun saveApiKey(mode: MapProviderMode, rawKey: String, alsoSelectMode: Boolean = false): Boolean {
         val trimmed = rawKey.trim()
         if (alsoSelectMode) {
             settings.setMapProviderMode(mode)
         }
-        if (mode.requiresGoogleKey) {
+        val persisted = if (mode.requiresGoogleKey) {
             settings.setApiKey(mode, trimmed)
+        } else {
+            true
         }
         settings.applyMapsKey()
-        val masked = settings.maskKey(trimmed)
+        val effectiveKey = if (persisted) trimmed else settings.getApiKey(mode)
+        val masked = settings.maskKey(effectiveKey)
         _uiState.update { current ->
             current.copy(
                 mapProviderMode = if (alsoSelectMode) mode else current.mapProviderMode,
-                directionsApiKey = if (mode == MapProviderMode.DIRECTIONS) trimmed else current.directionsApiKey,
-                routesApiKey = if (mode == MapProviderMode.ROUTES) trimmed else current.routesApiKey,
+                directionsApiKey = if (mode == MapProviderMode.DIRECTIONS) effectiveKey else current.directionsApiKey,
+                routesApiKey = if (mode == MapProviderMode.ROUTES) effectiveKey else current.routesApiKey,
                 directionsApiKeyMasked = if (mode == MapProviderMode.DIRECTIONS) masked else current.directionsApiKeyMasked,
                 routesApiKeyMasked = if (mode == MapProviderMode.ROUTES) masked else current.routesApiKeyMasked,
                 hasRequiredMapsKey = settings.hasRequiredMapsKey(),
             )
         }
+        if (!persisted) {
+            _events.tryEmit(MenuEvent.ShowToast("Failed to save ${mode.displayName} key securely."))
+        }
+        return persisted
     }
 
     fun clearApiKeyVerifyError() {
@@ -284,15 +291,24 @@ class MenuViewModel(
             }
             when (outcome) {
                 is RouteOutcome.Success -> {
-                    saveApiKey(mode, trimmed, alsoSelectMode = true)
-                    _uiState.update {
-                        it.copy(
-                            apiKeyVerifyingMode = null,
-                            apiKeyVerifyError = null,
-                        )
+                    val saved = saveApiKey(mode, trimmed, alsoSelectMode = true)
+                    if (saved) {
+                        _uiState.update {
+                            it.copy(
+                                apiKeyVerifyingMode = null,
+                                apiKeyVerifyError = null,
+                            )
+                        }
+                        _events.tryEmit(MenuEvent.ShowToast("${mode.displayName} key verified and saved"))
+                        onVerified()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                apiKeyVerifyingMode = null,
+                                apiKeyVerifyError = "Key verified, but failed to save securely. Try again.",
+                            )
+                        }
                     }
-                    _events.tryEmit(MenuEvent.ShowToast("${mode.displayName} key verified and saved"))
-                    onVerified()
                 }
                 is RouteOutcome.Failure -> {
                     _uiState.update {

@@ -387,17 +387,24 @@ fun DashScreen(
                                     Text("Preparing view…", color = colors.textLo, fontSize = 12.sp, fontFamily = GeistMonoFamily)
                                 }
                             } else if (menuUi.mapProviderMode.requiresGoogleKey && menuUi.hasRequiredMapsKey) {
-                                NavBeamMap(
-                                    riderLat = ui.riderLat,
-                                    riderLng = ui.riderLng,
-                                    dest = ui.destLatLng,
-                                    routePoints = ui.routePoints,
-                                    hasLocationPermission = hasEssentialPermissions(),
-                                    routeColor = currentRouteColor,
-                                    routeWidth = menuUi.routeLineWidth,
-                                    onRequestCurrentLocation = appViewModel::requestCurrentLocation,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                                val activeApiKey = when (menuUi.mapProviderMode) {
+                                    io.github.saltmango.navbeam.core.MapProviderMode.DIRECTIONS -> menuUi.directionsApiKey
+                                    io.github.saltmango.navbeam.core.MapProviderMode.ROUTES -> menuUi.routesApiKey
+                                    io.github.saltmango.navbeam.core.MapProviderMode.OSM -> ""
+                                }
+                                key(menuUi.mapProviderMode, activeApiKey) {
+                                    NavBeamMap(
+                                        riderLat = ui.riderLat,
+                                        riderLng = ui.riderLng,
+                                        dest = ui.destLatLng,
+                                        routePoints = ui.routePoints,
+                                        hasLocationPermission = hasEssentialPermissions(),
+                                        routeColor = currentRouteColor,
+                                        routeWidth = menuUi.routeLineWidth,
+                                        onRequestCurrentLocation = appViewModel::requestCurrentLocation,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                         }
                     }

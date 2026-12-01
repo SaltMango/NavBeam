@@ -170,9 +170,19 @@ fun HomeScreen(
         }
     }
 
+    val activeApiKey = when (menuUi.mapProviderMode) {
+        MapProviderMode.DIRECTIONS -> menuUi.directionsApiKey
+        MapProviderMode.ROUTES -> menuUi.routesApiKey
+        MapProviderMode.OSM -> ""
+    }
+
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
         appViewModel.refreshSystemReadiness()
+    }
+
+    LaunchedEffect(menuUi.mapProviderMode, menuUi.hasRequiredMapsKey, activeApiKey) {
+        routeViewModel.onMapProviderModeChanged()
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current

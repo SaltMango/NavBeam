@@ -83,6 +83,7 @@ class RouteViewModel(
     private val timeSource: TimeSource = AndroidTimeSource,
     private val offlineZoneStore: OfflineZoneStore? = null,
     private val activeMapModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
+    private val activeApiKeyProvider: (MapProviderMode) -> String = { "" },
     private val onEvent: (String, Array<Pair<String, Any?>>) -> Unit = { name, attrs ->
         AppLog.event(name, *attrs)
     },
@@ -118,6 +119,8 @@ class RouteViewModel(
     val prefetchCommands = _prefetchCommands.asSharedFlow()
 
     private var routeJob: Job? = null
+    private var searchRefreshJob: Job? = null
+    private var lastProviderSignature: String = currentProviderSignature()
 
     init {
         reloadSaved()
@@ -153,11 +156,13 @@ class RouteViewModel(
     }
 
     fun setSearchQuery(query: String) {
+        searchRefreshJob?.cancel()
         _searchQuery.value = query
         _searchError.value = null
     }
 
     fun clearSearch() {
+        searchRefreshJob?.cancel()
         _searchQuery.value = ""
         _predictions.value = emptyList()
         _searchError.value = null
@@ -320,11 +325,57 @@ class RouteViewModel(
         }
     }
 
-    fun onMapProviderModeChanged() {
-        evaluateOsmZoneCoverage(recomputeIfCovered = true)
+    private fun currentProviderSignature(mode: MapProviderMode = activeMapModeProvider()): String {
+        val key = if (mode.requiresGoogleKey) activeApiKeyProvider(mode).trim() else ""
+        return "${mode.prefValue}:$key"
     }
 
-    private fun evaluateOsmZoneCoverage(recomputeIfCovered: Boolean) {
+    fun onMapProviderModeChanged() {
+        val mode = activeMapModeProvider()
+        val newSignature = currentProviderSignature(mode)
+        val providerChanged = newSignature != lastProviderSignature
+        lastProviderSignature = newSignature
+
+        if (providerChanged && _searchError.value != null) {
+            _searchError.value = null
+        }
+
+        val query = _searchQuery.value
+        val isSearchInputActive = _state.value.stops.isEmpty() || _activeStopIndex.value != null
+        if (providerChanged && query.isNotBlank() && isSearchInputActive) {
+            searchRefreshJob?.cancel()
+            searchRefreshJob = viewModelScope.launch {
+                fetchPredictions(query)
+            }
+        }
+
+        if (mode == MapProviderMode.OSM) {
+            evaluateOsmZoneCoverage(recomputeIfCovered = true, forceRecomputeIfCovered = providerChanged)
+            return
+        }
+
+        val current = _state.value
+        val hadOsmIssue = current.zoneCoverageIssue != null
+        val resolvedStops = current.stops.mapNotNull { it.location }
+
+        if (hadOsmIssue || (providerChanged && current.routeError != null)) {
+            _state.update {
+                it.copy(
+                    zoneCoverageIssue = null,
+                    routeError = null,
+                )
+            }
+        }
+
+        if (resolvedStops.isNotEmpty() && (hadOsmIssue || providerChanged)) {
+            computeRouteFromCurrentStops()
+        }
+    }
+
+    private fun evaluateOsmZoneCoverage(
+        recomputeIfCovered: Boolean,
+        forceRecomputeIfCovered: Boolean = false,
+    ) {
         val current = _state.value
         if (activeMapModeProvider() != MapProviderMode.OSM) {
             val existingIssue = current.zoneCoverageIssue
@@ -372,7 +423,7 @@ class RouteViewModel(
                         routeError = if (hadIssue) null else it.routeError,
                     )
                 }
-                if (recomputeIfCovered && hadIssue && resolvedStops.isNotEmpty()) {
+                if (recomputeIfCovered && (hadIssue || forceRecomputeIfCovered) && resolvedStops.isNotEmpty()) {
                     computeRouteFromCurrentStops()
                 }
             }
@@ -449,10 +500,11 @@ class RouteViewModel(
         }
 
         val requestedMode = activeMapModeProvider()
+        val requestedSignature = currentProviderSignature(requestedMode)
         routeJob = viewModelScope.launch {
             val stopGeoPoints = resolvedStops.map { GeoPoint(it.lat, it.lng) }
             val outcome = routeRouter.routeWithOutcome(origin, stopGeoPoints, mode = requestedMode)
-            if (activeMapModeProvider() != requestedMode) return@launch
+            if (currentProviderSignature() != requestedSignature) return@launch
             when (outcome) {
                 is RouteOutcome.Success -> {
                     val r = outcome.route
