@@ -446,6 +446,15 @@ fun RouteScreen(
                         showMapProviderSheet = false
                     }
                 },
+                onClearKey = { mode ->
+                    menuViewModel.saveApiKey(mode, "", alsoSelectMode = false)
+                    routeViewModel.onMapProviderModeChanged()
+                },
+                onOpenOfflineZones = {
+                    menuViewModel.clearApiKeyVerifyError()
+                    showMapProviderSheet = false
+                    onOpenOfflineZones(null)
+                },
                 onClearVerifyError = menuViewModel::clearApiKeyVerifyError,
                 onDismiss = {
                     menuViewModel.clearApiKeyVerifyError()

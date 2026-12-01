@@ -1,5 +1,13 @@
 package io.github.saltmango.navbeam.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -33,6 +40,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -99,8 +107,10 @@ fun RouteActiveMapChip(
 
 /**
  * Modal bottom sheet letting riders choose between Google Directions API, Google Routes API, and OSM.
- * Selecting a Google mode without a stored API key reveals an inline key input and verifies the key
- * against the selected Google endpoint before saving.
+ * Tapping an available provider highlights it until confirmed via the bottom action button.
+ * Selecting a Google mode without a stored API key reveals an inline masked key input and verifies
+ * the key against the selected Google endpoint before saving. Once saved, keys cannot be viewed
+ * or edited—only deleted so a new key can be added.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,6 +125,8 @@ fun RouteMapProviderBottomSheet(
     onVerifyAndSaveKey: (MapProviderMode, String) -> Unit,
     onClearVerifyError: () -> Unit,
     onDismiss: () -> Unit,
+    onClearKey: ((MapProviderMode) -> Unit)? = null,
+    onOpenOfflineZones: (() -> Unit)? = null,
 ) {
     val colors = NavBeamTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -127,7 +139,21 @@ fun RouteMapProviderBottomSheet(
         },
         sheetState = sheetState,
         containerColor = colors.surf1,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.line2) },
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(colors.line2),
+                )
+            }
+        },
     ) {
         RouteMapProviderSheetContent(
             selectedMode = selectedMode,
@@ -141,6 +167,8 @@ fun RouteMapProviderBottomSheet(
                 onDismiss()
             },
             onVerifyAndSaveKey = onVerifyAndSaveKey,
+            onClearKey = onClearKey,
+            onOpenOfflineZones = onOpenOfflineZones,
             onClearVerifyError = onClearVerifyError,
             onDismiss = {
                 if (verifyingMode == null) {
@@ -162,6 +190,8 @@ private fun RouteMapProviderSheetContent(
     verifyError: String?,
     onSelectMode: (MapProviderMode) -> Unit,
     onVerifyAndSaveKey: (MapProviderMode, String) -> Unit,
+    onClearKey: ((MapProviderMode) -> Unit)?,
+    onOpenOfflineZones: (() -> Unit)?,
     onClearVerifyError: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -174,21 +204,25 @@ private fun RouteMapProviderSheetContent(
         MapProviderMode.OSM -> true
     }
 
-    var keyPromptMode by remember(selectedMode, hasDirectionsKey, hasRoutesKey) {
-        mutableStateOf(selectedMode.takeIf { it.requiresGoogleKey && !hasKeyFor(it) })
-    }
-    var apiKeyInput by remember(keyPromptMode) { mutableStateOf("") }
-    val highlightedMode = keyPromptMode ?: selectedMode
+    var pendingMode by remember(selectedMode) { mutableStateOf(selectedMode) }
+    var apiKeyInput by remember(pendingMode, hasDirectionsKey, hasRoutesKey) { mutableStateOf("") }
+    val needsKeyForPending = pendingMode.requiresGoogleKey && !hasKeyFor(pendingMode)
     val isVerifying = verifyingMode != null
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 20.dp)
-            .padding(top = 4.dp, bottom = 24.dp),
+            .padding(bottom = 24.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +262,8 @@ private fun RouteMapProviderSheetContent(
             modifier = Modifier.fillMaxWidth(),
         ) {
             modes.forEach { mode ->
-                val isSelected = mode == highlightedMode
+                val isSelected = mode == pendingMode
+                val isActive = mode == selectedMode
                 val (title, subtitle, icon) = when (mode) {
                     MapProviderMode.DIRECTIONS -> Triple(
                         "Google Directions API",
@@ -263,7 +298,7 @@ private fun RouteMapProviderSheetContent(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(cardShape)
@@ -275,16 +310,8 @@ private fun RouteMapProviderSheetContent(
                         )
                         .semantics { selected = isSelected }
                         .clickable(enabled = !isVerifying, role = Role.RadioButton) {
-                            if (mode.requiresGoogleKey && !hasKeyFor(mode)) {
-                                if (keyPromptMode != mode) {
-                                    onClearVerifyError()
-                                    keyPromptMode = mode
-                                }
-                            } else {
-                                onClearVerifyError()
-                                keyPromptMode = null
-                                onSelectMode(mode)
-                            }
+                            onClearVerifyError()
+                            pendingMode = mode
                         }
                         .padding(horizontal = 16.dp, vertical = 15.dp),
                 ) {
@@ -331,6 +358,34 @@ private fun RouteMapProviderSheetContent(
                         )
                     }
 
+                    if (isActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .height(24.dp)
+                                .clip(CircleShape)
+                                .background(colors.primaryTint)
+                                .border(1.dp, colors.primaryTint2, CircleShape)
+                                .padding(horizontal = 8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary),
+                            )
+                            Text(
+                                text = "Active",
+                                color = colors.primary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = GeistFamily,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -357,135 +412,206 @@ private fun RouteMapProviderSheetContent(
             }
         }
 
-        val promptMode = keyPromptMode
-        if (promptMode != null) {
-            Spacer(Modifier.height(14.dp))
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(NavBeamTheme.shapes.card)
-                    .background(colors.surf2)
-                    .border(1.dp, colors.line, NavBeamTheme.shapes.card)
-                    .padding(14.dp),
-            ) {
-                Text(
-                    text = "${promptMode.displayName} Key",
-                    color = colors.textHi,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = GeistFamily,
-                )
-                Text(
-                    text = when (promptMode) {
-                        MapProviderMode.DIRECTIONS ->
-                            "Paste your Google Cloud key (Directions API, Maps SDK, Places API). We'll check that it works before saving."
-                        MapProviderMode.ROUTES ->
-                            "Paste your Google Cloud key (Routes API, Maps SDK, Places API). We'll check that it works before saving."
-                        MapProviderMode.OSM -> ""
-                    },
-                    color = colors.textMid,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontFamily = GeistFamily,
-                )
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = {
-                        apiKeyInput = it
-                        onClearVerifyError()
-                    },
-                    placeholder = { Text("AIzaSy...") },
-                    singleLine = true,
-                    enabled = !isVerifying,
-                    isError = verifyError != null,
-                    shape = NavBeamTheme.shapes.input,
-                    trailingIcon = {
-                        if (apiKeyInput.isNotEmpty() && !isVerifying) {
-                            IconButton(
-                                onClick = {
-                                    apiKeyInput = ""
-                                    onClearVerifyError()
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = NavBeamIcons.X,
-                                    contentDescription = "Clear key",
-                                    tint = colors.textLo,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (apiKeyInput.isNotBlank() && !isVerifying) {
-                                onVerifyAndSaveKey(promptMode, apiKeyInput)
+        AnimatedContent(
+            targetState = needsKeyForPending,
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120)))
+                    .using(null)
+            },
+            label = "map-provider-bottom-content",
+        ) { showKeyEntry ->
+            if (showKeyEntry) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp)
+                        .clip(NavBeamTheme.shapes.card)
+                        .background(colors.surf2)
+                        .border(1.dp, colors.line, NavBeamTheme.shapes.card)
+                        .padding(14.dp),
+                ) {
+                    Text(
+                        text = "${pendingMode.displayName} Key",
+                        color = colors.textHi,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = GeistFamily,
+                    )
+                    Text(
+                        text = when (pendingMode) {
+                            MapProviderMode.DIRECTIONS ->
+                                "Paste your Google Cloud key (Directions API, Maps SDK, Places API). We'll check that it works before saving."
+                            MapProviderMode.ROUTES ->
+                                "Paste your Google Cloud key (Routes API, Maps SDK, Places API). We'll check that it works before saving."
+                            MapProviderMode.OSM -> ""
+                        },
+                        color = colors.textMid,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontFamily = GeistFamily,
+                    )
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = {
+                            apiKeyInput = it
+                            onClearVerifyError()
+                        },
+                        placeholder = { Text("Paste Google API key") },
+                        singleLine = true,
+                        enabled = !isVerifying,
+                        isError = verifyError != null,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = NavBeamTheme.shapes.input,
+                        trailingIcon = {
+                            if (apiKeyInput.isNotEmpty() && !isVerifying) {
+                                IconButton(
+                                    onClick = {
+                                        apiKeyInput = ""
+                                        onClearVerifyError()
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = NavBeamIcons.X,
+                                        contentDescription = "Clear input",
+                                        tint = colors.textLo,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         },
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.primary,
-                        unfocusedBorderColor = colors.line2,
-                        errorBorderColor = colors.alert,
-                        focusedContainerColor = colors.surf1,
-                        unfocusedContainerColor = colors.surf1,
-                        errorContainerColor = colors.surf1,
-                        focusedTextColor = colors.textHi,
-                        unfocusedTextColor = colors.textHi,
-                        cursorColor = colors.primary,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (apiKeyInput.isNotBlank() && !isVerifying) {
+                                    onVerifyAndSaveKey(pendingMode, apiKeyInput)
+                                }
+                            },
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.line2,
+                            errorBorderColor = colors.alert,
+                            focusedContainerColor = colors.surf1,
+                            unfocusedContainerColor = colors.surf1,
+                            errorContainerColor = colors.surf1,
+                            focusedTextColor = colors.textHi,
+                            unfocusedTextColor = colors.textHi,
+                            cursorColor = colors.primary,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
-                if (verifyError != null) {
+                    if (verifyError != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.alertTint)
+                                .border(1.dp, colors.alert.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = NavBeamIcons.ErrorOutline,
+                                contentDescription = null,
+                                tint = colors.alert,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = verifyError,
+                                color = colors.alert,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                fontFamily = GeistFamily,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.alertTint)
-                            .border(1.dp, colors.alert.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = NavBeamIcons.ErrorOutline,
-                            contentDescription = null,
-                            tint = colors.alert,
-                            modifier = Modifier.size(16.dp),
+                        if (isVerifying) {
+                            CircularProgressIndicator(
+                                color = colors.primary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        NavBeamButton(
+                            label = "Close",
+                            variant = BtnVariant.Ghost,
+                            onClick = onDismiss,
+                            enabled = !isVerifying,
                         )
-                        Text(
-                            text = verifyError,
-                            color = colors.alert,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            fontFamily = GeistFamily,
+                        NavBeamButton(
+                            label = if (isVerifying) "Checking key..." else "Save & Verify",
+                            icon = if (isVerifying) null else NavBeamIcons.Check,
+                            onClick = { onVerifyAndSaveKey(pendingMode, apiKeyInput) },
+                            enabled = apiKeyInput.isNotBlank() && !isVerifying,
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
+            } else {
+                val hasSelectionChange = pendingMode != selectedMode
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
                 ) {
-                    if (isVerifying) {
-                        CircularProgressIndicator(
-                            color = colors.primary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
+                    if (pendingMode.requiresGoogleKey && hasKeyFor(pendingMode) && onClearKey != null) {
+                        NavBeamButton(
+                            label = "Delete Key",
+                            icon = NavBeamIcons.Trash,
+                            variant = BtnVariant.Danger,
+                            onClick = {
+                                onClearVerifyError()
+                                apiKeyInput = ""
+                                onClearKey(pendingMode)
+                            },
+                            enabled = !isVerifying,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else if (pendingMode == MapProviderMode.OSM && onOpenOfflineZones != null) {
+                        NavBeamButton(
+                            label = "Manage Map",
+                            icon = NavBeamIcons.Download,
+                            variant = BtnVariant.Secondary,
+                            onClick = onOpenOfflineZones,
+                            enabled = !isVerifying,
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                    NavBeamButton(
-                        label = if (isVerifying) "Checking key..." else "Save & Verify",
-                        icon = if (isVerifying) null else NavBeamIcons.Check,
-                        onClick = { onVerifyAndSaveKey(promptMode, apiKeyInput) },
-                        enabled = apiKeyInput.isNotBlank() && !isVerifying,
-                        modifier = Modifier.weight(1f),
-                    )
+
+                    if (hasSelectionChange) {
+                        NavBeamButton(
+                            label = "Confirm",
+                            icon = NavBeamIcons.Check,
+                            variant = BtnVariant.Primary,
+                            onClick = {
+                                onClearVerifyError()
+                                onSelectMode(pendingMode)
+                            },
+                            enabled = !isVerifying,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        NavBeamButton(
+                            label = "Close",
+                            variant = BtnVariant.Secondary,
+                            onClick = onDismiss,
+                            enabled = !isVerifying,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -506,6 +632,8 @@ private fun RouteMapProviderSheetLightPreview() {
                 verifyError = "API key not valid. Please pass a valid API key.",
                 onSelectMode = {},
                 onVerifyAndSaveKey = { _, _ -> },
+                onClearKey = {},
+                onOpenOfflineZones = null,
                 onClearVerifyError = {},
                 onDismiss = {},
             )
@@ -527,6 +655,8 @@ private fun RouteMapProviderSheetDarkPreview() {
                 verifyError = null,
                 onSelectMode = {},
                 onVerifyAndSaveKey = { _, _ -> },
+                onClearKey = {},
+                onOpenOfflineZones = null,
                 onClearVerifyError = {},
                 onDismiss = {},
             )

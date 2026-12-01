@@ -319,4 +319,24 @@ class MenuViewModelTest {
         assertFalse(vm.uiState.value.hasRequiredMapsKey)
         assertTrue(vm.uiState.value.apiKeyVerifyError?.contains("failed to save", ignoreCase = true) == true)
     }
+
+    @Test
+    fun `clearing api key via saveApiKey resets key state and readiness`() {
+        val settings = FakeSettingsPort().apply {
+            modeState = MapProviderMode.DIRECTIONS
+            keys[MapProviderMode.DIRECTIONS] = "AIzaSyExistingKey123"
+        }
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        assertTrue(vm.uiState.value.hasRequiredMapsKey)
+        assertTrue(vm.saveApiKey(MapProviderMode.DIRECTIONS, "", alsoSelectMode = false))
+        assertEquals("", vm.uiState.value.directionsApiKey)
+        assertEquals("", vm.uiState.value.directionsApiKeyMasked)
+        assertFalse(vm.uiState.value.hasRequiredMapsKey)
+    }
 }

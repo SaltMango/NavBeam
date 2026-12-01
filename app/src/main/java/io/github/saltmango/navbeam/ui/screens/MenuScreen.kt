@@ -52,7 +52,7 @@ fun MenuScreen(
     var showNavModeDialog by remember { mutableStateOf(false) }
     var showCustomConfigDialog by remember { mutableStateOf(false) }
     var showBikeNameDialog by remember { mutableStateOf(false) }
-    var editingKeyMode by remember { mutableStateOf<MapProviderMode?>(null) }
+    var showMapProviderSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
@@ -141,6 +141,58 @@ fun MenuScreen(
                 )
             }
 
+            NavBeamSection("Map & Routing API") {
+                val hasDirectionsKey = uiState.directionsApiKey.isNotBlank()
+                val hasRoutesKey = uiState.routesApiKey.isNotBlank()
+                val zoneCount = uiState.downloadedZones.size
+                val isReady: Boolean
+                val providerTitle: String
+                val providerSub: String
+                val providerIcon: androidx.compose.ui.graphics.vector.ImageVector
+                when (uiState.mapProviderMode) {
+                    MapProviderMode.DIRECTIONS -> {
+                        providerTitle = "Google Directions API"
+                        providerSub = if (hasDirectionsKey) "Road & two-wheeler routing" else "API key required · Tap to set up"
+                        providerIcon = NavBeamIcons.Route
+                        isReady = hasDirectionsKey
+                    }
+                    MapProviderMode.ROUTES -> {
+                        providerTitle = "Google Routes API"
+                        providerSub = if (hasRoutesKey) "Traffic-aware v2 routing" else "API key required · Tap to set up"
+                        providerIcon = NavBeamIcons.Navi
+                        isReady = hasRoutesKey
+                    }
+                    MapProviderMode.OSM -> {
+                        providerTitle = "OpenStreetMap"
+                        providerSub = if (zoneCount > 0) {
+                            "Offline India · $zoneCount of ${IndiaZone.entries.size} zones ready"
+                        } else {
+                            "Offline India · Tap to set up"
+                        }
+                        providerIcon = NavBeamIcons.Map
+                        isReady = zoneCount > 0
+                    }
+                }
+                NavBeamRow(
+                    icon = providerIcon,
+                    iconTone = if (isReady) IconTone.Primary else IconTone.Alert,
+                    title = providerTitle,
+                    sub = providerSub,
+                    trailingContent = if (isReady) {
+                        null
+                    } else {
+                        {
+                            NavBeamChip(
+                                label = "Setup",
+                                tone = ChipTone.Alert,
+                                dot = true,
+                            )
+                        }
+                    },
+                    onClick = { showMapProviderSheet = true },
+                )
+            }
+
             NavBeamSection("Display Connection") {
                 NavBeamRow(
                     icon = NavBeamIcons.Sync,
@@ -205,95 +257,6 @@ fun MenuScreen(
                         },
                         onClick = { dashViewModel.forgetDash() },
                     )
-                }
-            }
-
-            NavBeamSection("Map & Routing API") {
-                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                    NavBeamSegmentedControl(
-                        options = MapProviderMode.entries.map { it.shortName },
-                        selected = uiState.mapProviderMode.shortName,
-                        onSelect = { selected ->
-                            menuViewModel.setMapProviderMode(MapProviderMode.fromShortName(selected))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = when (uiState.mapProviderMode) {
-                            MapProviderMode.DIRECTIONS -> "Google Directions API · Road & two-wheeler routing"
-                            MapProviderMode.ROUTES -> "Google Routes API · v2 computeRoutes with traffic"
-                            MapProviderMode.OSM -> "Offline OSM · 6 India Zones (Mapsforge & BRouter, zero API key)"
-                        },
-                        color = colors.textLo,
-                        style = NavBeamTheme.typography.caption,
-                        modifier = Modifier.padding(top = 8.dp, start = 2.dp),
-                    )
-                }
-                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
-                when (uiState.mapProviderMode) {
-                    MapProviderMode.DIRECTIONS -> {
-                        val hasKey = uiState.directionsApiKey.isNotBlank()
-                        NavBeamRow(
-                            icon = NavBeamIcons.Lock,
-                            iconTone = if (hasKey) IconTone.Primary else IconTone.Alert,
-                            title = "Directions API Key",
-                            sub = if (hasKey) {
-                                "Key: ${uiState.directionsApiKeyMasked} · Tap to edit"
-                            } else {
-                                "Not set · Tap to add Directions API key"
-                            },
-                            trailingContent = {
-                                NavBeamChip(
-                                    label = if (hasKey) "Set" else "Missing",
-                                    tone = if (hasKey) ChipTone.Primary else ChipTone.Alert,
-                                    dot = true,
-                                )
-                            },
-                            onClick = { editingKeyMode = MapProviderMode.DIRECTIONS },
-                        )
-                    }
-                    MapProviderMode.ROUTES -> {
-                        val hasKey = uiState.routesApiKey.isNotBlank()
-                        NavBeamRow(
-                            icon = NavBeamIcons.Lock,
-                            iconTone = if (hasKey) IconTone.Primary else IconTone.Alert,
-                            title = "Routes API Key",
-                            sub = if (hasKey) {
-                                "Key: ${uiState.routesApiKeyMasked} · Tap to edit"
-                            } else {
-                                "Not set · Tap to add Routes API key"
-                            },
-                            trailingContent = {
-                                NavBeamChip(
-                                    label = if (hasKey) "Set" else "Missing",
-                                    tone = if (hasKey) ChipTone.Primary else ChipTone.Alert,
-                                    dot = true,
-                                )
-                            },
-                            onClick = { editingKeyMode = MapProviderMode.ROUTES },
-                        )
-                    }
-                    MapProviderMode.OSM -> {
-                        val zoneCount = uiState.downloadedZones.size
-                        NavBeamRow(
-                            icon = NavBeamIcons.Download,
-                            iconTone = if (zoneCount > 0) IconTone.Primary else IconTone.Alert,
-                            title = "Offline India Zones",
-                            sub = if (zoneCount > 0) {
-                                "$zoneCount of ${IndiaZone.entries.size} zones ready · Tap to manage"
-                            } else {
-                                "No zones downloaded · Tap to download India map zones"
-                            },
-                            trailingContent = {
-                                NavBeamChip(
-                                    label = if (zoneCount > 0) "$zoneCount/${IndiaZone.entries.size}" else "Setup",
-                                    tone = if (zoneCount > 0) ChipTone.Primary else ChipTone.Alert,
-                                    dot = true,
-                                )
-                            },
-                            onClick = { onNavigate("offline_maps") },
-                        )
-                    }
                 }
             }
 
@@ -555,21 +518,33 @@ fun MenuScreen(
         )
     }
 
-    val activeEditMode = editingKeyMode
-    if (activeEditMode != null && activeEditMode.requiresGoogleKey) {
-        val currentKey = when (activeEditMode) {
-            MapProviderMode.DIRECTIONS -> uiState.directionsApiKey
-            MapProviderMode.ROUTES -> uiState.routesApiKey
-            MapProviderMode.OSM -> ""
-        }
-        ApiKeyEditDialog(
-            mode = activeEditMode,
-            initialKey = currentKey,
-            onSave = { newKey ->
-                menuViewModel.saveApiKey(activeEditMode, newKey, alsoSelectMode = false)
-                editingKeyMode = null
+    if (showMapProviderSheet) {
+        RouteMapProviderBottomSheet(
+            selectedMode = uiState.mapProviderMode,
+            hasDirectionsKey = uiState.directionsApiKey.isNotBlank(),
+            hasRoutesKey = uiState.routesApiKey.isNotBlank(),
+            downloadedZoneCount = uiState.downloadedZones.size,
+            verifyingMode = uiState.apiKeyVerifyingMode,
+            verifyError = uiState.apiKeyVerifyError,
+            onSelectMode = menuViewModel::setMapProviderMode,
+            onVerifyAndSaveKey = { mode, key ->
+                menuViewModel.verifyAndSaveApiKey(mode, key) {
+                    showMapProviderSheet = false
+                }
             },
-            onDismiss = { editingKeyMode = null },
+            onClearKey = { mode ->
+                menuViewModel.saveApiKey(mode, "", alsoSelectMode = false)
+            },
+            onOpenOfflineZones = {
+                menuViewModel.clearApiKeyVerifyError()
+                showMapProviderSheet = false
+                onNavigate("offline_maps")
+            },
+            onClearVerifyError = menuViewModel::clearApiKeyVerifyError,
+            onDismiss = {
+                menuViewModel.clearApiKeyVerifyError()
+                showMapProviderSheet = false
+            },
         )
     }
 }

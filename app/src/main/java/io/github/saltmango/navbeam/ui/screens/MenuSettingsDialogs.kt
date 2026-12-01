@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
@@ -298,57 +297,6 @@ fun BikeNameDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-        },
-        containerColor = colors.surf1,
-    )
-}
-
-@Composable
-fun ApiKeyEditDialog(
-    mode: MapProviderMode,
-    initialKey: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = NavBeamTheme.colors
-    var apiKeyValue by remember(mode, initialKey) { mutableStateOf(TextFieldValue(initialKey)) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = { onSave(apiKeyValue.text) }) {
-                Text("Save", color = colors.primary)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.textMid)
-            }
-        },
-        title = { Text("${mode.displayName} Key", color = colors.textHi) },
-        text = {
-            Column {
-                val instructions = when (mode) {
-                    MapProviderMode.DIRECTIONS ->
-                        "Paste your Google Cloud API key for Directions mode. Enable Directions API, Maps SDK for Android, and Places API in Google Cloud Console."
-                    MapProviderMode.ROUTES ->
-                        "Paste your Google Cloud API key for Routes mode. Enable Routes API (routes.googleapis.com), Maps SDK for Android, and Places API in Google Cloud Console."
-                    MapProviderMode.OSM -> ""
-                }
-                Text(
-                    text = instructions,
-                    color = colors.textLo,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-                OutlinedTextField(
-                    value = apiKeyValue,
-                    onValueChange = { apiKeyValue = it },
-                    label = { Text("${mode.displayName} Key") },
-                    placeholder = { Text("AIzaSy...") },
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
         },
         containerColor = colors.surf1,
     )
