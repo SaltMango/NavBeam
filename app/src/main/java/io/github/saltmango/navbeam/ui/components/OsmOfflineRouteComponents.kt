@@ -629,12 +629,14 @@ fun OsmOfflineMapPanel(
         modifier = modifier
             .fillMaxSize()
             .background(colors.surf1),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.Top,
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(top = 120.dp, start = 24.dp, end = 24.dp, bottom = 24.dp),
         ) {
             Icon(
                 imageVector = if (downloadedZones.isEmpty()) NavBeamIcons.Download else NavBeamIcons.Route,
@@ -682,56 +684,5 @@ fun OsmOfflineMapPanel(
                 size = BtnSize.Sm,
             )
         }
-    }
-}
-
-/**
- * Actionable banner displayed in destination selection / route sheet whenever an OSM destination
- * cannot be routed because no zone is downloaded or the destination crosses/falls outside zones.
- */
-@Composable
-fun OsmZoneCoverageBanner(
-    issue: ZoneCoverageResult.Issue,
-    onOpenOfflineZones: (IndiaZone?) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = NavBeamTheme.colors
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.alertTint)
-            .border(1.dp, colors.alert.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-            .padding(12.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = NavBeamIcons.ErrorOutline,
-                contentDescription = null,
-                tint = colors.alert,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = issue.message,
-                color = colors.textHi,
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
-                fontFamily = GeistFamily,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        val targetZone = issue.requiredZone
-        NavBeamButton(
-            label = if (targetZone != null) "Download ${targetZone.displayName}" else "Manage Offline Zones",
-            icon = NavBeamIcons.Download,
-            onClick = { onOpenOfflineZones(targetZone) },
-            variant = BtnVariant.Secondary,
-            size = BtnSize.Sm,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }

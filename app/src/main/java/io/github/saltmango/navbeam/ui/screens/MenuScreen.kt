@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -167,7 +168,7 @@ fun MenuScreen(
                         providerSub = if (zoneCount > 0) {
                             "Offline India · $zoneCount of ${IndiaZone.entries.size} zones ready"
                         } else {
-                            "Offline India · Tap to set up"
+                            "Offline India · Tap to download"
                         }
                         providerIcon = NavBeamIcons.Map
                         isReady = zoneCount > 0
@@ -182,10 +183,18 @@ fun MenuScreen(
                         null
                     } else {
                         {
+                            val isOsm = uiState.mapProviderMode == MapProviderMode.OSM
                             NavBeamChip(
-                                label = "Setup",
+                                label = if (isOsm) "Download Map" else "Setup",
                                 tone = ChipTone.Alert,
                                 dot = true,
+                                modifier = if (isOsm) {
+                                    Modifier
+                                        .clip(NavBeamTheme.shapes.chip)
+                                        .clickable { onNavigate("offline_maps") }
+                                } else {
+                                    Modifier
+                                },
                             )
                         }
                     },

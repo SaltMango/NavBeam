@@ -9,9 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,6 +24,7 @@ import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -216,7 +217,21 @@ fun RouteScreen(
             sheetTonalElevation = 0.dp,
             sheetShadowElevation = 0.dp,
             sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-            sheetDragHandle = { BottomSheetDefaults.DragHandle(color = colors.line3) },
+            sheetDragHandle = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(colors.line3),
+                    )
+                }
+            },
             sheetContent = {
                 RouteSheetContent(
                     routeState = routeState,
@@ -227,7 +242,6 @@ fun RouteScreen(
                     voiceMode = menuUi.voiceMode,
                     mapProviderMode = menuUi.mapProviderMode,
                     sending = sent,
-                    onOpenOfflineZones = onOpenOfflineZones,
                     onOpenQuickSettings = { showQuickSettings = true },
                     onClearDestination = routeViewModel::clear,
                     onSelectRecent = routeViewModel::selectRecent,

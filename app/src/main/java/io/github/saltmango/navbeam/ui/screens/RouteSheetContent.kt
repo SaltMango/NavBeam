@@ -32,7 +32,6 @@ import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.render.PrefetchProgress
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedRoute
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -54,7 +53,6 @@ fun ColumnScope.RouteSheetContent(
     voiceMode: VoiceMode,
     mapProviderMode: MapProviderMode,
     sending: Boolean,
-    onOpenOfflineZones: (IndiaZone?) -> Unit,
     onOpenQuickSettings: () -> Unit,
     onClearDestination: () -> Unit,
     onSelectRecent: (SharedLocation) -> Unit,
@@ -147,37 +145,17 @@ fun ColumnScope.RouteSheetContent(
             .padding(horizontal = 18.dp)
             .padding(bottom = 8.dp),
     ) {
-        Spacer(Modifier.height(12.dp))
-
-        if (mapProviderMode == MapProviderMode.OSM && routeState.zoneCoverageIssue != null) {
-            OsmZoneCoverageBanner(
-                issue = routeState.zoneCoverageIssue,
-                onOpenOfflineZones = onOpenOfflineZones,
-            )
-            Spacer(Modifier.height(12.dp))
-        }
-
         if (dest == null) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                Text(
-                    text = "Where to?",
-                    color = colors.textHi,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = GeistFamily,
-                    letterSpacing = (-0.4).sp,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Search for a destination above, choose a saved place below, or tap anywhere on the map to drop a pin.",
-                    color = colors.textMid,
-                    fontSize = 13.5.sp,
-                    fontFamily = GeistFamily,
-                )
-            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Where to?",
+                color = colors.textHi,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = GeistFamily,
+                letterSpacing = (-0.4).sp,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
@@ -385,6 +363,7 @@ fun ColumnScope.RouteSheetContent(
                 )
             }
         } else {
+            Spacer(Modifier.height(12.dp))
             val routing = routeState.routing
             val durationColor = when {
                 routing -> colors.textHi
@@ -418,7 +397,7 @@ fun ColumnScope.RouteSheetContent(
             }
 
             val isZoneBlocked = mapProviderMode == MapProviderMode.OSM && routeState.zoneCoverageIssue != null
-            if (!routing && !routeState.routeError.isNullOrBlank() && !isZoneBlocked) {
+            if (!routing && !routeState.routeError.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
