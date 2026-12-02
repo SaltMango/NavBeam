@@ -20,27 +20,95 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * File-backed manager for India's 6 offline map zones (`filesDir/offline_maps/<zone>/`).
  *
- * Downloads Mapsforge `.map`, Mapsforge `.poi`, and BRouter `.rd5` segments sequentially using
- * HTTP `Range` resumption with `.tmp` staging files and atomic renames.
+ * Fetches release metadata and `.zip` bundles from `SaltMango/navbeam-maps` GitHub Releases
+ * with HTTP `Range` resumption, verifies SHA-256 checksums before unpacking, and validates
+ * file headers on both downloaded bundles and manually imported `.zip`/`.map`/`.poi`/`.rd5` files.
  */
-class AndroidOfflineZoneManager(
+class AndroidOfflineZoneManager private constructor(
     context: Context,
     private val scope: CoroutineScope,
-    private val dispatchers: AppDispatchers = AppDispatchers,
-    private val timeSource: TimeSource = AndroidTimeSource,
-    private val appVersion: String = "1.0",
-    private val freeSpaceProvider: (File) -> Long = { dir -> StatFs(dir.absolutePath).availableBytes },
+    private val dispatchers: AppDispatchers,
+    private val timeSource: TimeSource,
+    private val freeSpaceProvider: (File) -> Long,
+    private val httpOpener: HttpOpener,
+    private val poiTableInspector: (File) -> Set<String>?,
+    private val uriStreamOpener: (Context, String) -> InputStream?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : OfflineZoneStore {
+
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        dispatchers: AppDispatchers = AppDispatchers,
+        timeSource: TimeSource = AndroidTimeSource,
+        appVersion: String = "1.0",
+        freeSpaceProvider: (File) -> Long = { dir -> StatFs(dir.absolutePath).availableBytes },
+    ) : this(
+        context = context,
+        scope = scope,
+        dispatchers = dispatchers,
+        timeSource = timeSource,
+        freeSpaceProvider = freeSpaceProvider,
+        httpOpener = defaultHttpOpener(appVersion),
+        poiTableInspector = OfflineMapValidator::defaultAndroidSqliteTables,
+        uriStreamOpener = { ctx, rawUri -> ctx.contentResolver.openInputStream(rawUri.toUri()) },
+        internalMarker = Unit,
+    )
+
+    internal constructor(
+        context: Context,
+        scope: CoroutineScope,
+        dispatchers: AppDispatchers = AppDispatchers,
+        timeSource: TimeSource = AndroidTimeSource,
+        freeSpaceProvider: (File) -> Long = { dir -> StatFs(dir.absolutePath).availableBytes },
+        httpOpener: HttpOpener = defaultHttpOpener("1.0"),
+        poiTableInspector: (File) -> Set<String>? = OfflineMapValidator::defaultAndroidSqliteTables,
+        uriStreamOpener: (Context, String) -> InputStream? = { ctx, rawUri ->
+            ctx.contentResolver.openInputStream(rawUri.toUri())
+        },
+    ) : this(
+        context = context,
+        scope = scope,
+        dispatchers = dispatchers,
+        timeSource = timeSource,
+        freeSpaceProvider = freeSpaceProvider,
+        httpOpener = httpOpener,
+        poiTableInspector = poiTableInspector,
+        uriStreamOpener = uriStreamOpener,
+        internalMarker = Unit,
+    )
+
+    internal data class HttpResponse(
+        val statusCode: Int,
+        val contentLength: Long,
+        val contentRange: String?,
+        val locationHeader: String?,
+        val contentType: String?,
+        val bodyStream: InputStream?,
+        val closeAction: () -> Unit = {},
+    ) : AutoCloseable {
+        override fun close() {
+            runCatching { bodyStream?.close() }
+            runCatching { closeAction() }
+        }
+    }
+
+    internal fun interface HttpOpener {
+        fun open(url: URL, method: String, rangeFrom: Long): HttpResponse
+    }
 
     private val appContext = context.applicationContext ?: context
     private val rootDir = File(appContext.filesDir, "offline_maps")
@@ -104,82 +172,108 @@ class AndroidOfflineZoneManager(
         if (activeJobs[zone]?.isActive == true) return
         lateinit var job: Job
         job = scope.launch(dispatchers.io) {
+            val bundleTmp = bundleTempFile(zone)
+            val bundleMeta = bundleMetaFile(zone)
+            val stagingDir = stagingExtractDir(zone)
             try {
-                updateZoneState(zone, ZoneDownloadState.Downloading(0L, 0L, "Checking ${zone.displayName}…"))
-                val dir = zoneDir(zone).apply { mkdirs() }
-                val segDir = File(dir, "segments").apply { mkdirs() }
+                rootDir.mkdirs()
+                updateZoneState(zone, ZoneDownloadState.Downloading(0L, 0L, "Fetching release manifest…"))
 
-                val steps = buildList {
-                    add(DownloadItem("Vector map", zone.mapDownloadUrls, File(dir, zone.mapFileName)))
-                    add(DownloadItem("Offline POI search", zone.poiDownloadUrls, File(dir, zone.poiFileName)))
-                    for (seg in zone.rd5Segments) {
-                        add(DownloadItem("Routing tile $seg", listOf(zone.rd5DownloadUrl(seg)), File(segDir, seg)))
-                    }
+                val manifestJson = fetchManifestUtf8(IndiaZone.manifestUrl)
+                val assets = OfflineMapValidator.parseManifest(manifestJson)
+                val asset = assets[zone.id]
+                    ?: throw IOException("${zone.displayName} is missing from the release manifest.")
+                if (asset.fileName != zone.bundleFileName) {
+                    throw IOException("Unexpected bundle name in manifest: ${asset.fileName}")
                 }
 
-                // Estimate total bytes from Content-Length headers for completed + remaining files.
-                val sizes = LongArray(steps.size)
-                var totalKnownBytes = 0L
-                for (i in steps.indices) {
-                    currentCoroutineContext().ensureActive()
-                    val target = steps[i].dest
-                    sizes[i] = if (target.isFile && target.length() > 0L) {
-                        target.length()
-                    } else {
-                        probeContentLength(steps[i].urls)
-                    }
-                    if (sizes[i] > 0L) totalKnownBytes += sizes[i]
-                }
-
-                val remainingNeeded = steps.indices.sumOf { idx ->
-                    val target = steps[idx].dest
-                    val tmp = File(target.parentFile, "${target.name}.tmp")
-                    when {
-                        target.isFile && target.length() > 0L -> 0L
-                        sizes[idx] > 0L -> (sizes[idx] - tmp.length()).coerceAtLeast(0L)
-                        else -> 0L
+                // Discard partial resume data if a newer release tag/digest was published.
+                val expectedMeta = "${asset.version}|${asset.sha256}|${asset.sizeBytes}"
+                if (bundleTmp.exists()) {
+                    val existingMeta = runCatching { bundleMeta.readText(Charsets.UTF_8) }.getOrNull()
+                    if (existingMeta != expectedMeta || bundleTmp.length() > asset.sizeBytes) {
+                        bundleTmp.delete()
+                        bundleMeta.delete()
                     }
                 }
-                ensureFreeSpace(remainingNeeded)
+                val remainingDownloadBytes = (asset.sizeBytes - bundleTmp.length()).coerceAtLeast(0L)
+                // Need room for remaining download + extracted contents.
+                ensureFreeSpace(remainingDownloadBytes + asset.sizeBytes)
 
-                var completedPrefixBytes = 0L
-                for (i in steps.indices) {
-                    currentCoroutineContext().ensureActive()
-                    val (label, urls, target) = steps[i]
-                    if (target.isFile && target.length() > 0L) {
-                        completedPrefixBytes += target.length()
-                        continue
-                    }
-
-                    val expectedSize = sizes[i]
-                    downloadWithMirrors(urls, target) { fileBytes, fileTotal ->
-                        val effectiveTotal = when {
-                            totalKnownBytes > 0L -> totalKnownBytes
-                            fileTotal > 0L -> completedPrefixBytes + fileTotal
-                            else -> -1L
-                        }
-                        updateZoneState(
-                            zone,
-                            ZoneDownloadState.Downloading(
-                                downloadedBytes = completedPrefixBytes + fileBytes,
-                                totalBytes = effectiveTotal,
-                                currentStep = "$label (${i + 1}/${steps.size})",
-                            ),
-                        )
-                    }
-                    completedPrefixBytes += if (target.isFile) target.length() else expectedSize.coerceAtLeast(0L)
+                bundleMeta.writeText(expectedMeta, Charsets.UTF_8)
+                downloadResumable(
+                    rawUrl = zone.bundleDownloadUrl,
+                    tmpFile = bundleTmp,
+                    expectedBytes = asset.sizeBytes,
+                ) { downloadedBytes, totalBytes ->
+                    updateZoneState(
+                        zone,
+                        ZoneDownloadState.Downloading(
+                            downloadedBytes = downloadedBytes,
+                            totalBytes = totalBytes,
+                            currentStep = "Downloading ${zone.displayName}…",
+                        ),
+                    )
                 }
 
-                writeManifest(zone, computeZoneBytes(zone))
+                currentCoroutineContext().ensureActive()
+                updateZoneState(
+                    zone,
+                    ZoneDownloadState.Downloading(
+                        downloadedBytes = asset.sizeBytes,
+                        totalBytes = asset.sizeBytes,
+                        currentStep = "Verifying SHA-256…",
+                    ),
+                )
+                if (!OfflineMapValidator.verifySha256(bundleTmp, asset.sha256)) {
+                    bundleTmp.delete()
+                    bundleMeta.delete()
+                    throw IOException("SHA-256 checksum mismatch for ${zone.bundleFileName}. Tap Retry to download again.")
+                }
+
+                currentCoroutineContext().ensureActive()
+                ensureFreeSpace(asset.sizeBytes)
+                updateZoneState(
+                    zone,
+                    ZoneDownloadState.Downloading(
+                        downloadedBytes = asset.sizeBytes,
+                        totalBytes = asset.sizeBytes,
+                        currentStep = "Extracting ${zone.displayName}…",
+                    ),
+                )
+
+                val coroutineContext = currentCoroutineContext()
+                OfflineMapValidator.extractAndValidateZoneZip(
+                    zipFile = bundleTmp,
+                    zone = zone,
+                    stagingDir = stagingDir,
+                    sqliteTableInspector = poiTableInspector,
+                    checkCancelled = { coroutineContext.ensureActive() },
+                )
+
+                synchronized(diskStateLock) {
+                    replaceDirectoryFromStaging(stagingDir, zoneDir(zone))
+                    writeManifest(
+                        zone = zone,
+                        totalBytes = computeZoneBytes(zone),
+                        releaseVersion = asset.version,
+                        bundleSha256 = asset.sha256,
+                    )
+                }
+                bundleTmp.delete()
+                bundleMeta.delete()
+
                 activeJobs.remove(zone, job)
                 refreshFromDisk()
-                AppLog.i(TAG) { "Downloaded offline zone ${zone.id}" }
+                AppLog.i(TAG) { "Downloaded and verified offline zone ${zone.id} (${asset.version})" }
             } catch (_: CancellationException) {
                 AppLog.i(TAG) { "Cancelled offline download for ${zone.id}" }
+                stagingDir.deleteRecursively()
                 activeJobs.remove(zone, job)
                 refreshFromDisk()
             } catch (e: Exception) {
                 AppLog.e(TAG, "Failed downloading offline zone ${zone.id}", e)
+                stagingDir.deleteRecursively()
                 activeJobs.remove(zone, job)
                 updateZoneState(
                     zone,
@@ -208,6 +302,9 @@ class AndroidOfflineZoneManager(
             synchronized(diskStateLock) {
                 runCatching {
                     zoneDir(zone).deleteRecursively()
+                    bundleTempFile(zone).delete()
+                    bundleMetaFile(zone).delete()
+                    stagingExtractDir(zone).deleteRecursively()
                 }.onFailure { err ->
                     AppLog.w(TAG, "Failed deleting zone ${zone.id}: ${err.message}")
                 }
@@ -222,15 +319,21 @@ class AndroidOfflineZoneManager(
         displayName: String?,
     ): Result<String> = withContext(dispatchers.io) {
         runCatching {
-            val uri = uriString.toUri()
-            val rawName = (displayName ?: uri.lastPathSegment ?: "").substringAfterLast('/').trim()
-            val lower = rawName.lowercase()
+            val parsedSegment = runCatching { uriString.toUri().lastPathSegment }.getOrNull()
+            val rawName = (displayName ?: parsedSegment ?: uriString).substringAfterLast('/').trim()
+            val lower = rawName.lowercase(Locale.US)
+            rootDir.mkdirs()
+
+            if (lower.endsWith(".zip")) {
+                return@runCatching importZoneZipBundle(zone, uriString)
+            }
+
             val dir = zoneDir(zone).apply { mkdirs() }
             val segDir = File(dir, "segments").apply { mkdirs() }
 
-            val targetFile: File = when {
-                lower.endsWith(".map") -> File(dir, zone.mapFileName)
-                lower.endsWith(".poi") -> File(dir, zone.poiFileName)
+            val (targetFile, ext) = when {
+                lower.endsWith(".map") -> File(dir, zone.mapFileName) to "map"
+                lower.endsWith(".poi") -> File(dir, zone.poiFileName) to "poi"
                 lower.endsWith(".rd5") -> {
                     val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
                     if (!zone.rd5Segments.contains(safeName)) {
@@ -238,45 +341,94 @@ class AndroidOfflineZoneManager(
                             "Segment $safeName does not belong to ${zone.displayName}.",
                         )
                     }
-                    File(segDir, safeName)
+                    File(segDir, safeName) to "rd5"
                 }
-                else -> throw IllegalArgumentException("Unsupported file. Choose a .map, .poi, or .rd5 file.")
+                else -> throw IllegalArgumentException(
+                    "Unsupported file. Choose a .zip bundle or a .map, .poi, or .rd5 file.",
+                )
             }
 
-            ensureCanonicalWithin(dir, targetFile)
+            OfflineMapValidator.ensureCanonicalWithin(dir, targetFile)
 
             val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tmpFile, false).use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        copied += n
+            try {
+                copyUriToFile(uriString, tmpFile, OfflineMapValidator.MAX_BUNDLE_BYTES)
+                OfflineMapValidator.validateFileForExtension(tmpFile, ext, poiTableInspector)
+
+                synchronized(diskStateLock) {
+                    if (targetFile.exists() && !targetFile.delete()) {
+                        throw IOException("Could not replace existing ${targetFile.name}.")
                     }
-                    if (copied == 0L) throw IOException("Selected file is empty.")
-                    output.flush()
+                    if (!tmpFile.renameTo(targetFile)) {
+                        throw IOException("Could not finalize ${targetFile.name}.")
+                    }
+                    val hasMap = File(dir, zone.mapFileName).let { it.isFile && it.length() > 0L }
+                    val hasPoi = File(dir, zone.poiFileName).let { it.isFile && it.length() > 0L }
+                    if (hasMap && hasPoi) {
+                        writeManifest(zone, computeZoneBytes(zone))
+                    }
                 }
-            } ?: throw IOException("Could not open selected file.")
-
-            if (targetFile.exists() && !targetFile.delete()) {
-                throw IOException("Could not replace existing ${targetFile.name}.")
-            }
-            if (!tmpFile.renameTo(targetFile)) {
-                throw IOException("Could not finalize ${targetFile.name}.")
+            } finally {
+                tmpFile.delete()
             }
 
-            val hasMap = File(dir, zone.mapFileName).let { it.isFile && it.length() > 0L }
-            val hasPoi = File(dir, zone.poiFileName).let { it.isFile && it.length() > 0L }
-            if (hasMap && hasPoi) {
-                writeManifest(zone, computeZoneBytes(zone))
-            }
             refreshFromDisk()
             "Imported ${targetFile.name} into ${zone.displayName}."
         }
+    }
+
+    private suspend fun importZoneZipBundle(zone: IndiaZone, uriString: String): String {
+        val importZipTmp = File(rootDir, "${zone.id}.import.zip.tmp")
+        val stagingDir = stagingExtractDir(zone)
+        try {
+            copyUriToFile(uriString, importZipTmp, OfflineMapValidator.MAX_BUNDLE_BYTES)
+            ensureFreeSpace(importZipTmp.length())
+
+            val coroutineContext = currentCoroutineContext()
+            val rd5Count = OfflineMapValidator.extractAndValidateZoneZip(
+                zipFile = importZipTmp,
+                zone = zone,
+                stagingDir = stagingDir,
+                sqliteTableInspector = poiTableInspector,
+                checkCancelled = { coroutineContext.ensureActive() },
+            )
+            val bundleSha = OfflineMapValidator.sha256Hex(importZipTmp)
+
+            synchronized(diskStateLock) {
+                replaceDirectoryFromStaging(stagingDir, zoneDir(zone))
+                writeManifest(
+                    zone = zone,
+                    totalBytes = computeZoneBytes(zone),
+                    bundleSha256 = bundleSha,
+                )
+            }
+            refreshFromDisk()
+            return "Imported ${zone.displayName} bundle ($rd5Count routing tiles)."
+        } finally {
+            importZipTmp.delete()
+            stagingDir.deleteRecursively()
+        }
+    }
+
+    private suspend fun copyUriToFile(uriString: String, dest: File, maxBytes: Long) {
+        uriStreamOpener(appContext, uriString)?.use { input ->
+            FileOutputStream(dest, false).use { output ->
+                val buf = ByteArray(32 * 1024)
+                var copied = 0L
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    copied += n
+                    if (copied > maxBytes) {
+                        throw IOException("Selected file exceeds maximum allowed size.")
+                    }
+                    output.write(buf, 0, n)
+                }
+                if (copied == 0L) throw IOException("Selected file is empty.")
+                output.flush()
+            }
+        } ?: throw IOException("Could not open selected file.")
     }
 
     override fun mapFileFor(zone: IndiaZone): File? {
@@ -302,6 +454,12 @@ class AndroidOfflineZoneManager(
 
     private fun zoneDir(zone: IndiaZone): File = File(rootDir, zone.id)
 
+    private fun bundleTempFile(zone: IndiaZone): File = File(rootDir, "${zone.id}.zip.tmp")
+
+    private fun bundleMetaFile(zone: IndiaZone): File = File(rootDir, "${zone.id}.zip.tmp.meta")
+
+    private fun stagingExtractDir(zone: IndiaZone): File = File(rootDir, "${zone.id}.extract.tmp")
+
     private fun manifestFile(zone: IndiaZone): File = File(zoneDir(zone), "manifest.json")
 
     private fun readManifest(zone: IndiaZone): JSONObject? {
@@ -310,13 +468,31 @@ class AndroidOfflineZoneManager(
         return runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull()
     }
 
-    private fun writeManifest(zone: IndiaZone, totalBytes: Long) {
+    private fun writeManifest(
+        zone: IndiaZone,
+        totalBytes: Long,
+        releaseVersion: String? = null,
+        bundleSha256: String? = null,
+    ) {
         val payload = JSONObject().apply {
             put("zoneId", zone.id)
             put("totalBytes", totalBytes)
             put("downloadedAtMs", timeSource.wallTimeMs())
+            if (!releaseVersion.isNullOrBlank()) put("releaseVersion", releaseVersion)
+            if (!bundleSha256.isNullOrBlank()) put("bundleSha256", bundleSha256)
         }
         manifestFile(zone).writeText(payload.toString(), Charsets.UTF_8)
+    }
+
+    private fun replaceDirectoryFromStaging(stagingDir: File, targetDir: File) {
+        OfflineMapValidator.ensureCanonicalWithin(rootDir, targetDir)
+        if (targetDir.exists() && !targetDir.deleteRecursively()) {
+            throw IOException("Could not replace existing ${targetDir.name} directory.")
+        }
+        if (!stagingDir.renameTo(targetDir)) {
+            stagingDir.copyRecursively(targetDir, overwrite = true)
+            stagingDir.deleteRecursively()
+        }
     }
 
     private fun computeZoneBytes(zone: IndiaZone): Long {
@@ -339,144 +515,152 @@ class AndroidOfflineZoneManager(
         }
     }
 
-    private fun probeContentLength(urls: List<String>): Long {
-        for (rawUrl in urls) {
-            if (!isAllowedDownloadUrl(rawUrl)) continue
-            var conn: HttpURLConnection? = null
-            try {
-                conn = openValidatedConnection(rawUrl, method = "HEAD")
-                val code = conn.responseCode
-                if (code in 200..299 && conn.contentLengthLong > 0L) {
-                    return conn.contentLengthLong
+    private fun fetchManifestUtf8(rawUrl: String): String {
+        openValidatedConnection(rawUrl, rangeFrom = 0L).use { resp ->
+            if (resp.statusCode !in 200..299) {
+                throw IOException("HTTP ${resp.statusCode} fetching release manifest.")
+            }
+            val stream = resp.bodyStream ?: throw IOException("Empty response body.")
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_MANIFEST_BYTES) {
+                    throw IOException("Release manifest exceeded ${MAX_MANIFEST_BYTES / 1024} KB limit.")
                 }
-            } catch (e: Exception) {
-                AppLog.w(TAG, "HEAD probe failed for $rawUrl: ${e.message}")
-            } finally {
-                conn?.disconnect()
+                out.write(buf, 0, n)
             }
+            return out.toByteArray().toString(Charsets.UTF_8)
         }
-        return -1L
-    }
-
-    private suspend fun downloadWithMirrors(
-        urls: List<String>,
-        destination: File,
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
-    ) {
-        var lastError: Exception? = null
-        for (rawUrl in urls) {
-            currentCoroutineContext().ensureActive()
-            if (!isAllowedDownloadUrl(rawUrl)) {
-                lastError = SecurityException("Blocked non-HTTPS or untrusted offline mirror URL.")
-                continue
-            }
-            try {
-                downloadResumable(rawUrl, destination, onProgress)
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.w(TAG, "Download attempt failed for $rawUrl: ${e.message}")
-                lastError = e
-            }
-        }
-        throw lastError ?: IOException("All download mirrors failed for ${destination.name}.")
     }
 
     private suspend fun downloadResumable(
         rawUrl: String,
-        destination: File,
+        tmpFile: File,
+        expectedBytes: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ) {
-        val parent = destination.parentFile ?: throw IOException("Missing destination directory")
-        parent.mkdirs()
-        ensureCanonicalWithin(rootDir, destination)
+        OfflineMapValidator.ensureCanonicalWithin(rootDir, tmpFile)
+        var existing = if (tmpFile.isFile) tmpFile.length() else 0L
+        if (expectedBytes > 0L && existing == expectedBytes) {
+            onProgress(existing, expectedBytes)
+            return
+        }
 
-        val tmp = File(parent, "${destination.name}.tmp")
-        var existing = if (tmp.isFile) tmp.length() else 0L
-
-        var conn = openValidatedConnection(rawUrl, method = "GET", rangeFrom = existing)
+        var resp = openValidatedConnection(rawUrl, rangeFrom = existing)
         try {
-            var code = conn.responseCode
-            if (code == 416 && existing > 0L) {
-                conn.disconnect()
-                tmp.delete()
+            if (resp.statusCode == 416 && existing > 0L) {
+                resp.close()
+                tmpFile.delete()
                 existing = 0L
-                conn = openValidatedConnection(rawUrl, method = "GET", rangeFrom = 0L)
-                code = conn.responseCode
+                resp = openValidatedConnection(rawUrl, rangeFrom = 0L)
             }
 
-            if (code !in 200..299) {
-                throw IOException("HTTP $code downloading ${destination.name}")
+            if (resp.statusCode !in 200..299) {
+                throw IOException("HTTP ${resp.statusCode} downloading ${tmpFile.nameWithoutExtension}")
+            }
+            if (resp.contentType?.contains("text/html", ignoreCase = true) == true) {
+                throw IOException("Unexpected HTML response instead of offline map bundle.")
             }
 
-            val contentRange = conn.getHeaderField("Content-Range")
-            val validPartial = code == HttpURLConnection.HTTP_PARTIAL &&
+            val contentRange = resp.contentRange
+            val validPartial = resp.statusCode == HttpURLConnection.HTTP_PARTIAL &&
                 existing > 0L &&
                 (contentRange == null || contentRange.startsWith("bytes $existing-"))
-            if (!validPartial && tmp.exists()) {
-                tmp.delete()
+            if (!validPartial && tmpFile.exists()) {
+                tmpFile.delete()
                 existing = 0L
             }
 
-            val contentLength = conn.contentLengthLong
-            if (contentLength > 0L) {
-                ensureFreeSpace(contentLength)
-            }
             val totalBytes = when {
-                validPartial && contentLength > 0L -> existing + contentLength
-                contentLength > 0L -> contentLength
+                expectedBytes > 0L -> expectedBytes
+                validPartial && resp.contentLength > 0L -> existing + resp.contentLength
+                resp.contentLength > 0L -> resp.contentLength
                 else -> -1L
             }
 
+            val stream = resp.bodyStream ?: throw IOException("Empty download stream.")
             var written = existing
             var lastReported = written
-            conn.inputStream.use { input ->
-                FileOutputStream(tmp, validPartial).use { output ->
-                    val buf = ByteArray(32 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        written += n
-                        if (written - lastReported >= PROGRESS_EMIT_STEP_BYTES) {
-                            lastReported = written
-                            onProgress(written, totalBytes)
-                        }
+            onProgress(written, totalBytes)
+            FileOutputStream(tmpFile, validPartial).use { output ->
+                val buf = ByteArray(32 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    written += n
+                    if (totalBytes > 0L && written > totalBytes) {
+                        throw IOException("Download exceeded expected size ($written > $totalBytes bytes).")
                     }
-                    output.flush()
+                    output.write(buf, 0, n)
+                    if (written - lastReported >= PROGRESS_EMIT_STEP_BYTES) {
+                        lastReported = written
+                        onProgress(written, totalBytes)
+                    }
                 }
+                output.flush()
             }
-            if (written == 0L || (totalBytes > 0L && written < totalBytes)) {
-                throw IOException("Incomplete download for ${destination.name} ($written / $totalBytes bytes).")
+            if (written == 0L || (totalBytes > 0L && written != totalBytes)) {
+                throw IOException("Incomplete download for ${tmpFile.name} ($written / $totalBytes bytes).")
             }
             onProgress(written, totalBytes)
-
-            if (destination.exists() && !destination.delete()) {
-                throw IOException("Could not replace ${destination.name}")
-            }
-            if (!tmp.renameTo(destination)) {
-                throw IOException("Could not finalize ${destination.name}")
-            }
         } finally {
-            conn.disconnect()
+            resp.close()
         }
     }
 
     private fun openValidatedConnection(
         rawUrl: String,
-        method: String,
         rangeFrom: Long = 0L,
-    ): HttpURLConnection {
+    ): HttpResponse {
         var currentUrl = rawUrl
         var redirects = 0
         while (redirects < MAX_REDIRECTS) {
             redirects++
             if (!isAllowedDownloadUrl(currentUrl)) {
-                throw SecurityException("Redirected to untrusted URL host.")
+                throw SecurityException("Blocked untrusted download host: $currentUrl")
             }
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val parsed = URL(currentUrl)
+            val resp = httpOpener.open(parsed, "GET", rangeFrom)
+            if (resp.statusCode in REDIRECT_CODES) {
+                val loc = resp.locationHeader
+                resp.close()
+                if (loc.isNullOrBlank()) throw IOException("Empty redirect location")
+                currentUrl = URL(parsed, loc).toString()
+                continue
+            }
+            return resp
+        }
+        throw IOException("Too many redirects for $rawUrl")
+    }
+
+    internal fun isAllowedDownloadUrl(rawUrl: String): Boolean {
+        val parsed = runCatching { URL(rawUrl) }.getOrNull() ?: return false
+        if (!parsed.protocol.equals("https", ignoreCase = true)) return false
+        if (!parsed.userInfo.isNullOrEmpty()) return false
+        if (parsed.port != -1 && parsed.port != 443) return false
+        return parsed.host.lowercase(Locale.US) in ALLOWED_DOWNLOAD_HOSTS
+    }
+
+    private companion object {
+        const val TAG = "OfflineZoneManager"
+        const val MAX_REDIRECTS = 6
+        const val MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+        const val PROGRESS_EMIT_STEP_BYTES = 256L * 1024L
+        val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        val ALLOWED_DOWNLOAD_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "github-releases.githubusercontent.com",
+        )
+
+        fun defaultHttpOpener(appVersion: String): HttpOpener = HttpOpener { url, method, rangeFrom ->
+            val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
@@ -492,46 +676,19 @@ class AndroidOfflineZoneManager(
                 conn.disconnect()
                 throw e
             }
-            if (code in 300..399) {
-                val loc = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (loc.isNullOrBlank()) throw IOException("Empty redirect location")
-                currentUrl = URL(URL(currentUrl), loc).toString()
-                continue
+            val stream = if (code in 200..299) conn.inputStream else null
+            if (stream == null) {
+                runCatching { conn.errorStream?.close() }
             }
-            return conn
+            HttpResponse(
+                statusCode = code,
+                contentLength = conn.contentLengthLong,
+                contentRange = conn.getHeaderField("Content-Range"),
+                locationHeader = conn.getHeaderField("Location"),
+                contentType = conn.contentType,
+                bodyStream = stream,
+                closeAction = { conn.disconnect() },
+            )
         }
-        throw IOException("Too many redirects for $rawUrl")
-    }
-
-    internal fun isAllowedDownloadUrl(rawUrl: String): Boolean {
-        val parsed = runCatching { URL(rawUrl) }.getOrNull() ?: return false
-        return parsed.protocol.equals("https", ignoreCase = true) &&
-            parsed.host.lowercase() in ALLOWED_MIRROR_HOSTS
-    }
-
-    private fun ensureCanonicalWithin(base: File, target: File) {
-        val basePath = base.canonicalPath
-        val targetPath = target.canonicalPath
-        if (targetPath != basePath && !targetPath.startsWith("$basePath${File.separator}")) {
-            throw SecurityException("Invalid offline map storage path.")
-        }
-    }
-
-    private data class DownloadItem(
-        val label: String,
-        val urls: List<String>,
-        val dest: File,
-    )
-
-    private companion object {
-        const val TAG = "OfflineZoneManager"
-        const val MAX_REDIRECTS = 4
-        const val PROGRESS_EMIT_STEP_BYTES = 256L * 1024L
-        val ALLOWED_MIRROR_HOSTS = setOf(
-            "ftp-stud.hs-esslingen.de",
-            "download.mapsforge.org",
-            "brouter.de",
-        )
     }
 }

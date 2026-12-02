@@ -78,23 +78,15 @@ enum class IndiaZone(
 
     val mapFileName: String get() = "$id.map"
     val poiFileName: String get() = "$id.poi"
-
-    val mapDownloadUrls: List<String>
-        get() = listOf(
-            "https://ftp-stud.hs-esslingen.de/pub/Mirrors/download.mapsforge.org/maps/v5/asia/india/$mapFileName",
-            "https://download.mapsforge.org/maps/v5/asia/india/$mapFileName",
-        )
-
-    val poiDownloadUrls: List<String>
-        get() = listOf(
-            "https://ftp-stud.hs-esslingen.de/pub/Mirrors/download.mapsforge.org/pois/v5/asia/india/$poiFileName",
-            "https://download.mapsforge.org/pois/v5/asia/india/$poiFileName",
-        )
-
-    fun rd5DownloadUrl(segmentFileName: String): String =
-        "https://brouter.de/brouter/segments4/$segmentFileName"
+    val bundleFileName: String get() = "$id.zip"
+    val bundleDownloadUrl: String get() = "$MAPS_RELEASE_BASE_URL/$bundleFileName"
 
     companion object {
+        const val MAPS_RELEASE_BASE_URL =
+            "https://github.com/SaltMango/navbeam-maps/releases/latest/download"
+        const val MANIFEST_FILE_NAME = "manifest.json"
+        val manifestUrl: String get() = "$MAPS_RELEASE_BASE_URL/$MANIFEST_FILE_NAME"
+
         fun fromId(id: String?): IndiaZone? =
             entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
     }
