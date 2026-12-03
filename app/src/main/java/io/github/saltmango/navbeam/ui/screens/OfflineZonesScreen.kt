@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,10 +19,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.OsmAttribution
 import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -147,14 +151,66 @@ fun OfflineZonesScreen(
                 )
             }
 
-            Text(
-                text = "Map data © OpenStreetMap contributors · Mapsforge & BRouter",
-                color = colors.textLo,
-                style = NavBeamTheme.typography.monoSmall,
+            val uriHandler = LocalUriHandler.current
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
+                    .fillMaxWidth()
                     .padding(top = 6.dp, bottom = 12.dp),
-            )
+            ) {
+                Text(
+                    text = OsmAttribution.FULL,
+                    color = colors.textLo,
+                    style = NavBeamTheme.typography.monoSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "OSM Copyright",
+                        color = colors.primary,
+                        fontSize = 11.5.sp,
+                        fontFamily = GeistFamily,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable {
+                            runCatching { uriHandler.openUri(OsmAttribution.COPYRIGHT_URL) }
+                        },
+                    )
+                    Text(
+                        text = "ODbL 1.0",
+                        color = colors.primary,
+                        fontSize = 11.5.sp,
+                        fontFamily = GeistFamily,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable {
+                            runCatching { uriHandler.openUri(OsmAttribution.ODBL_URL) }
+                        },
+                    )
+                    Text(
+                        text = "Mapsforge",
+                        color = colors.primary,
+                        fontSize = 11.5.sp,
+                        fontFamily = GeistFamily,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable {
+                            runCatching { uriHandler.openUri(OsmAttribution.MAPSFORGE_LICENSE_URL) }
+                        },
+                    )
+                    Text(
+                        text = "BRouter",
+                        color = colors.primary,
+                        fontSize = 11.5.sp,
+                        fontFamily = GeistFamily,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable {
+                            runCatching { uriHandler.openUri(OsmAttribution.BROUTER_LICENSE_URL) }
+                        },
+                    )
+                }
+            }
         }
     }
 

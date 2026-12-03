@@ -90,13 +90,17 @@ fun RouteScreen(
 
     val scaffoldState = rememberBottomSheetScaffoldState(
         bottomSheetState = rememberStandardBottomSheetState(
-            initialValue = SheetValue.Expanded,
+            initialValue = if (dest != null) SheetValue.Expanded else SheetValue.PartiallyExpanded,
             skipHiddenState = true,
         )
     )
 
     LaunchedEffect(dest) {
-        scaffoldState.bottomSheetState.expand()
+        if (dest != null) {
+            scaffoldState.bottomSheetState.expand()
+        } else {
+            scaffoldState.bottomSheetState.partialExpand()
+        }
     }
 
     val currentRouteColor = remember(menuUi.routeColorName, menuUi.customRouteColorHex) {
@@ -321,9 +325,23 @@ fun RouteScreen(
                             CircularProgressIndicator(color = colors.primary)
                         }
                     } else if (menuUi.mapProviderMode == MapProviderMode.OSM) {
+                        val zoneMapFiles = remember(routeState.downloadedZones) {
+                            routeViewModel.mapFilesFor(routeState.downloadedZones)
+                        }
                         OsmOfflineMapPanel(
                             downloadedZones = routeState.downloadedZones,
+                            zoneMapFiles = zoneMapFiles,
+                            dest = dest?.let { it.lat to it.lng },
+                            stops = routeState.stops.mapNotNull { it.location },
+                            routePoints = routeState.route?.geometry.orEmpty(),
+                            hasLocationPermission = hasLocationPermission(),
+                            routeColor = currentRouteColor,
+                            routeWidth = menuUi.routeLineWidth,
                             zoneCoverageIssue = routeState.zoneCoverageIssue,
+                            onRequestCurrentLocation = appViewModel::requestCurrentLocation,
+                            onMapClick = { lat, lng ->
+                                routeViewModel.selectLocationFromMap(lat, lng)
+                            },
                             onOpenOfflineZones = onOpenOfflineZones,
                             modifier = Modifier.fillMaxSize(),
                         )

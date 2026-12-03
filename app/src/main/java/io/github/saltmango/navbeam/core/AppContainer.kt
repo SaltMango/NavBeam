@@ -47,7 +47,10 @@ import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
 import io.github.saltmango.navbeam.nav.engine.NavigationEngine
 import io.github.saltmango.navbeam.nav.location.LocationTracker
 import io.github.saltmango.navbeam.nav.offline.AndroidOfflineZoneManager
+import io.github.saltmango.navbeam.nav.offline.OfflinePoiSearchService
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.offline.OsmBrouterRouter
+import io.github.saltmango.navbeam.nav.offline.OsmTileRenderer
 import io.github.saltmango.navbeam.nav.routing.GoogleApiKeyVerifier
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouteRouter
@@ -114,22 +117,6 @@ class AppContainer(context: Context) {
         )
     }
 
-    val placesSearchService: PlacesSearchService by lazy {
-        AndroidPlacesSearchService(appContext, appDispatchers)
-    }
-
-    val routeRouter: RouteRouter by lazy {
-        RouteRouter(
-            activeModeProvider = { MapsKeyManager.activeMode(appContext) },
-            apiKeyProvider = { mode -> MapsKeyManager.getKey(appContext, mode) },
-            dispatchers = appDispatchers,
-        )
-    }
-
-    val locationTracker: LocationTracker by lazy {
-        LocationTracker(appContext, applicationScope)
-    }
-
     val offlineZoneStore: OfflineZoneStore by lazy {
         AndroidOfflineZoneManager(
             context = appContext,
@@ -138,6 +125,52 @@ class AppContainer(context: Context) {
             timeSource = timeSource,
             appVersion = GitHubReleaseClient.currentVersionName(appContext),
         )
+    }
+
+    val offlinePoiSearchService: OfflinePoiSearchService by lazy {
+        OfflinePoiSearchService(
+            zoneStore = offlineZoneStore,
+            dispatchers = appDispatchers,
+            biasLocationProvider = {
+                locationTracker.lastKnown()?.let { GeoPoint(it.latitude, it.longitude) }
+            },
+        )
+    }
+
+    val osmBrouterRouter: OsmBrouterRouter by lazy {
+        OsmBrouterRouter(
+            context = appContext,
+            zoneStore = offlineZoneStore,
+        )
+    }
+
+    val osmTileRenderer: OsmTileRenderer by lazy {
+        OsmTileRenderer(
+            context = appContext,
+            zoneStore = offlineZoneStore,
+        )
+    }
+
+    val placesSearchService: PlacesSearchService by lazy {
+        AndroidPlacesSearchService(
+            context = appContext,
+            dispatchers = appDispatchers,
+            offlinePoiSearchService = offlinePoiSearchService,
+            modeProvider = { MapsKeyManager.activeMode(appContext) },
+        )
+    }
+
+    val routeRouter: RouteRouter by lazy {
+        RouteRouter(
+            activeModeProvider = { MapsKeyManager.activeMode(appContext) },
+            apiKeyProvider = { mode -> MapsKeyManager.getKey(appContext, mode) },
+            dispatchers = appDispatchers,
+            osmFetcher = osmBrouterRouter::route,
+        )
+    }
+
+    val locationTracker: LocationTracker by lazy {
+        LocationTracker(appContext, applicationScope)
     }
 
     val voiceManager: VoiceManager by lazy { VoiceManager.get(appContext) }
@@ -163,7 +196,15 @@ class AppContainer(context: Context) {
 
     val tileCache: TileCache by lazy { TileCache(appContext, timeSource) }
     val tileProvider: TileProvider by lazy {
-        TileProvider(appContext, applicationScope, appDispatchers, timeSource, tileCache)
+        TileProvider(
+            context = appContext,
+            scope = applicationScope,
+            dispatchers = appDispatchers,
+            timeSource = timeSource,
+            cache = tileCache,
+            activeModeProvider = { MapsKeyManager.activeMode(appContext) },
+            osmTileRenderer = osmTileRenderer::renderTile,
+        )
     }
     val mapRenderer: MapRenderer by lazy { MapRenderer(tileProvider) }
     val cameraController: CameraController by lazy { DefaultCameraController(timeSource) }
@@ -512,6 +553,7 @@ class AppContainer(context: Context) {
             onHeadingUpChanged = { headingUp -> onHeadingUpChanged?.invoke(headingUp) },
             onReconnectCounted = { dashConnectionCoordinator.incrementReconnectCount() },
             onFatalStreamFailure = { dashConnectionCoordinator.stopProjection() },
+            osmAttributionProvider = { MapsKeyManager.activeMode(appContext) == MapProviderMode.OSM },
         )
     }
 

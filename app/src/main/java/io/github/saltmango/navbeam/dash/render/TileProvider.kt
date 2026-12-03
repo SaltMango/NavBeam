@@ -10,6 +10,7 @@ import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -36,10 +37,9 @@ data class PrefetchProgress(
 /**
  * Asynchronous map tile provider backed by [TileCache] (memory + disk cache).
  *
- * While riding, the process is bound to the dash Wi-Fi (no internet), so tiles must
- * come from cache — [prefetch] and [prefetchRoute] populate it while internet is still
- * reachable. Cache misses fetch through whichever network has connectivity, rate-limited
- * asynchronously via coroutine [delay] under a [Mutex].
+ * When [MapProviderMode.OSM] is active, cache misses are rasterized locally from downloaded
+ * Mapsforge `.map` zones via [osmTileRenderer] without any network dependency. When Google modes
+ * are active, misses fetch through whichever network has connectivity while internet is reachable.
  */
 class TileProvider(
     context: Context,
@@ -47,6 +47,8 @@ class TileProvider(
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val timeSource: TimeSource = AndroidTimeSource,
     private val cache: TileCache = TileCache(context, timeSource),
+    private val activeModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
+    private val osmTileRenderer: ((Int, Int, Int) -> Bitmap?)? = null,
 ) {
     private val _prefetchProgress = MutableStateFlow(PrefetchProgress())
     val prefetchProgress: StateFlow<PrefetchProgress> = _prefetchProgress.asStateFlow()
@@ -60,23 +62,46 @@ class TileProvider(
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
         private const val MAX_PREFETCH_TILES = 600
         private const val MIN_FETCH_GAP_MS = 60L
+
+        internal fun buildTileKey(z: Int, x: Int, y: Int, mode: MapProviderMode): String {
+            val max = 1 shl z
+            val xw = ((x % max) + max) % max
+            return if (mode == MapProviderMode.OSM) "osm/$z/$xw/$y" else "$z/$xw/$y"
+        }
     }
 
-    private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val inflight = ConcurrentHashMap.newKeySet<String>()
     private val rateLimitMutex = Mutex()
     private var lastFetchAt = 0L
 
-    /** Non-blocking: returns the cached tile, else kicks off async load. */
+    /** Non-blocking: returns the cached tile, else kicks off async load or local OSM rasterization. */
     fun get(z: Int, x: Int, y: Int): Bitmap? {
+        if (z < 0 || z > 22) return null
         val max = 1 shl z
         if (y < 0 || y >= max) return null
         val xw = ((x % max) + max) % max
-        val key = "$z/$xw/$y"
+        val mode = activeModeProvider()
+        val key = buildTileKey(z, xw, y, mode)
 
         val memBmp = cache.getMemory(key)
-        val isStale = cache.isStale(key)
+        if (mode == MapProviderMode.OSM) {
+            if (memBmp != null) return memBmp
+            if (inflight.add(key)) {
+                scope.launch(dispatchers.io) {
+                    try {
+                        val bmp = cache.loadDisk(key)?.also { cache.putMemory(key, it) }
+                            ?: renderAndCacheOsmTile(z, xw, y, key)
+                        if (bmp != null) cache.putMemory(key, bmp)
+                    } finally {
+                        inflight.remove(key)
+                    }
+                }
+            }
+            return cache.loadDisk(key)
+        }
 
+        val isStale = cache.isStale(key)
         if (memBmp != null && !isStale) return memBmp
 
         if (inflight.add(key)) {
@@ -103,44 +128,52 @@ class TileProvider(
      * renderer to substitute a cached neighbouring-zoom tile while the exact one loads.
      */
     fun getCached(z: Int, x: Int, y: Int): Bitmap? {
+        if (z < 0 || z > 22) return null
         val max = 1 shl z
         if (y < 0 || y >= max) return null
-        val xw = ((x % max) + max) % max
-        return cache.getMemory("$z/$xw/$y")
+        val key = buildTileKey(z, x, y, activeModeProvider())
+        return cache.getMemory(key)
     }
 
     /** Warm a single zoom level around a point right now (e.g. right after the rider zooms). */
     fun prefetchZoom(lat: Double, lng: Double, z: Int, radius: Int = 2) {
         if (z < 0) return
-        scope.launch(dispatchers.io) { prefetchAround(lat, lng, z, radius) }
+        val mode = activeModeProvider()
+        scope.launch(dispatchers.io) { prefetchAround(lat, lng, z, radius, mode) }
     }
 
     /** Prefetch tiles around a point (and optionally a straight corridor) into disk. */
     fun prefetch(lat: Double, lng: Double, fromLat: Double? = null, fromLng: Double? = null) {
+        val mode = activeModeProvider()
         scope.launch(dispatchers.io) {
             var count = 0
             for (z in 11..20) {
                 val radius = if (z in 15..16) 2 else 1
-                count += prefetchAround(lat, lng, z, radius)
+                count += prefetchAround(lat, lng, z, radius, mode)
                 if (fromLat != null && fromLng != null) {
-                    count += prefetchAround(fromLat, fromLng, z, radius)
+                    count += prefetchAround(fromLat, fromLng, z, radius, mode)
                     if (z in 12..13) for (i in 1..8) {
                         val f = i / 9.0
-                        count += prefetchAround(fromLat + (lat - fromLat) * f, fromLng + (lng - fromLng) * f, z, 1)
+                        count += prefetchAround(fromLat + (lat - fromLat) * f, fromLng + (lng - fromLng) * f, z, 1, mode)
                     }
                 }
                 if (count > MAX_PREFETCH_TILES) break
             }
-            AppLog.i(TAG) { "Prefetch (point) done — ~$count tiles ensured" }
+            AppLog.i(TAG) { "Prefetch (point, mode=${mode.prefValue}) done — ~$count tiles ensured" }
         }
     }
 
     /** Prefetch tiles along the actual route polyline so offline riding has coverage. */
     fun prefetchRoute(route: List<GeoPoint>) {
         if (route.size < 2) return
+        val mode = activeModeProvider()
         scope.launch(dispatchers.io) {
-            val hasNet = internetNetwork() != null
-            if (!hasNet) {
+            if (mode == MapProviderMode.OSM) {
+                if (osmTileRenderer == null) {
+                    _prefetchProgress.value = PrefetchProgress(isDownloading = false, completed = 0, total = 0)
+                    return@launch
+                }
+            } else if (internetNetwork() == null) {
                 _prefetchProgress.value = PrefetchProgress(isDownloading = false, completed = 0, total = 0)
                 return@launch
             }
@@ -179,8 +212,9 @@ class TileProvider(
             val toFetch = ArrayList<Triple<Int, Int, Int>>()
             for (tile in requiredTiles) {
                 val (z, x, y) = tile
-                val key = "$z/$x/$y"
-                if (cache.hasFreshDisk(key)) {
+                val key = buildTileKey(z, x, y, mode)
+                val readyOnDisk = if (mode == MapProviderMode.OSM) cache.existsOnDisk(key) else cache.hasFreshDisk(key)
+                if (readyOnDisk) {
                     completed++
                 } else {
                     toFetch.add(tile)
@@ -196,8 +230,12 @@ class TileProvider(
             var fetchedCount = 0
             for (tile in toFetch) {
                 val (z, x, y) = tile
-                val key = "$z/$x/$y"
-                fetchKey(z, x, y, key)
+                val key = buildTileKey(z, x, y, mode)
+                if (mode == MapProviderMode.OSM) {
+                    renderAndCacheOsmTile(z, x, y, key)
+                } else {
+                    fetchKey(z, x, y, key)
+                }
                 completed++
                 fetchedCount++
                 _prefetchProgress.value = PrefetchProgress(
@@ -212,11 +250,11 @@ class TileProvider(
                 completed = total,
                 total = total
             )
-            AppLog.i(TAG) { "Prefetch (route) done — $total tiles ensured ($fetchedCount newly fetched)" }
+            AppLog.i(TAG) { "Prefetch (route, mode=${mode.prefValue}) done — $total tiles ensured ($fetchedCount newly generated)" }
         }
     }
 
-    private suspend fun prefetchAround(lat: Double, lng: Double, z: Int, radius: Int): Int {
+    private suspend fun prefetchAround(lat: Double, lng: Double, z: Int, radius: Int, mode: MapProviderMode): Int {
         val cx = Mercator.lngToTileX(lng, z).toInt()
         val cy = Mercator.latToTileY(lat, z).toInt()
         var n = 0
@@ -224,13 +262,38 @@ class TileProvider(
             val x = cx + dx
             val y = cy + dy
             if (y < 0 || y >= (1 shl z)) continue
-            val key = "$z/$x/$y"
+            val key = buildTileKey(z, x, y, mode)
             if (!cache.existsOnDisk(key)) {
-                fetchKey(z, x, y, key)
+                val xw = ((x % (1 shl z)) + (1 shl z)) % (1 shl z)
+                if (mode == MapProviderMode.OSM) {
+                    renderAndCacheOsmTile(z, xw, y, key)
+                } else {
+                    fetchKey(z, xw, y, key)
+                }
                 n++
             }
         }
         return n
+    }
+
+    private fun renderAndCacheOsmTile(z: Int, xw: Int, y: Int, key: String): Bitmap? {
+        val renderer = osmTileRenderer ?: return null
+        val bmp = try {
+            renderer(z, xw, y)
+        } catch (e: Exception) {
+            AppLog.w(TAG, "OSM tile $key render failed: ${e.message}")
+            null
+        } ?: return null
+
+        val bytes = ByteArrayOutputStream().use { out ->
+            if (bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) out.toByteArray() else null
+        }
+        if (bytes != null && bytes.isNotEmpty()) {
+            cache.saveDiskAndMemory(key, bytes, bmp)
+        } else {
+            cache.putMemory(key, bmp)
+        }
+        return bmp
     }
 
     private suspend fun fetchKey(z: Int, x: Int, y: Int, key: String): Bitmap? {
@@ -297,7 +360,7 @@ class TileProvider(
 
     @Suppress("DEPRECATION")
     private fun internetNetwork(): Network? =
-        cm.allNetworks.firstOrNull { n ->
+        cm?.allNetworks?.firstOrNull { n ->
             cm.getNetworkCapabilities(n)?.let {
                 it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)

@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -656,6 +657,9 @@ class RouteViewModel(
             repo.deleteSavedRoute(savedRoute)
         }
     }
+
+    fun mapFilesFor(zones: Set<IndiaZone>): List<File> =
+        zones.mapNotNull { offlineZoneStore?.mapFileFor(it) }
 
     fun onNavigated() {
         _state.value = _state.value.copy(pendingNavigate = false)

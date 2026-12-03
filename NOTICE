@@ -5,6 +5,24 @@ This product includes software developed as part of the NavBeam project,
 licensed under the GNU General Public License, Version 3 (see the LICENSE file).
 
 --------------------------------------------------------------------------------
+OpenStreetMap & Third-Party Map/Routing Attribution
+--------------------------------------------------------------------------------
+
+Offline India map, POI search, and routing data:
+  Map data © OpenStreetMap contributors, available under the Open Database
+  License 1.0 (ODbL 1.0).
+  OpenStreetMap Copyright: https://www.openstreetmap.org/copyright
+  ODbL 1.0 License: https://opendatacommons.org/licenses/odbl/1-0/
+
+Mapsforge (vector map rendering & POI library):
+  Licensed under the GNU Lesser General Public License v3.0 (LGPL-3.0).
+  Source & License: https://github.com/mapsforge/mapsforge
+
+BRouter (offline routing engine & car-vario/lookups profiles):
+  Licensed under the MIT License.
+  Source & License: https://github.com/abrensch/brouter
+
+--------------------------------------------------------------------------------
 Legal Disclaimer & User Responsibility
 --------------------------------------------------------------------------------
 

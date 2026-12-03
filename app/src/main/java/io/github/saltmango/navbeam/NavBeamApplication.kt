@@ -13,12 +13,14 @@ import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.diagnostics.ExitInfoCollector
 import io.github.saltmango.navbeam.media.MediaInfoProvider
 import io.github.saltmango.navbeam.media.NavBeamNotificationListener
+import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 
 class NavBeamApplication : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
 
     override fun onCreate() {
         super.onCreate()
+        AndroidGraphicFactory.createInstance(this)
         AndroidAppLogger.install(
             onDiag = DiagLogStore::log,
             onEvent = DiagLogStore::logEvent,

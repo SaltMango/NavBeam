@@ -54,6 +54,7 @@ fun MenuScreen(
     var showCustomConfigDialog by remember { mutableStateOf(false) }
     var showBikeNameDialog by remember { mutableStateOf(false) }
     var showMapProviderSheet by remember { mutableStateOf(false) }
+    var showAttributionDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
@@ -475,6 +476,16 @@ fun MenuScreen(
                 )
             }
 
+            NavBeamSection("Legal & Attribution") {
+                NavBeamRow(
+                    icon = NavBeamIcons.Map,
+                    title = "Data & Open-Source Licenses",
+                    sub = "© OpenStreetMap contributors (ODbL 1.0) · Mapsforge · BRouter",
+                    trailingIcon = true,
+                    onClick = { showAttributionDialog = true },
+                )
+            }
+
             Text(
                 text = "NAVBEAM v${uiState.appVersion}",
                 color = colors.textLo,
@@ -555,5 +566,9 @@ fun MenuScreen(
                 showMapProviderSheet = false
             },
         )
+    }
+
+    if (showAttributionDialog) {
+        DataAttributionDialog(onDismiss = { showAttributionDialog = false })
     }
 }

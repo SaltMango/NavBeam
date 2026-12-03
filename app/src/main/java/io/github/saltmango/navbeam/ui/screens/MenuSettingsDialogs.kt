@@ -23,10 +23,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.saltmango.navbeam.nav.offline.OsmAttribution
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
@@ -297,6 +300,73 @@ fun BikeNameDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+        },
+        containerColor = colors.surf1,
+    )
+}
+
+@Composable
+fun DataAttributionDialog(
+    onDismiss: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val uriHandler = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = colors.primary)
+            }
+        },
+        title = {
+            Text(
+                text = "Data & Open-Source Licenses",
+                color = colors.textHi,
+                fontFamily = GeistFamily,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = OsmAttribution.FULL,
+                    color = colors.textMid,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    fontFamily = GeistFamily,
+                )
+                Text(
+                    text = "Offline map bundles, POI indexes, and routing grids are derived from OpenStreetMap and licensed under ODbL 1.0.",
+                    color = colors.textLo,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    fontFamily = GeistFamily,
+                )
+                listOf(
+                    "OpenStreetMap Copyright" to OsmAttribution.COPYRIGHT_URL,
+                    "Open Database License (ODbL 1.0)" to OsmAttribution.ODBL_URL,
+                    "Mapsforge License (LGPL-3.0)" to OsmAttribution.MAPSFORGE_LICENSE_URL,
+                    "BRouter License (MIT)" to OsmAttribution.BROUTER_LICENSE_URL,
+                ).forEach { (label, url) ->
+                    Text(
+                        text = label,
+                        color = colors.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = GeistFamily,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { runCatching { uriHandler.openUri(url) } }
+                            .padding(vertical = 2.dp),
+                    )
+                }
+            }
         },
         containerColor = colors.surf1,
     )

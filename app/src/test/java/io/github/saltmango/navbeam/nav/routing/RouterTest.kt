@@ -279,6 +279,29 @@ class RouterTest {
             mode = MapProviderMode.OSM,
         )
         assertEquals(RouteError.PROVIDER_UNAVAILABLE, (osmOutcome as RouteOutcome.Failure).error)
+
+        val osmSuccessRouter = RouteRouter(
+            activeModeProvider = { MapProviderMode.OSM },
+            apiKeyProvider = { "" },
+            dispatchers = testDispatchers(dispatcher),
+            osmFetcher = { from, stops ->
+                RouteOutcome.Success(
+                    Route(
+                        geometry = listOf(from, stops.last()),
+                        maneuvers = emptyList(),
+                        totalMeters = 420.0,
+                        totalSeconds = 50.0,
+                        cumulative = doubleArrayOf(0.0, 420.0),
+                    )
+                )
+            },
+        )
+        val osmSuccess = osmSuccessRouter.routeWithOutcome(
+            GeoPoint(12.9, 77.5),
+            listOf(GeoPoint(13.0, 77.6)),
+        )
+        assertTrue(osmSuccess is RouteOutcome.Success)
+        assertEquals(420.0, (osmSuccess as RouteOutcome.Success).route.totalMeters, 0.01)
     }
 
     @Test(expected = SecurityException::class)

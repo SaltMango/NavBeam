@@ -60,6 +60,7 @@ data class RenderState(
     val riderLng: Double? = null,
     val destLat: Double? = null,
     val destLng: Double? = null,
+    val osmAttribution: Boolean = false,
 )
 
 /**
@@ -97,6 +98,7 @@ class DashFramePipeline(
     private val onHeadingUpChanged: (Boolean) -> Unit,
     private val onReconnectCounted: () -> Unit,
     private val onFatalStreamFailure: () -> Unit,
+    private val osmAttributionProvider: () -> Boolean = { false },
     private val debugBlackFrameMode: Boolean = false,
 ) : NavigationModeContext, RenderingContext {
 
@@ -440,6 +442,7 @@ class DashFramePipeline(
             riderLng = if (loc != null) camPos.center.lng else null,
             destLat = dLat,
             destLng = dLng,
+            osmAttribution = osmAttributionProvider(),
         )
         val newHash = newState.hashCode()
         val contentChanged = newHash != previousRenderStateHash || newState != previousRenderState
@@ -517,6 +520,7 @@ class DashFramePipeline(
             routeColor = routeColorProvider(),
             routeWidth = routeWidthProvider(),
             incomingCallCaller = incomingCallCallerProvider(),
+            osmAttribution = osmAttributionProvider(),
         )
         val canvas = Canvas(bmp)
         mapRenderer.draw(canvas, frame)

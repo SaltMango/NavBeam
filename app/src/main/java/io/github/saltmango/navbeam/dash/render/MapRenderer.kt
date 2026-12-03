@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.nav.offline.OsmAttribution
 
 /**
  * Draws the navigation frame for the dash display.
@@ -45,6 +46,7 @@ class MapRenderer(private val tiles: TileProvider) {
         val routeColor: Int? = null,
         val routeWidth: Float? = null,
         val incomingCallCaller: String? = null,
+        val osmAttribution: Boolean = false,
     )
 
     private val bgColor = Color.rgb(229, 227, 223)
@@ -113,6 +115,18 @@ class MapRenderer(private val tiles: TileProvider) {
     }
     private val callOverlayAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF2A93B.toInt()
+        textSize = 10f
+        textAlign = Paint.Align.CENTER
+    }
+    private val attributionStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 12, 14, 18)
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+        textSize = 10f
+        textAlign = Paint.Align.CENTER
+    }
+    private val attributionTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(180, 240, 242, 246)
         textSize = 10f
         textAlign = Paint.Align.CENTER
     }
@@ -282,6 +296,13 @@ class MapRenderer(private val tiles: TileProvider) {
             val label = if (caller.length > 16) caller.take(15) + "…" else caller
             canvas.drawText(label, cx, cy + 5f, callOverlayTitle)
             canvas.drawText("UP answer · DOWN reject", cx, cy + 19f, callOverlayAccent)
+        }
+
+        if (f.osmAttribution) {
+            val badge = OsmAttribution.DASH_BADGE
+            val baseline = h - 7f
+            canvas.drawText(badge, w / 2f, baseline, attributionStrokePaint)
+            canvas.drawText(badge, w / 2f, baseline, attributionTextPaint)
         }
     }
 

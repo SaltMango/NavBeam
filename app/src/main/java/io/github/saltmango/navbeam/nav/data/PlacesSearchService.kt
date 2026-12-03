@@ -9,7 +9,9 @@ import com.google.android.libraries.places.api.net.FindAutocompletePredictionsRe
 import com.google.android.libraries.places.api.net.PlacesClient
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.MapsKeyManager
+import io.github.saltmango.navbeam.nav.offline.OfflinePoiSearchService
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -39,15 +41,17 @@ interface PlacesSearchService {
 class AndroidPlacesSearchService(
     context: Context,
     private val dispatchers: AppDispatchers = AppDispatchers,
+    private val offlinePoiSearchService: OfflinePoiSearchService? = null,
+    private val modeProvider: () -> MapProviderMode = { MapsKeyManager.activeMode(context.applicationContext) },
 ) : PlacesSearchService {
     private val appContext = context.applicationContext
     private var cachedKey: String? = null
     private var cachedClient: PlacesClient? = null
 
     private fun clientAndModeError(): Pair<PlacesClient?, String?> {
-        val mode = MapsKeyManager.activeMode(appContext)
+        val mode = modeProvider()
         if (!mode.requiresGoogleKey) {
-            return null to "${mode.displayName} search is coming soon."
+            return null to "${mode.displayName} search unavailable."
         }
         val key = MapsKeyManager.getKey(appContext, mode)
         if (key.isBlank()) {
@@ -66,6 +70,10 @@ class AndroidPlacesSearchService(
 
     override suspend fun searchPredictions(query: String): PlacesSearchResult {
         if (query.isBlank()) return PlacesSearchResult.Success(emptyList())
+        if (modeProvider() == MapProviderMode.OSM) {
+            return offlinePoiSearchService?.searchPredictions(query)
+                ?: PlacesSearchResult.Error("Offline POI search is unavailable.")
+        }
         val (client, err) = clientAndModeError()
         if (client == null) {
             return PlacesSearchResult.Error(err ?: "Search unavailable.")
@@ -95,6 +103,9 @@ class AndroidPlacesSearchService(
     }
 
     override suspend fun fetchPlaceLocation(placeId: String, fallbackName: String): SharedLocation? {
+        if (placeId.startsWith("osm:") || modeProvider() == MapProviderMode.OSM) {
+            return offlinePoiSearchService?.fetchPlaceLocation(placeId, fallbackName)
+        }
         val (client, _) = clientAndModeError()
         client ?: return null
         val fields = listOf(
@@ -123,6 +134,9 @@ class AndroidPlacesSearchService(
 
     @Suppress("DEPRECATION")
     override suspend fun reverseGeocode(lat: Double, lng: Double): String? = withContext(dispatchers.io) {
+        if (modeProvider() == MapProviderMode.OSM) {
+            return@withContext offlinePoiSearchService?.reverseGeocode(lat, lng)
+        }
         runCatching {
             val geocoder = Geocoder(appContext, Locale.getDefault())
             val addresses = geocoder.getFromLocation(lat, lng, 1)
