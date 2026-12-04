@@ -37,10 +37,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Answer / reject the live call from the dash joystick (TelecomManager). Runtime-granted. -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
-    <!-- In-app updater: download the new APK from GitHub Releases and hand it to the
-         system package installer (the install itself still needs the user's tap + the
-         per-app "install unknown apps" grant). -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Backups disabled to keep local ride/route data strictly on-device. -->
     <application

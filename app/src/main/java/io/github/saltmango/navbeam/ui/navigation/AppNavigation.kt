@@ -50,7 +50,6 @@ import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.BatteryOptimizationDialog
 import io.github.saltmango.navbeam.ui.components.CrashReportDialog
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
-import io.github.saltmango.navbeam.ui.components.UpdatePrompt
 import io.github.saltmango.navbeam.ui.screens.*
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.AppEvent
@@ -145,10 +144,6 @@ fun AppNavigation(
         currentRoute?.let { appViewModel.logScreen(it) }
     }
 
-    LaunchedEffect(Unit) {
-        appViewModel.checkForUpdates()
-    }
-
     LaunchedEffect(currentRoute) {
         if (currentRoute != null && currentRoute != Screen.Login.route) {
             appViewModel.checkPendingCrashReport()
@@ -185,7 +180,6 @@ fun AppNavigation(
     val themeMode by appViewModel.themeMode.collectAsState()
     val incomingProfileImport by appViewModel.incomingProfileImport.collectAsState()
     val pendingCrashReport by appViewModel.pendingCrashReport.collectAsState()
-    val updatePromptState by appViewModel.updatePromptState.collectAsState()
     val showBatteryOptimizationModal by appViewModel.showBatteryOptimizationModal.collectAsState()
     val dashUiState = dashViewModel.ui.collectAsState()
 
@@ -440,12 +434,6 @@ fun AppNavigation(
                     }
                 }
             }
-
-            UpdatePrompt(
-                state = updatePromptState,
-                onUpdate = appViewModel::downloadAndInstallUpdate,
-                onDismiss = appViewModel::dismissUpdate,
-            )
 
             pendingCrashReport?.let { crash ->
                 CrashReportDialog(

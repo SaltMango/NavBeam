@@ -14,10 +14,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.net.URL
 
 enum class ConnectionState { Connected, Searching, Offline }
@@ -40,25 +38,6 @@ data class CrashReportUiState(
     val summary: String,
     val isBusy: Boolean = false,
 )
-
-data class UpdateCandidate(
-    val versionName: String,
-    val title: String,
-    val notes: String,
-    val apkUrl: String,
-    val apkSize: Long,
-    val sha256: String,
-)
-
-sealed interface UpdatePromptState {
-    data object Idle : UpdatePromptState
-    data class Available(
-        val candidate: UpdateCandidate,
-        val downloading: Boolean = false,
-        val progress: Float = 0f,
-        val failed: Boolean = false,
-    ) : UpdatePromptState
-}
 
 interface AppPreferencesPort {
     fun isOnboarded(): Boolean
@@ -84,14 +63,6 @@ interface AppCrashReportPort {
     fun launchIntent(intent: Intent): Boolean
 }
 
-interface AppUpdatePort {
-    fun fetchLatest(): UpdateCandidate?
-    fun shouldOffer(candidate: UpdateCandidate): Boolean
-    fun download(candidate: UpdateCandidate, onProgress: (Float) -> Unit): File?
-    fun install(file: File): Boolean
-    fun openReleasesPage()
-}
-
 interface AppSystemPort {
     fun isIgnoringBatteryOptimizations(): Boolean
     fun shouldPromptBatteryExemption(): Boolean
@@ -110,13 +81,12 @@ interface AppSystemPort {
 
 /**
  * Root application ViewModel owning startup/onboarding state, theme mode, active profile stream,
- * incoming profile imports, crash reporting, in-app updates, and system readiness helpers.
+ * incoming profile imports, crash reporting, and system readiness helpers.
  */
 class AppViewModel(
     private val preferences: AppPreferencesPort,
     private val importPort: AppProfileImportPort,
     private val crashPort: AppCrashReportPort,
-    private val updatePort: AppUpdatePort,
     private val systemPort: AppSystemPort,
     val activeProfile: StateFlow<DashProfile>,
     private val hasProfileProvider: () -> Boolean = { activeProfile.value.id.isNotBlank() },
@@ -137,9 +107,6 @@ class AppViewModel(
     private val _pendingCrashReport = MutableStateFlow<CrashReportUiState?>(null)
     val pendingCrashReport: StateFlow<CrashReportUiState?> = _pendingCrashReport.asStateFlow()
 
-    private val _updatePromptState = MutableStateFlow<UpdatePromptState>(UpdatePromptState.Idle)
-    val updatePromptState: StateFlow<UpdatePromptState> = _updatePromptState.asStateFlow()
-
     private val _batteryOptimizationIgnored = MutableStateFlow(systemPort.isIgnoringBatteryOptimizations())
     val batteryOptimizationIgnored: StateFlow<Boolean> = _batteryOptimizationIgnored.asStateFlow()
 
@@ -150,7 +117,6 @@ class AppViewModel(
     val events: SharedFlow<AppEvent> = _events.asSharedFlow()
 
     private var crashCheckRan = false
-    private var updateCheckRan = false
     private var batteryModalCheckRan = false
 
     fun setConn(state: ConnectionState) {
@@ -284,58 +250,6 @@ class AppViewModel(
         if (current.isBusy) return
         crashPort.markCrashPrompted(current.id)
         _pendingCrashReport.value = null
-    }
-
-    fun checkForUpdates() {
-        if (updateCheckRan) return
-        updateCheckRan = true
-        viewModelScope.launch {
-            val latest = withContext(dispatchers.io) { updatePort.fetchLatest() } ?: return@launch
-            val shouldOffer = withContext(dispatchers.io) { updatePort.shouldOffer(latest) }
-            if (shouldOffer) {
-                _updatePromptState.value = UpdatePromptState.Available(candidate = latest)
-            }
-        }
-    }
-
-    fun downloadAndInstallUpdate() {
-        val current = _updatePromptState.value as? UpdatePromptState.Available ?: return
-        if (current.downloading) return
-        _updatePromptState.value = current.copy(downloading = true, progress = 0f, failed = false)
-        viewModelScope.launch {
-            val file = withContext(dispatchers.io) {
-                updatePort.download(current.candidate) { p ->
-                    _updatePromptState.update { state ->
-                        if (state is UpdatePromptState.Available) state.copy(progress = p) else state
-                    }
-                }
-            }
-            if (file != null) {
-                if (updatePort.install(file)) {
-                    _updatePromptState.value = UpdatePromptState.Idle
-                } else {
-                    _updatePromptState.update { state ->
-                        if (state is UpdatePromptState.Available) state.copy(downloading = false) else state
-                    }
-                }
-            } else {
-                _updatePromptState.update { state ->
-                    if (state is UpdatePromptState.Available) {
-                        state.copy(downloading = false, failed = true)
-                    } else {
-                        state
-                    }
-                }
-                updatePort.openReleasesPage()
-            }
-        }
-    }
-
-    fun dismissUpdate() {
-        val current = _updatePromptState.value as? UpdatePromptState.Available ?: return
-        if (!current.downloading) {
-            _updatePromptState.value = UpdatePromptState.Idle
-        }
     }
 
     fun refreshSystemReadiness() {

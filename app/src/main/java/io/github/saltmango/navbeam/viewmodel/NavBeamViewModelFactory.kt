@@ -19,7 +19,6 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
             preferences = container.appPreferencesPort,
             importPort = container.appProfileImportPort,
             crashPort = container.appCrashReportPort,
-            updatePort = container.appUpdatePort,
             systemPort = container.appSystemPort,
             activeProfile = container.profileStorePort.activeProfile,
             dispatchers = container.appDispatchers,

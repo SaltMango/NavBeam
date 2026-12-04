@@ -10,6 +10,7 @@ import android.net.wifi.WifiManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.dash.coordinator.DashConnectionCoordinator
 import io.github.saltmango.navbeam.dash.coordinator.DashFramePipeline
 import io.github.saltmango.navbeam.dash.coordinator.DashHardwareInputBridge
@@ -59,20 +60,16 @@ import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.rides.RideRepository
 import io.github.saltmango.navbeam.rides.RideStore
 import io.github.saltmango.navbeam.rides.SqliteRideStore
-import io.github.saltmango.navbeam.updates.ApkInstaller
-import io.github.saltmango.navbeam.updates.GitHubReleaseClient
 import io.github.saltmango.navbeam.viewmodel.AppCrashReportPort
 import io.github.saltmango.navbeam.viewmodel.AppPreferencesPort
 import io.github.saltmango.navbeam.viewmodel.AppProfileImportPort
 import io.github.saltmango.navbeam.viewmodel.AppSystemPort
-import io.github.saltmango.navbeam.viewmodel.AppUpdatePort
 import io.github.saltmango.navbeam.viewmodel.CrashReportUiState
 import io.github.saltmango.navbeam.viewmodel.DashSettingsPort
 import io.github.saltmango.navbeam.viewmodel.MenuDiagnosticsPort
 import io.github.saltmango.navbeam.viewmodel.MenuSettingsPort
 import io.github.saltmango.navbeam.viewmodel.ProfileImportActionsPort
 import io.github.saltmango.navbeam.viewmodel.ProfileStorePort
-import io.github.saltmango.navbeam.viewmodel.UpdateCandidate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
@@ -123,7 +120,7 @@ class AppContainer(context: Context) {
             scope = applicationScope,
             dispatchers = appDispatchers,
             timeSource = timeSource,
-            appVersion = GitHubReleaseClient.currentVersionName(appContext),
+            appVersion = BuildConfig.VERSION_NAME,
         )
     }
 
@@ -344,46 +341,6 @@ class AppContainer(context: Context) {
         }
     }
 
-    val appUpdatePort: AppUpdatePort by lazy {
-        val releaseCache = ConcurrentHashMap<String, GitHubReleaseClient.ReleaseInfo>()
-        object : AppUpdatePort {
-            override fun fetchLatest(): UpdateCandidate? {
-                val info = GitHubReleaseClient.fetchLatest() ?: return null
-                releaseCache[info.versionName] = info
-                return UpdateCandidate(
-                    versionName = info.versionName,
-                    title = info.title,
-                    notes = info.notes,
-                    apkUrl = info.apkUrl,
-                    apkSize = info.apkSize,
-                    sha256 = info.sha256,
-                )
-            }
-
-            override fun shouldOffer(candidate: UpdateCandidate): Boolean {
-                val info = releaseCache[candidate.versionName] ?: GitHubReleaseClient.ReleaseInfo(
-                    versionName = candidate.versionName,
-                    title = candidate.title,
-                    notes = candidate.notes,
-                    apkUrl = candidate.apkUrl,
-                    apkSize = candidate.apkSize,
-                    sha256 = candidate.sha256,
-                )
-                return GitHubReleaseClient.shouldOffer(appContext, info)
-            }
-
-            override fun download(candidate: UpdateCandidate, onProgress: (Float) -> Unit): File? =
-                GitHubReleaseClient.download(appContext, candidate.apkUrl, candidate.sha256, onProgress)
-
-            override fun install(file: File): Boolean =
-                ApkInstaller.install(appContext, file)
-
-            override fun openReleasesPage() {
-                ApkInstaller.openReleasesPage(appContext)
-            }
-        }
-    }
-
     val appSystemPort: AppSystemPort by lazy {
         object : AppSystemPort {
             override fun isIgnoringBatteryOptimizations(): Boolean =
@@ -467,7 +424,7 @@ class AppContainer(context: Context) {
             override fun setVoiceMode(mode: VoiceMode) = voiceManager.setMode(mode)
             override fun isMediaAccessGranted(): Boolean = MediaInfoProvider.isAccessGranted(appContext)
             override fun mediaAccessSettingsIntent(): Intent = MediaInfoProvider.accessSettingsIntent()
-            override fun appVersionName(): String = GitHubReleaseClient.currentVersionName(appContext)
+            override fun appVersionName(): String = BuildConfig.VERSION_NAME
         }
     }
 

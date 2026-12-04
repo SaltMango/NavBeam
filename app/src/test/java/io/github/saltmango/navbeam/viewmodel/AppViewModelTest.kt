@@ -26,7 +26,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
-import java.io.File
 import java.net.URL
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,22 +89,6 @@ class AppViewModelTest {
         override fun launchIntent(intent: Intent): Boolean { launchedShare = true; return true }
     }
 
-    private class FakeUpdatePort : AppUpdatePort {
-        var latest: UpdateCandidate? = null
-        var offer = true
-        var downloadResult: File? = File("update.apk")
-        var installResult = true
-        var releasesPageOpened = false
-        override fun fetchLatest(): UpdateCandidate? = latest
-        override fun shouldOffer(candidate: UpdateCandidate): Boolean = offer
-        override fun download(candidate: UpdateCandidate, onProgress: (Float) -> Unit): File? {
-            onProgress(0.5f)
-            return downloadResult
-        }
-        override fun install(file: File): Boolean = installResult
-        override fun openReleasesPage() { releasesPageOpened = true }
-    }
-
     private class FakeSystemPort : AppSystemPort {
         var batteryIgnored = false
         var shouldPromptBattery = true
@@ -133,14 +116,12 @@ class AppViewModelTest {
         prefs: FakePrefs = FakePrefs(),
         importPort: FakeImportPort = FakeImportPort(),
         crashPort: FakeCrashPort = FakeCrashPort(),
-        updatePort: FakeUpdatePort = FakeUpdatePort(),
         systemPort: FakeSystemPort = FakeSystemPort(),
         activeProfile: MutableStateFlow<DashProfile> = MutableStateFlow(DashProfile()),
     ) = AppViewModel(
         preferences = prefs,
         importPort = importPort,
         crashPort = crashPort,
-        updatePort = updatePort,
         systemPort = systemPort,
         activeProfile = activeProfile,
         dispatchers = testDispatchers(mainRule.dispatcher),
@@ -194,37 +175,6 @@ class AppViewModelTest {
         assertEquals("crash-1.log", crashPort.promptedId)
         assertTrue(crashPort.openedGitHub)
         assertNull(vm.pendingCrashReport.value)
-    }
-
-    @Test
-    fun `update check offers newer build and opens releases page if download fails`() = runTest {
-        val updatePort = FakeUpdatePort().apply {
-            latest = UpdateCandidate(
-                versionName = "1.4.0",
-                title = "v1.4.0",
-                notes = "Bug fixes",
-                apkUrl = "https://github.com/SaltMango/NavBeam/releases/download/v1.4.0/app.apk",
-                apkSize = 1024L,
-                sha256 = "",
-            )
-            downloadResult = null
-        }
-        val vm = createVm(updatePort = updatePort)
-
-        vm.checkForUpdates()
-        advanceUntilIdle()
-        val offered = vm.updatePromptState.value as UpdatePromptState.Available
-        assertEquals("1.4.0", offered.candidate.versionName)
-
-        vm.downloadAndInstallUpdate()
-        advanceUntilIdle()
-        val afterFail = vm.updatePromptState.value as UpdatePromptState.Available
-        assertFalse(afterFail.downloading)
-        assertTrue(afterFail.failed)
-        assertTrue(updatePort.releasesPageOpened)
-
-        vm.dismissUpdate()
-        assertEquals(UpdatePromptState.Idle, vm.updatePromptState.value)
     }
 
     @Test
