@@ -1,5 +1,7 @@
 package io.github.saltmango.navbeam.nav.offline
 
+import io.github.saltmango.navbeam.system.osm.PoiDatabase
+import io.github.saltmango.navbeam.system.osm.OfflinePoiSearchService
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.data.PlacesSearchResult

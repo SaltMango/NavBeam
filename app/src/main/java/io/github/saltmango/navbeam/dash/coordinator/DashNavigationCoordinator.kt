@@ -15,7 +15,7 @@ import io.github.saltmango.navbeam.nav.engine.NavigationResult
 import io.github.saltmango.navbeam.nav.engine.NavigationState
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
-import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import io.github.saltmango.navbeam.core.map.RouteProvider
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -70,7 +70,7 @@ data class NavigationTelemetryStats(
  */
 class DashNavigationCoordinator(
     private val navEngine: NavigationEngine,
-    private val routeRouter: RouteRouter,
+    private val routeProvider: RouteProvider,
     private val announceCue: (Maneuver?, Double, Double) -> Unit,
     private val lastKnownLocationProvider: () -> NavigationLocation?,
     private val timeSource: TimeSource = AndroidTimeSource,
@@ -241,7 +241,7 @@ class DashNavigationCoordinator(
             } else {
                 listOf(GeoPoint(destLat, destLng))
             }
-            when (val outcome = routeRouter.routeWithOutcome(GeoPoint(loc.latitude, loc.longitude), stopPoints)) {
+            when (val outcome = routeProvider.route(GeoPoint(loc.latitude, loc.longitude), stopPoints)) {
                 is RouteOutcome.Success -> {
                     val r = outcome.route
                     val compRoute = CompiledRoute(
@@ -331,7 +331,7 @@ class DashNavigationCoordinator(
                 } else {
                     listOf(GeoPoint(dest.latitude, dest.longitude))
                 }
-                val outcome = routeRouter.routeWithOutcome(
+                val outcome = routeProvider.route(
                     GeoPoint(loc.latitude, loc.longitude),
                     stopPoints,
                 )

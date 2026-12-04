@@ -1,11 +1,12 @@
 package io.github.saltmango.navbeam.nav.data
 
+import io.github.saltmango.navbeam.system.osm.OsmPlacesSearchService
 import io.github.saltmango.navbeam.core.AppDispatchers
-import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.nav.data.GeocoderCandidate
 import io.github.saltmango.navbeam.nav.offline.IndiaZone
-import io.github.saltmango.navbeam.nav.offline.OfflinePoiSearchService
+import io.github.saltmango.navbeam.system.osm.OfflinePoiSearchService
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
-import io.github.saltmango.navbeam.nav.offline.PoiDatabase
+import io.github.saltmango.navbeam.system.osm.PoiDatabase
 import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,10 +73,8 @@ class PlacesSearchServiceTest {
             dispatchers = testDispatchers(d),
         )
         var geocoderCalled = false
-        val service = AndroidPlacesSearchService(
-            appContext = null,
+        val service = OsmPlacesSearchService(
             offlinePoiSearchService = offlinePoi,
-            modeProvider = { MapProviderMode.OSM },
             forwardGeocoder = {
                 geocoderCalled = true
                 emptyList()
@@ -110,10 +109,8 @@ class PlacesSearchServiceTest {
                 }
             },
         )
-        val service = AndroidPlacesSearchService(
-            appContext = null,
+        val service = OsmPlacesSearchService(
             offlinePoiSearchService = offlinePoi,
-            modeProvider = { MapProviderMode.OSM },
             forwardGeocoder = {
                 listOf(
                     GeocoderCandidate(
@@ -159,10 +156,8 @@ class PlacesSearchServiceTest {
             },
         )
         var reverseFallbackCount = 0
-        val service = AndroidPlacesSearchService(
-            appContext = null,
+        val service = OsmPlacesSearchService(
             offlinePoiSearchService = offlinePoi,
-            modeProvider = { MapProviderMode.OSM },
             forwardGeocoder = { throw IllegalStateException("offline") },
             reverseGeocoder = { _, _ ->
                 reverseFallbackCount++
@@ -183,13 +178,11 @@ class PlacesSearchServiceTest {
         assertEquals(0, reverseFallbackCount)
 
         // When offline DB yields nothing, Android Geocoder fallback supplies address.
-        val emptyPoiService = AndroidPlacesSearchService(
-            appContext = null,
+        val emptyPoiService = OsmPlacesSearchService(
             offlinePoiSearchService = OfflinePoiSearchService(
                 zoneStore = FakeZoneStore(emptySet()),
                 dispatchers = testDispatchers(d),
             ),
-            modeProvider = { MapProviderMode.OSM },
             forwardGeocoder = { emptyList() },
             reverseGeocoder = { _, _ ->
                 reverseFallbackCount++
@@ -199,7 +192,7 @@ class PlacesSearchServiceTest {
         assertEquals("Online Fallback Street, Bengaluru", emptyPoiService.reverseGeocode(12.9763, 77.5929))
         assertEquals(1, reverseFallbackCount)
 
-        assertNull(AndroidPlacesSearchService.decodeGeoPlaceId("geo:95.0,77.0"))
-        assertNull(AndroidPlacesSearchService.parseDirectCoordinates("12th Main Road"))
+        assertNull(OsmPlacesSearchService.decodeGeoPlaceId("geo:95.0,77.0"))
+        assertNull(OsmPlacesSearchService.parseDirectCoordinates("12th Main Road"))
     }
 }

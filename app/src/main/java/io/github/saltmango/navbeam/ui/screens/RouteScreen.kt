@@ -36,8 +36,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.saltmango.navbeam.core.MapProviderMode
-import io.github.saltmango.navbeam.dash.render.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.MapPreview
+import io.github.saltmango.navbeam.core.map.OfflineZonePreview
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -81,6 +82,7 @@ fun RouteScreen(
     val prefetchProgress by dashViewModel.prefetchProgress.collectAsState(initial = PrefetchProgress())
     val activeProfile by appViewModel.activeProfile.collectAsState()
     val menuUi by menuViewModel.uiState.collectAsState()
+    val mapSystem by routeViewModel.activeMapSystem.collectAsState()
 
     val ctx = LocalContext.current
 
@@ -110,11 +112,7 @@ fun RouteScreen(
     val currentRouteColor = remember(menuUi.routeColorName, menuUi.customRouteColorHex) {
         resolveRouteColor(menuUi.routeColorName, menuUi.customRouteColorHex, colors.routeFallback)
     }
-    val activeApiKey = when (menuUi.mapProviderMode) {
-        MapProviderMode.DIRECTIONS -> menuUi.directionsApiKey
-        MapProviderMode.ROUTES -> menuUi.routesApiKey
-        MapProviderMode.OSM -> ""
-    }
+    val activeApiKey = menuUi.activeApiKey
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
@@ -282,7 +280,7 @@ fun RouteScreen(
                     savedRoutes = savedRoutes,
                     prefetchProgress = prefetchProgress,
                     voiceMode = menuUi.voiceMode,
-                    mapProviderMode = menuUi.mapProviderMode,
+                    requiresOfflineZones = mapSystem.capabilities.requiresOfflineZones,
                     sending = sent,
                     onOpenQuickSettings = { showQuickSettings = true },
                     onClearDestination = routeViewModel::clear,
@@ -332,69 +330,49 @@ fun RouteScreen(
                     .background(colors.surf1),
             ) {
                 val isRedirecting = dashUi.stage == ConnStage.STREAMING && routeState.destination != null
-                val showGoogleMap = menuUi.mapProviderMode.requiresGoogleKey && menuUi.hasRequiredMapsKey
                 val mapViewportPadding = with(density) {
                     PaddingValues(
                         top = topOverlayHeightPx.toDp(),
                         bottom = settledBottomOverlapPx.toDp(),
                     )
                 }
-                if (showGoogleMap && !sent && !isRedirecting) {
-                    key(menuUi.mapProviderMode, activeApiKey) {
-                        NavBeamMap(
-                            riderLat = null,
-                            riderLng = null,
-                            dest = dest?.let { it.lat to it.lng },
-                            stops = routeState.stops.mapNotNull { it.location },
-                            routePoints = routeState.route?.geometry.orEmpty(),
-                            hasLocationPermission = hasLocationPermission(),
-                            fitRoute = true,
-                            routeColor = currentRouteColor,
-                            routeWidth = menuUi.routeLineWidth,
-                            onRequestCurrentLocation = appViewModel::requestCurrentLocation,
-                            onMapClick = { latLng ->
-                                routeViewModel.selectLocationFromMap(latLng.latitude, latLng.longitude)
-                            },
-                            bottomOverlayOffsetPx = sheetBottomOverlapPx,
-                            viewportPadding = mapViewportPadding,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                } else {
-                    if (sent || isRedirecting) {
+                when {
+                    sent || isRedirecting -> {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(colors.surf1),
+                            modifier = Modifier.fillMaxSize().background(colors.surf1),
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(color = colors.primary)
                         }
-                    } else if (menuUi.mapProviderMode == MapProviderMode.OSM) {
-                        val zoneMapFiles = remember(routeState.downloadedZones) {
-                            routeViewModel.mapFilesFor(routeState.downloadedZones)
-                        }
-                        OsmOfflineMapPanel(
-                            downloadedZones = routeState.downloadedZones,
-                            zoneMapFiles = zoneMapFiles,
-                            dest = dest?.let { it.lat to it.lng },
-                            stops = routeState.stops.mapNotNull { it.location },
-                            routePoints = routeState.route?.geometry.orEmpty(),
-                            hasLocationPermission = hasLocationPermission(),
-                            routeColor = currentRouteColor,
-                            routeWidth = menuUi.routeLineWidth,
-                            zoneCoverageIssue = routeState.zoneCoverageIssue,
-                            onRequestCurrentLocation = appViewModel::requestCurrentLocation,
-                            onMapClick = { lat, lng ->
-                                routeViewModel.selectLocationFromMap(lat, lng)
-                            },
-                            onOpenOfflineZones = onOpenOfflineZones,
-                            bottomOverlayOffsetPx = sheetBottomOverlapPx,
-                            topOverlayOverlapPx = topOverlayHeightPx,
-                            settledBottomOverlapPx = settledBottomOverlapPx,
+                    }
+                    !mapSystem.capabilities.requiresApiKey || menuUi.hasRequiredMapsKey -> {
+                        NavBeamMap(
+                            system = mapSystem,
+                            configKey = activeApiKey,
+                            preview = MapPreview(
+                                dest = dest?.let { it.lat to it.lng },
+                                stops = routeState.stops.mapNotNull { it.location },
+                                routePoints = routeState.route?.geometry.orEmpty(),
+                                hasLocationPermission = hasLocationPermission(),
+                                fitRoute = true,
+                                routeColor = currentRouteColor,
+                                routeWidth = menuUi.routeLineWidth,
+                                onRequestCurrentLocation = appViewModel::requestCurrentLocation,
+                                onMapClick = routeViewModel::selectLocationFromMap,
+                                bottomOverlayOffsetPx = sheetBottomOverlapPx,
+                                viewportPadding = mapViewportPadding,
+                                offlineZones = OfflineZonePreview(
+                                    downloadedZones = routeState.downloadedZones,
+                                    coverageIssue = routeState.zoneCoverageIssue,
+                                    onOpenOfflineZones = onOpenOfflineZones,
+                                    topOverlayOverlapPx = topOverlayHeightPx,
+                                    settledBottomOverlapPx = settledBottomOverlapPx,
+                                ),
+                            ),
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else {
+                    }
+                    else -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()

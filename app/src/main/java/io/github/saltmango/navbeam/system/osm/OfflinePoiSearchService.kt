@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.nav.offline
+package io.github.saltmango.navbeam.system.osm
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -7,10 +7,13 @@ import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.data.PlacePrediction
 import io.github.saltmango.navbeam.nav.data.PlacesSearchResult
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.IndiaZonePolygons
+import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.withContext
 
 /**
  * Lightweight read-only SQLite interface for Mapsforge `.poi` databases,

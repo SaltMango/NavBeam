@@ -21,14 +21,15 @@ import io.github.saltmango.navbeam.dash.render.CameraController
 import io.github.saltmango.navbeam.dash.render.CameraPosition
 import io.github.saltmango.navbeam.dash.render.CameraTarget
 import io.github.saltmango.navbeam.dash.render.MapModeController
-import io.github.saltmango.navbeam.dash.render.MapRenderer
 import io.github.saltmango.navbeam.dash.render.Mercator
 import io.github.saltmango.navbeam.dash.render.MotionProfileEvaluator
 import io.github.saltmango.navbeam.dash.render.NavigationModeContext
 import io.github.saltmango.navbeam.dash.render.NavigationModeController
-import io.github.saltmango.navbeam.dash.render.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.DashMapFrame
+import io.github.saltmango.navbeam.core.map.DashMapRenderer
+import io.github.saltmango.navbeam.core.map.MapSystem
 import io.github.saltmango.navbeam.dash.render.RenderingContext
-import io.github.saltmango.navbeam.dash.render.TileProvider
 import io.github.saltmango.navbeam.dash.video.FrameStreamer
 import io.github.saltmango.navbeam.dash.video.StreamFailureListener
 import io.github.saltmango.navbeam.dash.video.StreamerConfig
@@ -37,6 +38,10 @@ import io.github.saltmango.navbeam.nav.engine.CompiledRoute
 import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
 import io.github.saltmango.navbeam.nav.engine.NavigationState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,17 +65,16 @@ data class RenderState(
     val riderLng: Double? = null,
     val destLat: Double? = null,
     val destLng: Double? = null,
-    val osmAttribution: Boolean = false,
+    val renderer: DashMapRenderer,
 )
 
 /**
- * Owns off-screen bitmap reuse, [RenderState] dirty hashing, camera updates, [MapRenderer] draws,
+ * Owns off-screen bitmap reuse, [RenderState] dirty hashing, camera updates, [DashMapRenderer] draws,
  * [MotionProfileEvaluator] adaptive bitrate/FPS control, and H.264 submission via [FrameStreamer].
  */
 class DashFramePipeline(
     private val session: DashSession,
-    private val tiles: TileProvider,
-    private val mapRenderer: MapRenderer,
+    private val activeMapSystem: StateFlow<MapSystem>,
     private val cameraController: CameraController,
     private val frameStreamer: FrameStreamer,
     private val scope: CoroutineScope,
@@ -98,7 +102,6 @@ class DashFramePipeline(
     private val onHeadingUpChanged: (Boolean) -> Unit,
     private val onReconnectCounted: () -> Unit,
     private val onFatalStreamFailure: () -> Unit,
-    private val osmAttributionProvider: () -> Boolean = { false },
     private val debugBlackFrameMode: Boolean = false,
 ) : NavigationModeContext, RenderingContext {
 
@@ -113,7 +116,10 @@ class DashFramePipeline(
     private val _motionProfile = MutableStateFlow(MotionProfile.DISCONNECTED)
     val motionProfile: StateFlow<MotionProfile> = _motionProfile.asStateFlow()
 
-    val prefetchProgress: StateFlow<PrefetchProgress> get() = tiles.prefetchProgress
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val prefetchProgress: StateFlow<PrefetchProgress> = activeMapSystem
+        .flatMapLatest { it.dashRenderer.prefetchProgress }
+        .stateIn(scope, SharingStarted.Eagerly, activeMapSystem.value.dashRenderer.prefetchProgress.value)
 
     private val mapModeController = MapModeController(this, this, dispatchers, timeSource)
     private val arrowModeController = ArrowModeController(this)
@@ -197,7 +203,7 @@ class DashFramePipeline(
         val pos = cameraController.getPosition()
         onZoomChanged(pos.zoom)
         invalidateFrameSignature()
-        if (pos.center.lat != 0.0) tiles.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
+        if (pos.center.lat != 0.0) activeMapSystem.value.dashRenderer.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
     }
 
     fun zoomOut() {
@@ -205,7 +211,7 @@ class DashFramePipeline(
         val pos = cameraController.getPosition()
         onZoomChanged(pos.zoom)
         invalidateFrameSignature()
-        if (pos.center.lat != 0.0) tiles.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
+        if (pos.center.lat != 0.0) activeMapSystem.value.dashRenderer.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
     }
 
     fun panBy(dx: Float, dy: Float) {
@@ -356,16 +362,17 @@ class DashFramePipeline(
     }
 
     override fun prefetch(lat: Double, lng: Double) {
+        val renderer = activeMapSystem.value.dashRenderer
         val loc = locationProvider()
         if (lat == 0.0 && lng == 0.0) {
-            loc?.let { tiles.prefetch(it.latitude, it.longitude) }
+            loc?.let { renderer.prefetch(it.latitude, it.longitude) }
         } else {
-            tiles.prefetch(lat, lng, loc?.latitude, loc?.longitude)
+            renderer.prefetch(lat, lng, loc?.latitude, loc?.longitude)
         }
     }
 
     override fun prefetchRoute(geometry: List<GeoPoint>) {
-        tiles.prefetchRoute(geometry)
+        activeMapSystem.value.dashRenderer.prefetchRoute(geometry)
     }
 
     override fun getDisplayConfig(): DisplayConfig = profileProvider().display
@@ -442,7 +449,7 @@ class DashFramePipeline(
             riderLng = if (loc != null) camPos.center.lng else null,
             destLat = dLat,
             destLng = dLng,
-            osmAttribution = osmAttributionProvider(),
+            renderer = activeMapSystem.value.dashRenderer,
         )
         val newHash = newState.hashCode()
         val contentChanged = newHash != previousRenderStateHash || newState != previousRenderState
@@ -462,6 +469,7 @@ class DashFramePipeline(
                 navState = navState,
                 route = r,
                 snap = snap,
+                renderer = newState.renderer,
             )
         }
         return contentChanged
@@ -477,6 +485,7 @@ class DashFramePipeline(
         navState: NavigationState,
         route: CompiledRoute?,
         snap: NavCoordinatorSnapshot,
+        renderer: DashMapRenderer,
     ) {
         val bmp = frameBitmap ?: return
         val mins = snap.etaMinutes
@@ -496,7 +505,7 @@ class DashFramePipeline(
         } else {
             null
         }
-        val frame = MapRenderer.Frame(
+        val frame = DashMapFrame(
             centerLat = centerLat,
             centerLng = centerLng,
             zoom = camPos.zoom,
@@ -520,10 +529,9 @@ class DashFramePipeline(
             routeColor = routeColorProvider(),
             routeWidth = routeWidthProvider(),
             incomingCallCaller = incomingCallCallerProvider(),
-            osmAttribution = osmAttributionProvider(),
         )
         val canvas = Canvas(bmp)
-        mapRenderer.draw(canvas, frame)
+        renderer.draw(canvas, frame)
         if (_previewFrame.subscriptionCount.value > 0) {
             _previewFrame.value = bmp.copy(Bitmap.Config.ARGB_8888, false)
         }

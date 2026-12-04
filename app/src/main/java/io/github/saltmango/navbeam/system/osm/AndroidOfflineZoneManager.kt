@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.nav.offline
+package io.github.saltmango.navbeam.system.osm
 
 import android.content.Context
 import android.os.StatFs
@@ -7,6 +7,18 @@ import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.TimeSource
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,15 +32,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * File-backed manager for India's 6 offline map zones (`filesDir/offline_maps/<zone>/`).

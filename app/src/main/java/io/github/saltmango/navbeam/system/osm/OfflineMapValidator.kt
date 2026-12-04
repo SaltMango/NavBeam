@@ -1,7 +1,7 @@
-package io.github.saltmango.navbeam.nav.offline
+package io.github.saltmango.navbeam.system.osm
 
 import android.database.sqlite.SQLiteDatabase
-import org.json.JSONObject
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.CRC32
 import java.util.zip.ZipInputStream
+import org.json.JSONObject
 
 internal data class RemoteZoneAsset(
     val zoneId: String,

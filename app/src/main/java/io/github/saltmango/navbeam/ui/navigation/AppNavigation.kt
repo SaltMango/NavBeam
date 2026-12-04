@@ -383,6 +383,7 @@ fun AppNavigation(
 
                     composable(Screen.Dash.route) {
                         DashScreen(
+                            routeViewModel = routeViewModel,
                             vm = dashViewModel,
                             appViewModel = appViewModel,
                             menuViewModel = menuViewModel,

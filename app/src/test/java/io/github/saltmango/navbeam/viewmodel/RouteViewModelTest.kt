@@ -1,5 +1,12 @@
 package io.github.saltmango.navbeam.viewmodel
 
+import io.github.saltmango.navbeam.core.map.MapSystemRegistry
+import io.github.saltmango.navbeam.core.map.testMapRegistry
+import io.github.saltmango.navbeam.core.map.MapKeyStore
+import io.github.saltmango.navbeam.core.map.EmptyPreview
+import io.github.saltmango.navbeam.core.map.RecordingDashRenderer
+import io.github.saltmango.navbeam.system.directions.DirectionsMapSystem
+import io.github.saltmango.navbeam.system.google_shared.GoogleMapFeatures
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.MapProviderMode
@@ -22,7 +29,7 @@ import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
-import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import io.github.saltmango.navbeam.core.map.RouteProvider
 import io.github.saltmango.navbeam.nav.routing.SharedLinkResolver
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import kotlinx.coroutines.CompletableDeferred
@@ -167,7 +174,7 @@ class RouteViewModelTest {
         recentStore: FakeRecentStore = FakeRecentStore(),
         placesService: FakePlacesSearchService = FakePlacesSearchService(),
         offlineZoneStore: OfflineZoneStore? = null,
-        activeMapModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
+        mapSystems: MapSystemRegistry? = null,
         activeApiKeyProvider: (MapProviderMode) -> String = { "test-key" },
         linkResolver: SharedLinkResolver = SharedLinkResolver { null },
     ): RouteViewModel {
@@ -180,12 +187,10 @@ class RouteViewModelTest {
             dispatchers = dispatchers,
             sidGenerator = { "sid-${++sidCounter}" },
         )
-        val router = RouteRouter(
-            activeModeProvider = activeMapModeProvider,
-            apiKeyProvider = activeApiKeyProvider,
-            dispatchers = dispatchers,
-            directionsFetcher = { _, from, stops -> routeHandler(from, stops) },
-            routesFetcher = { _, from, stops -> routeHandler(from, stops) },
+        val systems = mapSystems ?: testMapRegistry(
+            MapProviderMode.DIRECTIONS,
+            RouteProvider { from, stops -> routeHandler(from, stops) },
+            placesService,
         )
         val timeSource = object : TimeSource {
             override fun wallTimeMs(): Long = 1_700_000_000_000L
@@ -193,13 +198,11 @@ class RouteViewModelTest {
         }
         return RouteViewModel(
             repo = repo,
-            placesSearchService = placesService,
-            routeRouter = router,
+            activeMapSystem = systems.activeSystem,
             lastKnownOriginProvider = { origin },
             dispatchers = dispatchers,
             timeSource = timeSource,
             offlineZoneStore = offlineZoneStore,
-            activeMapModeProvider = activeMapModeProvider,
             activeApiKeyProvider = activeApiKeyProvider,
             onEvent = { _, _ -> },
             linkResolver = linkResolver,
@@ -355,12 +358,15 @@ class RouteViewModelTest {
     @Test
     fun osmMode_blocksMissingAndCrossZoneDestinationsAndClearsWhenSwitchingToDirections() =
         runTest(mainRule.dispatcher) {
-            var currentMode = MapProviderMode.OSM
+            val systems = testMapRegistry(
+                MapProviderMode.OSM,
+                RouteProvider { from, stops -> RouteOutcome.Success(sampleRoute(from, stops.last())) },
+            )
             val zoneStore = FakeZoneStore(initialZones = emptySet())
             val vm = createVm(
                 origin = GeoPoint(11.8745, 75.3704), // Kannur (Southern Zone)
                 offlineZoneStore = zoneStore,
-                activeMapModeProvider = { currentMode },
+                mapSystems = systems,
             )
             advanceUntilIdle()
 
@@ -381,7 +387,7 @@ class RouteViewModelTest {
             assertTrue(vm.state.value.zoneCoverageIssue is ZoneCoverageResult.Issue.CrossZoneNotSupported)
 
             // Switching to Google Directions clears the OSM coverage issue and routes normally
-            currentMode = MapProviderMode.DIRECTIONS
+            systems.selectMode(MapProviderMode.DIRECTIONS)
             vm.onMapProviderModeChanged()
             advanceUntilIdle()
             assertNull(vm.state.value.zoneCoverageIssue)
@@ -391,22 +397,14 @@ class RouteViewModelTest {
     @Test
     fun switchingToOsmWhileGoogleRouteIsInFlightCancelsStaleRouteResult() =
         runTest(mainRule.dispatcher) {
-            var currentMode = MapProviderMode.DIRECTIONS
             val zoneStore = FakeZoneStore(initialZones = emptySet())
             val dispatchers = testDispatchers(mainRule.dispatcher)
             val pendingRoute = CompletableDeferred<RouteOutcome>()
-            val suspendingRouter = object : RouteRouter(
-                activeModeProvider = { currentMode },
-                apiKeyProvider = { "test-key" },
-                dispatchers = dispatchers,
-            ) {
-                override suspend fun routeWithOutcome(
-                    from: GeoPoint,
-                    stops: List<GeoPoint>,
-                    mode: MapProviderMode,
-                    dispatcher: CoroutineDispatcher,
-                ): RouteOutcome = pendingRoute.await()
-            }
+            val systems = testMapRegistry(
+                MapProviderMode.DIRECTIONS,
+                RouteProvider { _, _ -> pendingRoute.await() },
+                FakePlacesSearchService(),
+            )
             val repo = NavigationRepository(
                 placeStore = FakePlaceStore(),
                 routeStore = FakeRouteStore(),
@@ -416,8 +414,7 @@ class RouteViewModelTest {
             )
             val vm = RouteViewModel(
                 repo = repo,
-                placesSearchService = FakePlacesSearchService(),
-                routeRouter = suspendingRouter,
+                activeMapSystem = systems.activeSystem,
                 lastKnownOriginProvider = { GeoPoint(11.8745, 75.3704) },
                 dispatchers = dispatchers,
                 timeSource = object : TimeSource {
@@ -425,14 +422,13 @@ class RouteViewModelTest {
                     override fun monotonicNanos(): Long = 1_000_000L
                 },
                 offlineZoneStore = zoneStore,
-                activeMapModeProvider = { currentMode },
                 onEvent = { _, _ -> },
             )
             advanceUntilIdle()
 
             // Start in-flight Google route, then switch to OSM before it completes
             vm.computeRoute(9.9312, 76.2673, "Kochi")
-            currentMode = MapProviderMode.OSM
+            systems.selectMode(MapProviderMode.OSM)
             vm.onMapProviderModeChanged()
             pendingRoute.complete(
                 RouteOutcome.Success(sampleRoute(GeoPoint(11.8745, 75.3704), GeoPoint(9.9312, 76.2673)))
@@ -470,26 +466,24 @@ class RouteViewModelTest {
                 recentStore = FakeRecentStore(),
                 dispatchers = dispatchers,
             )
-            val router = RouteRouter(
-                activeModeProvider = { MapProviderMode.DIRECTIONS },
-                apiKeyProvider = { currentKey },
-                dispatchers = dispatchers,
-                directionsFetcher = { _, from, stops ->
-                    routeCalls++
-                    RouteOutcome.Success(sampleRoute(from, stops.last()))
-                },
-            )
+            val system = DirectionsMapSystem(
+                MapKeyStore { currentKey },
+                dispatchers,
+                GoogleMapFeatures(places, RecordingDashRenderer(), EmptyPreview),
+            ) { _, from, stops ->
+                routeCalls++
+                RouteOutcome.Success(sampleRoute(from, stops.last()))
+            }
+            val systems = MapSystemRegistry(mapOf(system.mode to system), system.mode)
             val testVm = RouteViewModel(
                 repo = repo,
-                placesSearchService = places,
-                routeRouter = router,
+                activeMapSystem = systems.activeSystem,
                 lastKnownOriginProvider = { GeoPoint(12.9716, 77.5946) },
                 dispatchers = dispatchers,
                 timeSource = object : TimeSource {
                     override fun wallTimeMs(): Long = 1_700_000_000_000L
                     override fun monotonicNanos(): Long = 1_000_000L
                 },
-                activeMapModeProvider = { MapProviderMode.DIRECTIONS },
                 activeApiKeyProvider = { currentKey },
                 onEvent = { _, _ -> },
             )
@@ -529,30 +523,19 @@ class RouteViewModelTest {
     @Test
     fun switchingGoogleModeOrKey_recomputesRouteAndDiscardsStaleInFlightResult() =
         runTest(mainRule.dispatcher) {
-            var currentMode = MapProviderMode.DIRECTIONS
             var currentKey = "AIzaSyOldKey"
             val dispatchers = testDispatchers(mainRule.dispatcher)
             val firstRequest = CompletableDeferred<RouteOutcome>()
             var callIndex = 0
-            val suspendingRouter = object : RouteRouter(
-                activeModeProvider = { currentMode },
-                apiKeyProvider = { currentKey },
-                dispatchers = dispatchers,
-            ) {
-                override suspend fun routeWithOutcome(
-                    from: GeoPoint,
-                    stops: List<GeoPoint>,
-                    mode: MapProviderMode,
-                    dispatcher: CoroutineDispatcher,
-                ): RouteOutcome {
-                    callIndex++
-                    return when (callIndex) {
-                        1 -> firstRequest.await()
-                        2 -> RouteOutcome.Success(sampleRoute(from, stops.last()).copy(totalMeters = 42_000.0))
-                        else -> RouteOutcome.Success(sampleRoute(from, stops.last()).copy(totalMeters = 51_000.0))
-                    }
+            val router = RouteProvider { from, stops ->
+                callIndex++
+                when (callIndex) {
+                    1 -> firstRequest.await()
+                    2 -> RouteOutcome.Success(sampleRoute(from, stops.last()).copy(totalMeters = 42_000.0))
+                    else -> RouteOutcome.Success(sampleRoute(from, stops.last()).copy(totalMeters = 51_000.0))
                 }
             }
+            val systems = testMapRegistry(MapProviderMode.DIRECTIONS, router, FakePlacesSearchService())
             val repo = NavigationRepository(
                 placeStore = FakePlaceStore(),
                 routeStore = FakeRouteStore(),
@@ -561,15 +544,13 @@ class RouteViewModelTest {
             )
             val vm = RouteViewModel(
                 repo = repo,
-                placesSearchService = FakePlacesSearchService(),
-                routeRouter = suspendingRouter,
+                activeMapSystem = systems.activeSystem,
                 lastKnownOriginProvider = { GeoPoint(12.9716, 77.5946) },
                 dispatchers = dispatchers,
                 timeSource = object : TimeSource {
                     override fun wallTimeMs(): Long = 1_700_000_000_000L
                     override fun monotonicNanos(): Long = 1_000_000L
                 },
-                activeMapModeProvider = { currentMode },
                 activeApiKeyProvider = { currentKey },
                 onEvent = { _, _ -> },
             )
@@ -591,7 +572,7 @@ class RouteViewModelTest {
             assertNull(vm.state.value.routeError)
 
             // Switching to Routes API mode recomputes using the new provider
-            currentMode = MapProviderMode.ROUTES
+            systems.selectMode(MapProviderMode.ROUTES)
             vm.onMapProviderModeChanged()
             advanceUntilIdle()
             assertEquals("51 km", vm.state.value.distanceText)

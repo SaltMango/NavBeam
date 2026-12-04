@@ -41,6 +41,20 @@ This document describes the decoupled, platform-independent architecture introdu
 
 ---
 
+## Map systems
+
+`AppContainer` builds the three map systems and initializes `MapSystemRegistry` from the saved mode. Routing, search, dash rendering, and phone previews use the selected system's contracts in `core/map`.
+
+| Mode | Routing and search | Map rendering |
+| --- | --- | --- |
+| Directions | Google Directions API and Google Places | Google Maps Compose preview and Google traffic raster tiles on the dash |
+| Routes | Google Routes API and Google Places | Google Maps Compose preview and Google traffic raster tiles on the dash |
+| OSM | BRouter, offline POIs, and Android Geocoder | Mapsforge preview and local Mapsforge rasterization on the dash |
+
+Directions and Routes share the adapters in `system/google_shared` and use separate encrypted keys. The OSM implementation lives in `system/osm`. Shared models, tile caching, and dash frame drawing provide the common dependencies for the provider packages.
+
+Mode changes release the previous system's transient resources. Tile jobs are cancelled before the old RAM cache and local renderer are released. Existing disk tiles and downloaded zones stay available for subsequent selections.
+
 ## 2. Phase 1: Navigation Engine (`NavigationEngine`)
 
 ### Responsibilities

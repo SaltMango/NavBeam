@@ -1,0 +1,51 @@
+package io.github.saltmango.navbeam.core.map
+
+import android.graphics.Canvas
+import io.github.saltmango.navbeam.core.GeoPoint
+import kotlinx.coroutines.flow.StateFlow
+
+/** Renders the provider's map into the existing off-screen dash frame. */
+interface DashMapRenderer {
+    val prefetchProgress: StateFlow<PrefetchProgress>
+
+    fun prefetch(lat: Double, lng: Double, fromLat: Double? = null, fromLng: Double? = null)
+    fun prefetchZoom(lat: Double, lng: Double, zoom: Int)
+    fun prefetchRoute(route: List<GeoPoint>)
+    fun draw(canvas: Canvas, frame: DashMapFrame)
+    fun activate() = Unit
+    fun release()
+}
+
+data class PrefetchProgress(
+    val isDownloading: Boolean = false,
+    val completed: Int = 0,
+    val total: Int = 0,
+) {
+    val percentage: Int get() = if (total > 0) ((completed.toFloat() / total) * 100).coerceIn(0f, 100f).toInt() else 100
+}
+
+data class DashMapFrame(
+    val centerLat: Double,
+    val centerLng: Double,
+    val zoom: Int,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    val headingUp: Boolean = false,
+    val heading: Float = 0f,
+    val riderLat: Double? = null,
+    val riderLng: Double? = null,
+    val destLat: Double? = null,
+    val destLng: Double? = null,
+    val destName: String? = null,
+    val route: List<GeoPoint> = emptyList(),
+    val maneuverText: String? = null,
+    val remainingText: String? = null,
+    val tilt3d: Boolean = false,
+    val etaPrimary: String? = null,
+    val etaSecondary: String? = null,
+    val gpsWeak: Boolean = false,
+    val gpsLost: Boolean = false,
+    val routeColor: Int? = null,
+    val routeWidth: Float? = null,
+    val incomingCallCaller: String? = null,
+)

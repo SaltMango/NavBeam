@@ -1,13 +1,25 @@
 package io.github.saltmango.navbeam.nav.routing
 
+import io.github.saltmango.navbeam.core.map.EmptyPreview
+import io.github.saltmango.navbeam.core.map.EmptySearch
+import io.github.saltmango.navbeam.core.map.EmptyZoneStore
+import io.github.saltmango.navbeam.core.map.MapKeyStore
+import io.github.saltmango.navbeam.core.map.RecordingDashRenderer
+import io.github.saltmango.navbeam.system.directions.DirectionsMapSystem
+import io.github.saltmango.navbeam.system.directions.GoogleDirectionsRouter
+import io.github.saltmango.navbeam.system.google_shared.GoogleMapFeatures
+import io.github.saltmango.navbeam.system.google_shared.GoogleMapSupport
+import io.github.saltmango.navbeam.system.osm.OsmMapSystem
+import io.github.saltmango.navbeam.system.routes.GoogleRoutesRouter
+import io.github.saltmango.navbeam.system.routes.RoutesMapSystem
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.core.MapProviderMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -240,66 +252,38 @@ class RouterTest {
     }
 
     @Test
-    fun routeRouter_validatesInputsMissingKeysAndDispatchesProvider() = runTest {
-        val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val router = RouteRouter(
-            activeModeProvider = { MapProviderMode.DIRECTIONS },
-            apiKeyProvider = { mode -> if (mode == MapProviderMode.ROUTES) "routes-key" else "" },
-            dispatchers = testDispatchers(dispatcher),
-            directionsFetcher = { _, _, _ -> RouteOutcome.Failure(RouteError.ZERO_RESULTS, "none") },
-            routesFetcher = { _, from, stops ->
-                RouteOutcome.Success(
-                    Route(
-                        geometry = listOf(from, stops.last()),
-                        maneuvers = emptyList(),
-                        totalMeters = 500.0,
-                        totalSeconds = 60.0,
-                        cumulative = doubleArrayOf(0.0, 500.0),
-                    )
-                )
-            },
+    fun routeProvidersValidateInputsAndPreserveOutcomes() = runTest {
+        val dispatchers = testDispatchers(UnconfinedTestDispatcher(testScheduler))
+        val features = GoogleMapFeatures(EmptySearch, RecordingDashRenderer(), EmptyPreview)
+        val from = GeoPoint(12.9, 77.5)
+        val to = GeoPoint(13.0, 77.6)
+        fun route(meters: Double) = RouteOutcome.Success(
+            Route(listOf(from, to), emptyList(), meters, 60.0, cumulative = doubleArrayOf(0.0, meters))
         )
+        val directions = DirectionsMapSystem(MapKeyStore { "" }, dispatchers, features) { _, _, _ ->
+            error("No request should reach Directions with bad input or a missing key")
+        }
+        val routes = RoutesMapSystem(MapKeyStore { "routes-key" }, dispatchers, features) { key, _, _ ->
+            assertEquals("routes-key", key)
+            route(500.0)
+        }
+        val osm = OsmMapSystem(EmptyZoneStore, EmptySearch, RecordingDashRenderer(), EmptyPreview, dispatchers) { _, _ ->
+            route(420.0)
+        }
+        val unavailableOsm = OsmMapSystem(
+            EmptyZoneStore, EmptySearch, RecordingDashRenderer(), EmptyPreview, dispatchers,
+        ) { _, _ -> RouteOutcome.Failure(RouteError.PROVIDER_UNAVAILABLE, "Offline engine unavailable") }
 
-        val missingKey = router.routeWithOutcome(GeoPoint(12.9, 77.5), listOf(GeoPoint(13.0, 77.6)))
+        val missingKey = directions.router.route(from, listOf(to))
         assertEquals(RouteError.MISSING_API_KEY, (missingKey as RouteOutcome.Failure).error)
-
-        val invalidCoord = router.routeWithOutcome(GeoPoint(95.0, 77.5), listOf(GeoPoint(13.0, 77.6)))
+        val invalidCoord = directions.router.route(GeoPoint(95.0, 77.5), listOf(to))
         assertEquals(RouteError.INVALID_REQUEST, (invalidCoord as RouteOutcome.Failure).error)
-
-        val routesSuccess = router.routeWithOutcome(
-            GeoPoint(12.9, 77.5),
-            listOf(GeoPoint(13.0, 77.6)),
-            mode = MapProviderMode.ROUTES,
-        )
-        assertTrue(routesSuccess is RouteOutcome.Success)
-
-        val osmOutcome = router.routeWithOutcome(
-            GeoPoint(12.9, 77.5),
-            listOf(GeoPoint(13.0, 77.6)),
-            mode = MapProviderMode.OSM,
-        )
+        val noStops = routes.router.route(from, emptyList())
+        assertEquals(RouteError.INVALID_REQUEST, (noStops as RouteOutcome.Failure).error)
+        assertTrue(routes.router.route(from, listOf(to)) is RouteOutcome.Success)
+        val osmOutcome = unavailableOsm.router.route(from, listOf(to))
         assertEquals(RouteError.PROVIDER_UNAVAILABLE, (osmOutcome as RouteOutcome.Failure).error)
-
-        val osmSuccessRouter = RouteRouter(
-            activeModeProvider = { MapProviderMode.OSM },
-            apiKeyProvider = { "" },
-            dispatchers = testDispatchers(dispatcher),
-            osmFetcher = { from, stops ->
-                RouteOutcome.Success(
-                    Route(
-                        geometry = listOf(from, stops.last()),
-                        maneuvers = emptyList(),
-                        totalMeters = 420.0,
-                        totalSeconds = 50.0,
-                        cumulative = doubleArrayOf(0.0, 420.0),
-                    )
-                )
-            },
-        )
-        val osmSuccess = osmSuccessRouter.routeWithOutcome(
-            GeoPoint(12.9, 77.5),
-            listOf(GeoPoint(13.0, 77.6)),
-        )
+        val osmSuccess = osm.router.route(from, listOf(to))
         assertTrue(osmSuccess is RouteOutcome.Success)
         assertEquals(420.0, (osmSuccess as RouteOutcome.Success).route.totalMeters, 0.01)
     }
@@ -311,42 +295,40 @@ class RouterTest {
     }
 
     @Test
-    fun googleApiKeyVerifier_dispatchesAndRejectsBlankOrOsm() {
-        val blank = GoogleApiKeyVerifier.verify(MapProviderMode.DIRECTIONS, "   ")
-        assertEquals(RouteError.MISSING_API_KEY, (blank as RouteOutcome.Failure).error)
-
-        val osm = GoogleApiKeyVerifier.verify(MapProviderMode.OSM, "AIzaSy123")
-        assertEquals(RouteError.INVALID_REQUEST, (osm as RouteOutcome.Failure).error)
-
-        var dirCalledWithKey: String? = null
-        var routesCalledWithKey: String? = null
+    fun googleConfigVerificationProbesEachEndpointAndRejectsBlankOrOsmKeys() = runTest {
+        val dispatchers = testDispatchers(UnconfinedTestDispatcher(testScheduler))
+        val features = GoogleMapFeatures(EmptySearch, RecordingDashRenderer(), EmptyPreview)
         val okRoute = Route(
-            geometry = listOf(GoogleApiKeyVerifier.PROBE_FROM, GoogleApiKeyVerifier.PROBE_TO),
+            geometry = listOf(GoogleMapSupport.PROBE_FROM, GoogleMapSupport.PROBE_TO),
             maneuvers = emptyList(),
             totalMeters = 150.0,
             totalSeconds = 20.0,
             cumulative = doubleArrayOf(0.0, 150.0),
         )
+        var dirCalledWithKey: String? = null
+        var routesCalledWithKey: String? = null
+        val directions = DirectionsMapSystem(MapKeyStore { "" }, dispatchers, features) { key, from, stops ->
+            assertEquals(GoogleMapSupport.PROBE_FROM, from)
+            assertEquals(listOf(GoogleMapSupport.PROBE_TO), stops)
+            dirCalledWithKey = key
+            RouteOutcome.Success(okRoute)
+        }
+        val routes = RoutesMapSystem(MapKeyStore { "" }, dispatchers, features) { key, _, _ ->
+            routesCalledWithKey = key
+            RouteOutcome.Failure(RouteError.REQUEST_DENIED, "Routes API disabled")
+        }
+        val osm = OsmMapSystem(
+            EmptyZoneStore, EmptySearch, RecordingDashRenderer(), EmptyPreview, dispatchers,
+        ) { _, _ -> error("OSM has no key to probe") }
 
-        val dirRes = GoogleApiKeyVerifier.verify(
-            mode = MapProviderMode.DIRECTIONS,
-            apiKey = "  AIzaDirKey  ",
-            directionsFetcher = { key, _, _ ->
-                dirCalledWithKey = key
-                RouteOutcome.Success(okRoute)
-            },
-        )
-        assertTrue(dirRes is RouteOutcome.Success)
+        val blank = directions.capabilities.verifyConfig("   ")
+        assertEquals(RouteError.MISSING_API_KEY, (blank as RouteOutcome.Failure).error)
+        assertNull(dirCalledWithKey)
+        val invalid = osm.capabilities.verifyConfig("AIzaSy123")
+        assertEquals(RouteError.INVALID_REQUEST, (invalid as RouteOutcome.Failure).error)
+        assertTrue(directions.capabilities.verifyConfig("  AIzaDirKey  ") is RouteOutcome.Success)
         assertEquals("AIzaDirKey", dirCalledWithKey)
-
-        val routesRes = GoogleApiKeyVerifier.verify(
-            mode = MapProviderMode.ROUTES,
-            apiKey = "AIzaRoutesKey",
-            routesFetcher = { key, _, _ ->
-                routesCalledWithKey = key
-                RouteOutcome.Failure(RouteError.REQUEST_DENIED, "Routes API disabled")
-            },
-        )
+        val routesRes = routes.capabilities.verifyConfig("AIzaRoutesKey")
         assertEquals(RouteError.REQUEST_DENIED, (routesRes as RouteOutcome.Failure).error)
         assertEquals("AIzaRoutesKey", routesCalledWithKey)
     }

@@ -23,7 +23,7 @@ import io.github.saltmango.navbeam.nav.routing.LocationParser
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteJsonCodec
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
-import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import io.github.saltmango.navbeam.core.map.MapSystem
 import io.github.saltmango.navbeam.nav.routing.SharedLinkResolver
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.nav.routing.SharedLocationParser
@@ -31,6 +31,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
@@ -38,7 +39,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -84,13 +84,11 @@ sealed interface RouteEvent {
 @OptIn(FlowPreview::class)
 class RouteViewModel(
     private val repo: NavigationRepository,
-    private val placesSearchService: PlacesSearchService,
-    private val routeRouter: RouteRouter,
+    val activeMapSystem: StateFlow<MapSystem>,
     private val lastKnownOriginProvider: () -> GeoPoint?,
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val timeSource: TimeSource = AndroidTimeSource,
     private val offlineZoneStore: OfflineZoneStore? = null,
-    private val activeMapModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
     private val activeApiKeyProvider: (MapProviderMode) -> String = { "" },
     private val onEvent: (String, Array<Pair<String, Any?>>) -> Unit = { name, attrs ->
         AppLog.event(name, *attrs)
@@ -130,6 +128,9 @@ class RouteViewModel(
     private val _events = MutableSharedFlow<RouteEvent>(extraBufferCapacity = 4)
     val events = _events.asSharedFlow()
 
+    private val mapSystem: MapSystem get() = activeMapSystem.value
+    private var predictionSearch: PlacesSearchService? = null
+
     private var routeJob: Job? = null
     private var searchRefreshJob: Job? = null
     private var shareResolveJob: Job? = null
@@ -140,6 +141,9 @@ class RouteViewModel(
         reloadSaved()
         loadRecents()
         viewModelScope.launch { repo.revision.collect { reloadSaved() } }
+        viewModelScope.launch(dispatchers.main) {
+            activeMapSystem.collect { onMapProviderModeChanged() }
+        }
 
         if (offlineZoneStore != null) {
             viewModelScope.launch(dispatchers.main) {
@@ -179,6 +183,7 @@ class RouteViewModel(
         searchRefreshJob?.cancel()
         _searchQuery.value = ""
         _predictions.value = emptyList()
+        predictionSearch = null
         _searchError.value = null
     }
 
@@ -188,15 +193,19 @@ class RouteViewModel(
             _searchError.value = null
             return
         }
-        when (val result = placesSearchService.searchPredictions(query)) {
+        val system = mapSystem
+        val signature = currentProviderSignature(system)
+        when (val result = system.search.searchPredictions(query)) {
             is PlacesSearchResult.Success -> {
-                if (_searchQuery.value == query) {
+                if (_searchQuery.value == query && currentProviderSignature() == signature) {
+                    predictionSearch = system.search
                     _predictions.value = result.predictions
                     _searchError.value = null
                 }
             }
             is PlacesSearchResult.Error -> {
-                if (_searchQuery.value == query) {
+                if (_searchQuery.value == query && currentProviderSignature() == signature) {
+                    predictionSearch = null
                     _predictions.value = emptyList()
                     _searchError.value = result.message
                 }
@@ -212,7 +221,8 @@ class RouteViewModel(
 
     fun selectPrediction(prediction: PlacePrediction) {
         viewModelScope.launch {
-            val resolved = placesSearchService.fetchPlaceLocation(prediction.placeId, prediction.primaryText)
+            val search = predictionSearch?.takeIf { prediction in _predictions.value } ?: mapSystem.search
+            val resolved = search.fetchPlaceLocation(prediction.placeId, prediction.primaryText)
                 ?: return@launch
             val index = _activeStopIndex.value ?: 0
             setStopLocation(index, resolved)
@@ -299,10 +309,11 @@ class RouteViewModel(
                 subject = subject,
             )
             if (fallbackQuery != null) {
-                val searchRes = placesSearchService.searchPredictions(fallbackQuery)
+                val search = mapSystem.search
+                val searchRes = search.searchPredictions(fallbackQuery)
                 if (searchRes is PlacesSearchResult.Success && searchRes.predictions.isNotEmpty()) {
                     val top = searchRes.predictions.first()
-                    val fetched = placesSearchService.fetchPlaceLocation(top.placeId, top.primaryText)
+                    val fetched = search.fetchPlaceLocation(top.placeId, top.primaryText)
                     if (fetched != null) {
                         _state.update {
                             RouteState(
@@ -349,7 +360,7 @@ class RouteViewModel(
 
         if (extractedLabel == null) {
             shareGeocodeJob = viewModelScope.launch {
-                val geocoded = placesSearchService.reverseGeocode(lat, lng)
+                val geocoded = mapSystem.search.reverseGeocode(lat, lng)
                     ?.takeIf { it.isNotBlank() }
                     ?: return@launch
                 _state.update { current ->
@@ -444,20 +455,20 @@ class RouteViewModel(
             _activeStopIndex.value = 0
         }
         viewModelScope.launch {
-            val name = placesSearchService.reverseGeocode(lat, lng) ?: "Dropped pin"
+            val name = mapSystem.search.reverseGeocode(lat, lng) ?: "Dropped pin"
             setStopLocation(_activeStopIndex.value ?: 0, SharedLocation(name, lat, lng))
             _activeStopIndex.value = null
         }
     }
 
-    private fun currentProviderSignature(mode: MapProviderMode = activeMapModeProvider()): String {
-        val key = if (mode.requiresGoogleKey) activeApiKeyProvider(mode).trim() else ""
-        return "${mode.prefValue}:$key"
+    private fun currentProviderSignature(system: MapSystem = mapSystem): String {
+        val key = if (system.capabilities.requiresApiKey) activeApiKeyProvider(system.mode).trim() else ""
+        return "${system.mode.prefValue}:$key"
     }
 
     fun onMapProviderModeChanged() {
-        val mode = activeMapModeProvider()
-        val newSignature = currentProviderSignature(mode)
+        val system = mapSystem
+        val newSignature = currentProviderSignature(system)
         val providerChanged = newSignature != lastProviderSignature
         lastProviderSignature = newSignature
 
@@ -474,7 +485,7 @@ class RouteViewModel(
             }
         }
 
-        if (mode == MapProviderMode.OSM) {
+        if (system.capabilities.requiresOfflineZones) {
             evaluateOsmZoneCoverage(recomputeIfCovered = true, forceRecomputeIfCovered = providerChanged)
             return
         }
@@ -502,7 +513,7 @@ class RouteViewModel(
         forceRecomputeIfCovered: Boolean = false,
     ) {
         val current = _state.value
-        if (activeMapModeProvider() != MapProviderMode.OSM) {
+        if (!mapSystem.capabilities.requiresOfflineZones) {
             val existingIssue = current.zoneCoverageIssue
             if (existingIssue != null) {
                 _state.update {
@@ -559,7 +570,7 @@ class RouteViewModel(
         routeJob?.cancel()
         val resolvedStops = _state.value.stops.mapNotNull { it.location }
         if (resolvedStops.isEmpty()) {
-            val osmIssue = if (activeMapModeProvider() == MapProviderMode.OSM) {
+            val osmIssue = if (mapSystem.capabilities.requiresOfflineZones) {
                 ZoneCoverageValidator.validate(
                     origin = lastKnownOriginProvider(),
                     stops = emptyList(),
@@ -585,7 +596,7 @@ class RouteViewModel(
 
         val origin = lastKnownOriginProvider()
 
-        if (activeMapModeProvider() == MapProviderMode.OSM) {
+        if (mapSystem.capabilities.requiresOfflineZones) {
             val coverage = ZoneCoverageValidator.validate(
                 origin = origin,
                 stops = resolvedStops.map { it.name to GeoPoint(it.lat, it.lng) },
@@ -624,11 +635,11 @@ class RouteViewModel(
             return
         }
 
-        val requestedMode = activeMapModeProvider()
-        val requestedSignature = currentProviderSignature(requestedMode)
+        val requestedSystem = mapSystem
+        val requestedSignature = currentProviderSignature(requestedSystem)
         routeJob = viewModelScope.launch {
             val stopGeoPoints = resolvedStops.map { GeoPoint(it.lat, it.lng) }
-            val outcome = routeRouter.routeWithOutcome(origin, stopGeoPoints, mode = requestedMode)
+            val outcome = requestedSystem.router.route(origin, stopGeoPoints)
             if (currentProviderSignature() != requestedSignature) return@launch
             when (outcome) {
                 is RouteOutcome.Success -> {
@@ -677,7 +688,7 @@ class RouteViewModel(
             val name = routeName.ifBlank { "$fromName to $toName" }
 
             val outboundJson = RouteJsonCodec.toJson(currentRoute)
-            val returnRoute = routeRouter.route(dest, listOf(origin))
+            val returnRoute = (mapSystem.router.route(dest, listOf(origin)) as? RouteOutcome.Success)?.route
                 ?: RouteJsonCodec.createReverseRoute(currentRoute)
             val returnJson = RouteJsonCodec.toJson(returnRoute)
 
@@ -720,7 +731,7 @@ class RouteViewModel(
 
         val destLocation = SharedLocation(name = destName, lat = destLat, lng = destLng)
 
-        val savedIssue = if (activeMapModeProvider() == MapProviderMode.OSM) {
+        val savedIssue = if (mapSystem.capabilities.requiresOfflineZones) {
             val originPt = if (isReturn) {
                 GeoPoint(savedRoute.toLat, savedRoute.toLng)
             } else {
@@ -781,9 +792,6 @@ class RouteViewModel(
             repo.deleteSavedRoute(savedRoute)
         }
     }
-
-    fun mapFilesFor(zones: Set<IndiaZone>): List<File> =
-        zones.mapNotNull { offlineZoneStore?.mapFileFor(it) }
 
     fun onNavigated() {
         _state.value = _state.value.copy(pendingNavigate = false)

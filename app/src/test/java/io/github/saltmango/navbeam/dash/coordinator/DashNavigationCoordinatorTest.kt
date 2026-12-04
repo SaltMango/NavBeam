@@ -2,7 +2,6 @@ package io.github.saltmango.navbeam.dash.coordinator
 
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
@@ -13,7 +12,7 @@ import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
-import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import io.github.saltmango.navbeam.core.map.RouteProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -70,16 +69,11 @@ class DashNavigationCoordinatorTest {
         val navStates = mutableListOf<NavigationState>()
         var locationUpdateCalls = 0
 
-        val router = RouteRouter(
-            activeModeProvider = { MapProviderMode.DIRECTIONS },
-            apiKeyProvider = { "test-key" },
-            dispatchers = dispatchers,
-            directionsFetcher = { _, _, _ -> RouteOutcome.Success(sampleRoute()) },
-        )
+        val router = RouteProvider { _, _ -> RouteOutcome.Success(sampleRoute()) }
 
         val coordinator = DashNavigationCoordinator(
             navEngine = DefaultNavigationEngine(timeSource),
-            routeRouter = router,
+            routeProvider = router,
             announceCue = { m, dist, _ -> announcedCues += m to dist },
             lastKnownLocationProvider = { currentLoc },
             timeSource = timeSource,
@@ -124,24 +118,19 @@ class DashNavigationCoordinatorTest {
         val timeSource = FakeTimeSource()
         var routeFetchCount = 0
 
-        val router = RouteRouter(
-            activeModeProvider = { MapProviderMode.DIRECTIONS },
-            apiKeyProvider = { "test-key" },
-            dispatchers = dispatchers,
-            directionsFetcher = { _, _, _ ->
-                routeFetchCount++
-                if (routeFetchCount == 1) {
-                    RouteOutcome.Success(sampleRoute())
-                } else {
-                    RouteOutcome.Failure(RouteError.NETWORK_ERROR, "offline")
-                }
-            },
-        )
+        val router = RouteProvider { _, _ ->
+            routeFetchCount++
+            if (routeFetchCount == 1) {
+                RouteOutcome.Success(sampleRoute())
+            } else {
+                RouteOutcome.Failure(RouteError.NETWORK_ERROR, "offline")
+            }
+        }
 
         val origin = NavigationLocation(12.9716, 77.5946, 5f, 45f, 5f, timeSource.nowMs, timeSource.monotonicNanos())
         val coordinator = DashNavigationCoordinator(
             navEngine = DefaultNavigationEngine(timeSource),
-            routeRouter = router,
+            routeProvider = router,
             announceCue = { _, _, _ -> },
             lastKnownLocationProvider = { origin },
             timeSource = timeSource,

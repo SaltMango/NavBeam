@@ -27,8 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.saltmango.navbeam.core.MapProviderMode
-import io.github.saltmango.navbeam.dash.render.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedRoute
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
@@ -50,7 +49,7 @@ fun ColumnScope.RouteSheetContent(
     savedRoutes: List<SavedRoute>,
     prefetchProgress: PrefetchProgress,
     voiceMode: VoiceMode,
-    mapProviderMode: MapProviderMode,
+    requiresOfflineZones: Boolean,
     sending: Boolean,
     onOpenQuickSettings: () -> Unit,
     onClearDestination: () -> Unit,
@@ -475,7 +474,7 @@ fun ColumnScope.RouteSheetContent(
                 }
             }
 
-            if (mapProviderMode != MapProviderMode.OSM) {
+            if (!requiresOfflineZones) {
                 Spacer(Modifier.height(10.dp))
                 NavBeamButton(
                     label = "Save Route Offline (Both Directions)",
@@ -530,7 +529,7 @@ fun ColumnScope.RouteSheetContent(
     if (dest != null) {
         val savedItem = savedList.find { it.lat == dest.lat && it.lng == dest.lng }
         val isSaved = savedItem != null
-        val isZoneBlocked = mapProviderMode == MapProviderMode.OSM && routeState.zoneCoverageIssue != null
+        val isZoneBlocked = requiresOfflineZones && routeState.zoneCoverageIssue != null
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -780,7 +779,7 @@ private fun RouteSheetHeaderLongTitlePreview() {
                 savedRoutes = emptyList(),
                 prefetchProgress = PrefetchProgress(),
                 voiceMode = VoiceMode.TONE,
-                mapProviderMode = MapProviderMode.OSM,
+                requiresOfflineZones = true,
                 sending = false,
                 onOpenQuickSettings = {},
                 onClearDestination = {},

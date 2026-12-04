@@ -1,4 +1,4 @@
-package io.github.saltmango.navbeam.core
+package io.github.saltmango.navbeam.system.google_shared
 
 import android.content.ComponentName
 import android.content.Context

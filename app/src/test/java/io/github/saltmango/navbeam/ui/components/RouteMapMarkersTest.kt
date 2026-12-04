@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.ui.components
 
+import io.github.saltmango.navbeam.system.osm.routeDestPinMapsforgeVerticalOffset
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import org.junit.Assert.assertEquals

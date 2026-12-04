@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.nav.offline
 
+import io.github.saltmango.navbeam.system.osm.OfflineMapValidator
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

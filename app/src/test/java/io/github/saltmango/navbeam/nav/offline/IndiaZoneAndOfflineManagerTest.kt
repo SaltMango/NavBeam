@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.nav.offline
 
+import io.github.saltmango.navbeam.system.osm.AndroidOfflineZoneManager
 import android.content.Context
 import android.content.ContextWrapper
 import io.github.saltmango.navbeam.core.AppDispatchers

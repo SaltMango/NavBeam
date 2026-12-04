@@ -169,11 +169,6 @@ object SettingsStore {
     fun setApiKey(context: Context, mode: MapProviderMode, value: String): Boolean =
         setApiKey(androidStore(context), mode, value)
 
-    fun getActiveApiKey(context: Context): String {
-        val store = androidStore(context)
-        return getApiKey(store, getMapProviderMode(store))
-    }
-
     /** Explicit opt-in required before joystick button events may answer incoming calls. */
     fun getJoystickCallAnswerEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_JOYSTICK_CALL_ANSWER, false)

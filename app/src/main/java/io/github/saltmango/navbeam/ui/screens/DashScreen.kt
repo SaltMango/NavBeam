@@ -34,6 +34,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -43,6 +44,7 @@ import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.GpsStatus
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
+import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 import kotlinx.coroutines.delay
 
 @Composable
@@ -50,12 +52,14 @@ fun DashScreen(
     vm: DashViewModel,
     appViewModel: AppViewModel,
     menuViewModel: MenuViewModel,
+    routeViewModel: RouteViewModel,
     onStopNavigation: (() -> Unit)? = null,
 ) {
     val ui by vm.ui.collectAsState()
     val previewFrame by vm.previewFrame.collectAsState()
     val activeProfile by appViewModel.activeProfile.collectAsState()
     val menuUi by menuViewModel.uiState.collectAsState()
+    val mapSystem by routeViewModel.activeMapSystem.collectAsState()
     val context = LocalContext.current
     val colors = NavBeamTheme.colors
     val infiniteTransition = rememberInfiniteTransition(label = "dash-effects")
@@ -386,14 +390,11 @@ fun DashScreen(
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text("Preparing view…", color = colors.textLo, fontSize = 12.sp, fontFamily = GeistMonoFamily)
                                 }
-                            } else if (menuUi.mapProviderMode.requiresGoogleKey && menuUi.hasRequiredMapsKey) {
-                                val activeApiKey = when (menuUi.mapProviderMode) {
-                                    io.github.saltmango.navbeam.core.MapProviderMode.DIRECTIONS -> menuUi.directionsApiKey
-                                    io.github.saltmango.navbeam.core.MapProviderMode.ROUTES -> menuUi.routesApiKey
-                                    io.github.saltmango.navbeam.core.MapProviderMode.OSM -> ""
-                                }
-                                key(menuUi.mapProviderMode, activeApiKey) {
-                                    NavBeamMap(
+                            } else if (menuUi.hasRequiredMapsKey) {
+                                NavBeamMap(
+                                    system = mapSystem,
+                                    configKey = menuUi.activeApiKey,
+                                    preview = MapPreview(
                                         riderLat = ui.riderLat,
                                         riderLng = ui.riderLng,
                                         dest = ui.destLatLng,
@@ -402,9 +403,9 @@ fun DashScreen(
                                         routeColor = currentRouteColor,
                                         routeWidth = menuUi.routeLineWidth,
                                         onRequestCurrentLocation = appViewModel::requestCurrentLocation,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
+                                    ),
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                         }
                     }

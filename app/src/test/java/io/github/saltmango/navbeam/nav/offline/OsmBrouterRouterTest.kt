@@ -1,5 +1,10 @@
 package io.github.saltmango.navbeam.nav.offline
 
+import io.github.saltmango.navbeam.system.osm.BrouterHint
+import io.github.saltmango.navbeam.system.osm.BrouterRawTrack
+import io.github.saltmango.navbeam.system.osm.BrouterEngineOutcome
+import io.github.saltmango.navbeam.system.osm.OsmAttribution
+import io.github.saltmango.navbeam.system.osm.OsmBrouterRouter
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.RouteError

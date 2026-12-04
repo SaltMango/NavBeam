@@ -39,7 +39,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -170,11 +169,8 @@ fun HomeScreen(
         }
     }
 
-    val activeApiKey = when (menuUi.mapProviderMode) {
-        MapProviderMode.DIRECTIONS -> menuUi.directionsApiKey
-        MapProviderMode.ROUTES -> menuUi.routesApiKey
-        MapProviderMode.OSM -> ""
-    }
+    val mapSystem by routeViewModel.activeMapSystem.collectAsState()
+    val activeApiKey = menuUi.activeApiKey
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
@@ -347,7 +343,7 @@ fun HomeScreen(
                     }
                 }
 
-                val isOsmMissingZones = menuUi.mapProviderMode == MapProviderMode.OSM && menuUi.downloadedZones.isEmpty()
+                val isOsmMissingZones = mapSystem.capabilities.requiresOfflineZones && menuUi.downloadedZones.isEmpty()
                 if (isOsmMissingZones) {
                     NavBeamCard(
                         glow = true,

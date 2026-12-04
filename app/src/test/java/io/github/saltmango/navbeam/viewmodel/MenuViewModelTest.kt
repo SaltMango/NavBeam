@@ -65,6 +65,7 @@ class MenuViewModelTest {
         var unitsState = "Kilometres"
         var bikeNameState = "Himalayan"
         var modeState = MapProviderMode.DIRECTIONS
+        var selectedKey: String? = null
         val keys = mutableMapOf<MapProviderMode, String>()
         var setApiKeyResult = true
         var applyCount = 0
@@ -102,7 +103,10 @@ class MenuViewModelTest {
         override fun getBikeName(): String = bikeNameState
         override fun setBikeName(value: String) { bikeNameState = value }
         override fun getMapProviderMode(): MapProviderMode = modeState
-        override fun setMapProviderMode(mode: MapProviderMode) { this.modeState = mode }
+        override fun setMapProviderMode(mode: MapProviderMode) {
+            selectedKey = keys[mode]
+            modeState = mode
+        }
         override fun getApiKey(mode: MapProviderMode): String = keys[mode].orEmpty()
         override fun setApiKey(mode: MapProviderMode, value: String): Boolean {
             if (!setApiKeyResult) return false
@@ -111,7 +115,9 @@ class MenuViewModelTest {
         }
         override fun applyMapsKey() { applyCount++ }
         override fun hasRequiredMapsKey(): Boolean = !modeState.requiresGoogleKey || !keys[modeState].isNullOrBlank()
-        override fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome {
+        override fun requiresApiKey(mode: MapProviderMode) = mode.requiresGoogleKey
+
+        override suspend fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome {
             verifyCalls++
             return verifyResult(mode, key)
         }
@@ -157,7 +163,8 @@ class MenuViewModelTest {
 
         assertEquals(MapProviderMode.ROUTES, vm.uiState.value.mapProviderMode)
         assertEquals("AIzaSy1234567890", vm.uiState.value.routesApiKey)
-        assertEquals("AIza••", vm.uiState.value.routesApiKeyMasked)
+        assertEquals("AIzaSy1234567890", settings.selectedKey)
+        assertEquals("AIza••", vm.uiState.value.maskedApiKeys[MapProviderMode.ROUTES])
         assertTrue(vm.uiState.value.hasRequiredMapsKey)
         assertEquals(1, settings.applyCount)
     }
@@ -338,7 +345,7 @@ class MenuViewModelTest {
         assertTrue(vm.uiState.value.hasRequiredMapsKey)
         assertTrue(vm.saveApiKey(MapProviderMode.DIRECTIONS, "", alsoSelectMode = false))
         assertEquals("", vm.uiState.value.directionsApiKey)
-        assertEquals("", vm.uiState.value.directionsApiKeyMasked)
+        assertEquals("", vm.uiState.value.maskedApiKeys[MapProviderMode.DIRECTIONS])
         assertFalse(vm.uiState.value.hasRequiredMapsKey)
     }
 

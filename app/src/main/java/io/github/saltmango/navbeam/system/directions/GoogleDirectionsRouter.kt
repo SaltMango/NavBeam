@@ -1,12 +1,19 @@
-package io.github.saltmango.navbeam.nav.routing
+package io.github.saltmango.navbeam.system.directions
 
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.LogRedactor
-import org.json.JSONObject
+import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.ManeuverType
+import io.github.saltmango.navbeam.nav.routing.PolylineCodec
+import io.github.saltmango.navbeam.nav.routing.Route
+import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.nav.routing.RouterSupport
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import org.json.JSONObject
 
 /** Google Directions API client and JSON/HTML step parser with `two_wheeler` -> `driving` fallback. */
 object GoogleDirectionsRouter {

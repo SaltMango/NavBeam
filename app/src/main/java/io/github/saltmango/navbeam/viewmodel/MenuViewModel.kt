@@ -28,10 +28,8 @@ data class MenuUiState(
     val units: String = "Kilometres",
     val bikeName: String = "My Bike",
     val mapProviderMode: MapProviderMode = MapProviderMode.DIRECTIONS,
-    val directionsApiKey: String = "",
-    val routesApiKey: String = "",
-    val directionsApiKeyMasked: String = "",
-    val routesApiKeyMasked: String = "",
+    val apiKeys: Map<MapProviderMode, String> = emptyMap(),
+    val maskedApiKeys: Map<MapProviderMode, String> = emptyMap(),
     val hasRequiredMapsKey: Boolean = false,
     val apiKeyVerifyingMode: MapProviderMode? = null,
     val apiKeyVerifyError: String? = null,
@@ -45,7 +43,11 @@ data class MenuUiState(
     val exportingDiag: Boolean = false,
     val appVersion: String = "0",
     val downloadedZones: Set<IndiaZone> = emptySet(),
-)
+) {
+    val directionsApiKey get() = apiKeys[MapProviderMode.DIRECTIONS].orEmpty()
+    val routesApiKey get() = apiKeys[MapProviderMode.ROUTES].orEmpty()
+    val activeApiKey get() = apiKeys[mapProviderMode].orEmpty()
+}
 
 sealed interface MenuEvent {
     data class ShowToast(val message: String) : MenuEvent
@@ -71,7 +73,8 @@ interface MenuSettingsPort {
     fun setApiKey(mode: MapProviderMode, value: String): Boolean
     fun applyMapsKey()
     fun hasRequiredMapsKey(): Boolean
-    fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome
+    fun requiresApiKey(mode: MapProviderMode): Boolean
+    suspend fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome
     fun maskKey(key: String): String
     fun getRouteColor(): String
     fun setRouteColor(value: String)
@@ -125,9 +128,11 @@ class MenuViewModel(
         }
     }
 
+    private fun readApiKeys(): Map<MapProviderMode, String> =
+        MapProviderMode.entries.filter(settings::requiresApiKey).associateWith(settings::getApiKey)
+
     private fun readInitialState(): MenuUiState {
-        val dirKey = settings.getApiKey(MapProviderMode.DIRECTIONS)
-        val routesKey = settings.getApiKey(MapProviderMode.ROUTES)
+        val keys = readApiKeys()
         return MenuUiState(
             autoConnect = settings.getAutoConnect(),
             screenOff = settings.getScreenOff(),
@@ -136,10 +141,8 @@ class MenuViewModel(
             units = settings.getUnits(),
             bikeName = settings.getBikeName().ifBlank { "My Bike" },
             mapProviderMode = settings.getMapProviderMode(),
-            directionsApiKey = dirKey,
-            routesApiKey = routesKey,
-            directionsApiKeyMasked = settings.maskKey(dirKey),
-            routesApiKeyMasked = settings.maskKey(routesKey),
+            apiKeys = keys,
+            maskedApiKeys = keys.mapValues { (_, key) -> settings.maskKey(key) },
             hasRequiredMapsKey = settings.hasRequiredMapsKey(),
             routeColorName = settings.getRouteColor(),
             customRouteColorHex = settings.getCustomRouteColorHex(),
@@ -152,8 +155,7 @@ class MenuViewModel(
     }
 
     fun refreshState() {
-        val dirKey = settings.getApiKey(MapProviderMode.DIRECTIONS)
-        val routesKey = settings.getApiKey(MapProviderMode.ROUTES)
+        val keys = readApiKeys()
         _uiState.update { current ->
             current.copy(
                 autoConnect = settings.getAutoConnect(),
@@ -163,10 +165,8 @@ class MenuViewModel(
                 units = settings.getUnits(),
                 bikeName = settings.getBikeName().ifBlank { "My Bike" },
                 mapProviderMode = settings.getMapProviderMode(),
-                directionsApiKey = dirKey,
-                routesApiKey = routesKey,
-                directionsApiKeyMasked = settings.maskKey(dirKey),
-                routesApiKeyMasked = settings.maskKey(routesKey),
+                apiKeys = keys,
+                maskedApiKeys = keys.mapValues { (_, key) -> settings.maskKey(key) },
                 hasRequiredMapsKey = settings.hasRequiredMapsKey(),
                 routeColorName = settings.getRouteColor(),
                 customRouteColorHex = settings.getCustomRouteColorHex(),
@@ -229,13 +229,15 @@ class MenuViewModel(
 
     fun saveApiKey(mode: MapProviderMode, rawKey: String, alsoSelectMode: Boolean = false): Boolean {
         val trimmed = rawKey.trim()
-        if (alsoSelectMode) {
-            settings.setMapProviderMode(mode)
-        }
-        val persisted = if (mode.requiresGoogleKey) {
+        val requiresKey = settings.requiresApiKey(mode)
+        val persisted = if (requiresKey) {
             settings.setApiKey(mode, trimmed)
         } else {
             true
+        }
+        // Publish the selected system after its key is available to route and search observers.
+        if (alsoSelectMode) {
+            settings.setMapProviderMode(mode)
         }
         settings.applyMapsKey()
         val effectiveKey = if (persisted) trimmed else settings.getApiKey(mode)
@@ -243,10 +245,8 @@ class MenuViewModel(
         _uiState.update { current ->
             current.copy(
                 mapProviderMode = if (alsoSelectMode) mode else current.mapProviderMode,
-                directionsApiKey = if (mode == MapProviderMode.DIRECTIONS) effectiveKey else current.directionsApiKey,
-                routesApiKey = if (mode == MapProviderMode.ROUTES) effectiveKey else current.routesApiKey,
-                directionsApiKeyMasked = if (mode == MapProviderMode.DIRECTIONS) masked else current.directionsApiKeyMasked,
-                routesApiKeyMasked = if (mode == MapProviderMode.ROUTES) masked else current.routesApiKeyMasked,
+                apiKeys = if (requiresKey) current.apiKeys + (mode to effectiveKey) else current.apiKeys,
+                maskedApiKeys = if (requiresKey) current.maskedApiKeys + (mode to masked) else current.maskedApiKeys,
                 hasRequiredMapsKey = settings.hasRequiredMapsKey(),
             )
         }
@@ -287,9 +287,7 @@ class MenuViewModel(
         }
 
         viewModelScope.launch(dispatchers.main) {
-            val outcome = withContext(dispatchers.networking) {
-                settings.verifyApiKey(mode, trimmed)
-            }
+            val outcome = settings.verifyApiKey(mode, trimmed)
             when (outcome) {
                 is RouteOutcome.Success -> {
                     val saved = saveApiKey(mode, trimmed, alsoSelectMode = true)

@@ -11,7 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.nav.offline.OsmAttribution
+import io.github.saltmango.navbeam.core.map.DashMapFrame
 
 /**
  * Draws the navigation frame for the dash display.
@@ -20,34 +20,7 @@ import io.github.saltmango.navbeam.nav.offline.OsmAttribution
  * → ETA pill → GPS-health pill. Optional heading-up rotation. Paint/Path/Rect
  * objects are reused across frames to avoid per-frame allocation churn.
  */
-class MapRenderer(private val tiles: TileProvider) {
-
-    data class Frame(
-        val centerLat: Double,
-        val centerLng: Double,
-        val zoom: Int,
-        val panX: Float = 0f,
-        val panY: Float = 0f,
-        val headingUp: Boolean = false,
-        val heading: Float = 0f,
-        val riderLat: Double? = null,
-        val riderLng: Double? = null,
-        val destLat: Double? = null,
-        val destLng: Double? = null,
-        val destName: String? = null,
-        val route: List<GeoPoint> = emptyList(),
-        val maneuverText: String? = null,
-        val remainingText: String? = null,
-        val tilt3d: Boolean = false,
-        val etaPrimary: String? = null,
-        val etaSecondary: String? = null,
-        val gpsWeak: Boolean = false,
-        val gpsLost: Boolean = false,
-        val routeColor: Int? = null,
-        val routeWidth: Float? = null,
-        val incomingCallCaller: String? = null,
-        val osmAttribution: Boolean = false,
-    )
+internal class MapRenderer(private val tiles: TileProvider, private val attribution: String?) {
 
     private val bgColor = Color.rgb(229, 227, 223)
     private val routeBlue = Color.rgb(66, 133, 244)
@@ -142,7 +115,7 @@ class MapRenderer(private val tiles: TileProvider) {
     private val tiltSrc = FloatArray(8)
     private val tiltDst = FloatArray(8)
 
-    fun draw(canvas: Canvas, f: Frame) {
+    fun draw(canvas: Canvas, f: DashMapFrame) {
         val w = canvas.width
         val h = canvas.height
         canvas.drawColor(bgColor)
@@ -298,8 +271,7 @@ class MapRenderer(private val tiles: TileProvider) {
             canvas.drawText("UP answer · DOWN reject", cx, cy + 19f, callOverlayAccent)
         }
 
-        if (f.osmAttribution) {
-            val badge = OsmAttribution.DASH_BADGE
+        attribution?.let { badge ->
             val baseline = h - 7f
             canvas.drawText(badge, w / 2f, baseline, attributionStrokePaint)
             canvas.drawText(badge, w / 2f, baseline, attributionTextPaint)

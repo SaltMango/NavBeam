@@ -27,17 +27,12 @@ import io.github.saltmango.navbeam.dash.profile.ProfileFileImporter
 import io.github.saltmango.navbeam.dash.profile.ProfileUrlImporter
 import io.github.saltmango.navbeam.dash.render.CameraController
 import io.github.saltmango.navbeam.dash.render.DefaultCameraController
-import io.github.saltmango.navbeam.dash.render.MapRenderer
-import io.github.saltmango.navbeam.dash.render.TileCache
-import io.github.saltmango.navbeam.dash.render.TileProvider
 import io.github.saltmango.navbeam.dash.video.H264FrameStreamer
 import io.github.saltmango.navbeam.diagnostics.DiagExporter
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.media.CallController
 import io.github.saltmango.navbeam.media.MediaInfoProvider
-import io.github.saltmango.navbeam.nav.data.AndroidPlacesSearchService
 import io.github.saltmango.navbeam.nav.data.NavigationRepository
-import io.github.saltmango.navbeam.nav.data.PlacesSearchService
 import io.github.saltmango.navbeam.nav.data.RecentPlaceStore
 import io.github.saltmango.navbeam.nav.data.SavedPlaceStore
 import io.github.saltmango.navbeam.nav.data.SavedRouteStore
@@ -47,14 +42,8 @@ import io.github.saltmango.navbeam.nav.data.SqliteSavedRouteStore
 import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
 import io.github.saltmango.navbeam.nav.engine.NavigationEngine
 import io.github.saltmango.navbeam.nav.location.LocationTracker
-import io.github.saltmango.navbeam.nav.offline.AndroidOfflineZoneManager
-import io.github.saltmango.navbeam.nav.offline.OfflinePoiSearchService
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
-import io.github.saltmango.navbeam.nav.offline.OsmBrouterRouter
-import io.github.saltmango.navbeam.nav.offline.OsmTileRenderer
-import io.github.saltmango.navbeam.nav.routing.GoogleApiKeyVerifier
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
-import io.github.saltmango.navbeam.nav.routing.RouteRouter
 import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.rides.RideRepository
@@ -70,6 +59,13 @@ import io.github.saltmango.navbeam.viewmodel.MenuDiagnosticsPort
 import io.github.saltmango.navbeam.viewmodel.MenuSettingsPort
 import io.github.saltmango.navbeam.viewmodel.ProfileImportActionsPort
 import io.github.saltmango.navbeam.viewmodel.ProfileStorePort
+import io.github.saltmango.navbeam.core.map.MapKeyStore
+import io.github.saltmango.navbeam.core.map.MapSystemRegistry
+import io.github.saltmango.navbeam.core.map.RouteProvider
+import io.github.saltmango.navbeam.system.directions.DirectionsMapSystem
+import io.github.saltmango.navbeam.system.google_shared.MapsKeyManager
+import io.github.saltmango.navbeam.system.osm.OsmMapSystem
+import io.github.saltmango.navbeam.system.routes.RoutesMapSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
@@ -114,55 +110,25 @@ class AppContainer(context: Context) {
         )
     }
 
-    val offlineZoneStore: OfflineZoneStore by lazy {
-        AndroidOfflineZoneManager(
-            context = appContext,
-            scope = applicationScope,
-            dispatchers = appDispatchers,
-            timeSource = timeSource,
-            appVersion = BuildConfig.VERSION_NAME,
-        )
+    private val osmSystem by lazy {
+        OsmMapSystem.create(
+            appContext, applicationScope, appDispatchers, timeSource,
+            BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+        ) {
+            locationTracker.lastKnown()?.let { GeoPoint(it.latitude, it.longitude) }
+        }
     }
 
-    val offlinePoiSearchService: OfflinePoiSearchService by lazy {
-        OfflinePoiSearchService(
-            zoneStore = offlineZoneStore,
-            dispatchers = appDispatchers,
-            biasLocationProvider = {
-                locationTracker.lastKnown()?.let { GeoPoint(it.latitude, it.longitude) }
-            },
-        )
-    }
+    val offlineZoneStore: OfflineZoneStore get() = osmSystem.zoneStore
 
-    val osmBrouterRouter: OsmBrouterRouter by lazy {
-        OsmBrouterRouter(
-            context = appContext,
-            zoneStore = offlineZoneStore,
-        )
-    }
-
-    val osmTileRenderer: OsmTileRenderer by lazy {
-        OsmTileRenderer(
-            context = appContext,
-            zoneStore = offlineZoneStore,
-        )
-    }
-
-    val placesSearchService: PlacesSearchService by lazy {
-        AndroidPlacesSearchService(
-            context = appContext,
-            dispatchers = appDispatchers,
-            offlinePoiSearchService = offlinePoiSearchService,
-            modeProvider = { MapsKeyManager.activeMode(appContext) },
-        )
-    }
-
-    val routeRouter: RouteRouter by lazy {
-        RouteRouter(
-            activeModeProvider = { MapsKeyManager.activeMode(appContext) },
-            apiKeyProvider = { mode -> MapsKeyManager.getKey(appContext, mode) },
-            dispatchers = appDispatchers,
-            osmFetcher = osmBrouterRouter::route,
+    val mapSystems: MapSystemRegistry by lazy {
+        val directionsKey = MapKeyStore { SettingsStore.getApiKey(appContext, MapProviderMode.DIRECTIONS) }
+        val routesKey = MapKeyStore { SettingsStore.getApiKey(appContext, MapProviderMode.ROUTES) }
+        val directions = DirectionsMapSystem(appContext, directionsKey, applicationScope, appDispatchers, timeSource)
+        val routes = RoutesMapSystem(appContext, routesKey, applicationScope, appDispatchers, timeSource)
+        MapSystemRegistry(
+            listOf(directions, routes, osmSystem).associateBy { it.mode },
+            SettingsStore.getMapProviderMode(appContext),
         )
     }
 
@@ -191,19 +157,6 @@ class AppContainer(context: Context) {
         )
     }
 
-    val tileCache: TileCache by lazy { TileCache(appContext, timeSource) }
-    val tileProvider: TileProvider by lazy {
-        TileProvider(
-            context = appContext,
-            scope = applicationScope,
-            dispatchers = appDispatchers,
-            timeSource = timeSource,
-            cache = tileCache,
-            activeModeProvider = { MapsKeyManager.activeMode(appContext) },
-            osmTileRenderer = osmTileRenderer::renderTile,
-        )
-    }
-    val mapRenderer: MapRenderer by lazy { MapRenderer(tileProvider) }
     val cameraController: CameraController by lazy { DefaultCameraController(timeSource) }
     val frameStreamer: H264FrameStreamer by lazy { H264FrameStreamer(appDispatchers, timeSource) }
     val navigationEngine: NavigationEngine by lazy { DefaultNavigationEngine(timeSource) }
@@ -404,15 +357,23 @@ class AppContainer(context: Context) {
             override fun setUnits(value: String) = SettingsStore.setUnits(appContext, value)
             override fun getBikeName(): String = SettingsStore.getBikeName(appContext)
             override fun setBikeName(value: String) = SettingsStore.setBikeName(appContext, value)
-            override fun getMapProviderMode(): MapProviderMode = SettingsStore.getMapProviderMode(appContext)
-            override fun setMapProviderMode(mode: MapProviderMode) = SettingsStore.setMapProviderMode(appContext, mode)
+            override fun getMapProviderMode(): MapProviderMode = mapSystems.activeSystem.value.mode
+            override fun setMapProviderMode(mode: MapProviderMode) {
+                mapSystems.selectMode(mode)
+                SettingsStore.setMapProviderMode(appContext, mode)
+            }
             override fun getApiKey(mode: MapProviderMode): String = SettingsStore.getApiKey(appContext, mode)
             override fun setApiKey(mode: MapProviderMode, value: String): Boolean =
                 SettingsStore.setApiKey(appContext, mode, value)
-            override fun applyMapsKey() = MapsKeyManager.applyKey(appContext)
-            override fun hasRequiredMapsKey(): Boolean = MapsKeyManager.hasRequiredKey(appContext)
-            override fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome =
-                GoogleApiKeyVerifier.verify(mode, key)
+            override fun applyMapsKey() = mapSystems.activeSystem.value.applyConfig()
+            override fun hasRequiredMapsKey(): Boolean {
+                val system = mapSystems.activeSystem.value
+                return !system.capabilities.requiresApiKey || getApiKey(system.mode).isNotBlank()
+            }
+            override fun requiresApiKey(mode: MapProviderMode): Boolean =
+                mapSystems.systemFor(mode).capabilities.requiresApiKey
+            override suspend fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome =
+                mapSystems.systemFor(mode).capabilities.verifyConfig(key)
             override fun maskKey(key: String): String = MapsKeyManager.maskKey(key)
             override fun getRouteColor(): String = SettingsStore.getRouteColor(appContext)
             override fun setRouteColor(value: String) = SettingsStore.setRouteColor(appContext, value)
@@ -465,7 +426,7 @@ class AppContainer(context: Context) {
     val dashNavigationCoordinator: DashNavigationCoordinator by lazy {
         DashNavigationCoordinator(
             navEngine = navigationEngine,
-            routeRouter = routeRouter,
+            routeProvider = RouteProvider { from, stops -> mapSystems.activeSystem.value.router.route(from, stops) },
             announceCue = voiceManager::maybeAnnounce,
             lastKnownLocationProvider = { locationTracker.lastKnown()?.toNavigationLocation() },
             timeSource = timeSource,
@@ -481,8 +442,7 @@ class AppContainer(context: Context) {
     val dashFramePipeline: DashFramePipeline by lazy {
         DashFramePipeline(
             session = dashSession,
-            tiles = tileProvider,
-            mapRenderer = mapRenderer,
+            activeMapSystem = mapSystems.activeSystem,
             cameraController = cameraController,
             frameStreamer = frameStreamer,
             scope = applicationScope,
@@ -510,7 +470,6 @@ class AppContainer(context: Context) {
             onHeadingUpChanged = { headingUp -> onHeadingUpChanged?.invoke(headingUp) },
             onReconnectCounted = { dashConnectionCoordinator.incrementReconnectCount() },
             onFatalStreamFailure = { dashConnectionCoordinator.stopProjection() },
-            osmAttributionProvider = { MapsKeyManager.activeMode(appContext) == MapProviderMode.OSM },
         )
     }
 

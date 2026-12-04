@@ -1,34 +1,16 @@
-package io.github.saltmango.navbeam.core
+package io.github.saltmango.navbeam.system.google_shared
 
 import android.content.Context
 import android.os.Bundle
 import com.google.android.gms.maps.MapsInitializer
 import com.google.android.libraries.places.api.Places
+import io.github.saltmango.navbeam.core.AppLog
 
-/**
- * Manages the active Google Maps / Places key derived strictly from the user's selected
- * [MapProviderMode] in [SettingsStore].
- */
+/** Applies a provider-owned key to the shared Google SDKs. */
 object MapsKeyManager {
     private const val TAG = "MapsKeyManager"
 
-    @Volatile
     private var lastAppliedPlacesKey: String? = null
-
-    fun activeMode(context: Context): MapProviderMode =
-        SettingsStore.getMapProviderMode(context)
-
-    fun requiresGoogleKey(context: Context): Boolean =
-        activeMode(context).requiresGoogleKey
-
-    fun hasRequiredKey(context: Context): Boolean =
-        !requiresGoogleKey(context) || getKey(context).isNotBlank()
-
-    fun getKey(context: Context): String =
-        SettingsStore.getActiveApiKey(context)
-
-    fun getKey(context: Context, mode: MapProviderMode): String =
-        SettingsStore.getApiKey(context, mode)
 
     /** Masks an API key for display in settings without exposing the full secret. */
     fun maskKey(key: String): String {
@@ -40,23 +22,15 @@ object MapsKeyManager {
         }
     }
 
-    /**
-     * Returns a [Context] whose [android.content.pm.PackageManager] exposes the active mode's
-     * runtime `com.google.android.geo.API_KEY` metadata so Google Maps SDK authorizes without
-     * requiring a build-time key in `AndroidManifest.xml`.
-     */
-    fun wrapContext(context: Context): Context =
-        wrapContextWithMapsApiKey(context) { getKey(context) }
+    @Synchronized
+    fun releasePlaces() {
+        if (lastAppliedPlacesKey == null) return
+        Places.deinitialize()
+        lastAppliedPlacesKey = null
+    }
 
-    /**
-     * Applies the active mode's key to Google Maps SDK metadata and initializes Places/Maps SDKs.
-     * For non-Google modes (such as [MapProviderMode.OSM]) or blank keys, no SDK initialization is performed.
-     */
-    fun applyKey(context: Context) {
-        val mode = activeMode(context)
-        if (!mode.requiresGoogleKey) return
-
-        val key = getKey(context, mode)
+    @Synchronized
+    fun applyKey(context: Context, key: String) {
         val appContext = context.applicationContext
 
         try {
@@ -76,7 +50,10 @@ object MapsKeyManager {
             AppLog.e(TAG, "Failed to update com.google.android.geo.API_KEY metadata", e)
         }
 
-        if (key.isBlank()) return
+        if (key.isBlank()) {
+            releasePlaces()
+            return
+        }
 
         try {
             if (!Places.isInitialized() || lastAppliedPlacesKey != key) {
@@ -88,7 +65,7 @@ object MapsKeyManager {
         }
 
         try {
-            MapsInitializer.initialize(wrapContext(appContext))
+            MapsInitializer.initialize(wrapContextWithMapsApiKey(appContext) { key })
         } catch (e: Exception) {
             AppLog.e(TAG, "Failed to initialize Maps SDK", e)
         }

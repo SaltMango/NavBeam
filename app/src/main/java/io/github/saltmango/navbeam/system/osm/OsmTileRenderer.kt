@@ -1,8 +1,10 @@
-package io.github.saltmango.navbeam.nav.offline
+package io.github.saltmango.navbeam.system.osm
 
-import android.content.Context
 import android.graphics.Bitmap
 import io.github.saltmango.navbeam.core.AppLog
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import java.io.Closeable
 import org.mapsforge.core.model.Tile
 import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 import org.mapsforge.map.datastore.MultiMapDataStore
@@ -12,18 +14,15 @@ import org.mapsforge.map.model.DisplayModel
 import org.mapsforge.map.reader.MapFile
 import org.mapsforge.map.rendertheme.internal.MapsforgeThemes
 import org.mapsforge.map.rendertheme.rule.RenderThemeFuture
-import java.io.Closeable
 
 /**
- * Off-screen Mapsforge vector tile rasterizer used by [io.github.saltmango.navbeam.dash.render.TileProvider]
- * when [io.github.saltmango.navbeam.core.MapProviderMode.OSM] is active.
+ * Off-screen Mapsforge vector tile rasterizer for the OSM dash renderer.
  *
  * Rebuilds its [MultiMapDataStore] and [DatabaseRenderer] automatically whenever the set of
  * downloaded [IndiaZone]s changes, and copies each pooled Mapsforge `TileBitmap` into an immutable
  * `ARGB_8888` [Bitmap] before releasing the Mapsforge buffer.
  */
 class OsmTileRenderer(
-    private val context: Context,
     private val zoneStore: OfflineZoneStore,
 ) : Closeable {
 
@@ -101,10 +100,6 @@ class OsmTileRenderer(
             loadedZones = zones
             loadedFilesSignature = emptyList()
             return null
-        }
-
-        if (AndroidGraphicFactory.INSTANCE == null) {
-            AndroidGraphicFactory.createInstance(context.applicationContext)
         }
 
         val store = MultiMapDataStore(MultiMapDataStore.DataPolicy.DEDUPLICATE)

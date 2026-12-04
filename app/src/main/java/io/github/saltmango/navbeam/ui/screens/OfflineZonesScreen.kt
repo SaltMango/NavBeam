@@ -25,7 +25,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.nav.offline.IndiaZone
-import io.github.saltmango.navbeam.nav.offline.OsmAttribution
+import io.github.saltmango.navbeam.system.osm.OsmAttribution
 import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -99,7 +99,7 @@ fun OfflineZonesScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Downloads Mapsforge vector maps, offline POI search, and BRouter routing grids. Routing works within downloaded zones.",
+                            text = OsmAttribution.DOWNLOAD_DESCRIPTION,
                             color = colors.textLo,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
@@ -169,46 +169,16 @@ fun OfflineZonesScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "OSM Copyright",
-                        color = colors.primary,
-                        fontSize = 11.5.sp,
-                        fontFamily = GeistFamily,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable {
-                            runCatching { uriHandler.openUri(OsmAttribution.COPYRIGHT_URL) }
-                        },
-                    )
-                    Text(
-                        text = "ODbL 1.0",
-                        color = colors.primary,
-                        fontSize = 11.5.sp,
-                        fontFamily = GeistFamily,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable {
-                            runCatching { uriHandler.openUri(OsmAttribution.ODBL_URL) }
-                        },
-                    )
-                    Text(
-                        text = "Mapsforge",
-                        color = colors.primary,
-                        fontSize = 11.5.sp,
-                        fontFamily = GeistFamily,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable {
-                            runCatching { uriHandler.openUri(OsmAttribution.MAPSFORGE_LICENSE_URL) }
-                        },
-                    )
-                    Text(
-                        text = "BRouter",
-                        color = colors.primary,
-                        fontSize = 11.5.sp,
-                        fontFamily = GeistFamily,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable {
-                            runCatching { uriHandler.openUri(OsmAttribution.BROUTER_LICENSE_URL) }
-                        },
-                    )
+                    OsmAttribution.compactLinks.forEach { (label, url) ->
+                        Text(
+                            text = label,
+                            color = colors.primary,
+                            fontSize = 11.5.sp,
+                            fontFamily = GeistFamily,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable { runCatching { uriHandler.openUri(url) } },
+                        )
+                    }
                 }
             }
         }

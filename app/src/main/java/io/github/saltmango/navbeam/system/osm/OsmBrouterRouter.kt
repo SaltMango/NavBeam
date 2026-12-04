@@ -1,13 +1,16 @@
-package io.github.saltmango.navbeam.nav.offline
+package io.github.saltmango.navbeam.system.osm
 
 import android.content.Context
 import btools.router.OsmNodeNamed
 import btools.router.OsmTrack
 import btools.router.RoutingContext
 import btools.router.RoutingEngine
-import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
+import io.github.saltmango.navbeam.nav.offline.ZoneCoverageValidator
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.Route
@@ -50,9 +53,10 @@ class OsmBrouterRouter internal constructor(
     constructor(
         context: Context,
         zoneStore: OfflineZoneStore,
+        appVersionCode: Int,
     ) : this(
         zoneStore = zoneStore,
-        profileFileProvider = { ensureProfileFiles(context.applicationContext) },
+        profileFileProvider = { ensureProfileFiles(context.applicationContext, appVersionCode) },
         trackRunner = ::runBrouterEngine,
     )
 
@@ -235,12 +239,12 @@ class OsmBrouterRouter internal constructor(
             )
         }
 
-        private fun ensureProfileFiles(context: Context): File = synchronized(profileLock) {
+        private fun ensureProfileFiles(context: Context, appVersionCode: Int): File = synchronized(profileLock) {
             val dir = File(context.filesDir, PROFILE_DIR_NAME).apply { mkdirs() }
             val lookupsFile = File(dir, LOOKUPS_FILE_NAME)
             val profileFile = File(dir, PROFILE_FILE_NAME)
             val stampFile = File(dir, VERSION_STAMP_FILE)
-            val currentVersion = BuildConfig.VERSION_CODE.toString()
+            val currentVersion = appVersionCode.toString()
             val stamped = runCatching { stampFile.readText(Charsets.UTF_8).trim() }.getOrNull()
 
             if (stamped != currentVersion ||

@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.ui.components
 
+import io.github.saltmango.navbeam.system.osm.shiftedCenterForViewport
 import io.github.saltmango.navbeam.dash.render.Mercator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

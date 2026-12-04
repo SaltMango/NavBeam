@@ -1,0 +1,305 @@
+package io.github.saltmango.navbeam.system.google_shared
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.MapsInitializer
+import com.google.android.gms.maps.model.*
+import com.google.maps.android.compose.*
+import io.github.saltmango.navbeam.core.map.InAppMapRenderer
+import io.github.saltmango.navbeam.core.map.MapKeyStore
+import io.github.saltmango.navbeam.core.map.MapPreview
+import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.NavBeamIconButton
+import io.github.saltmango.navbeam.ui.components.ROUTE_DEST_PIN_TIP_Y_FRACTION
+import io.github.saltmango.navbeam.ui.components.RouteMarkerKind
+import io.github.saltmango.navbeam.ui.components.buildRouteMapMarkers
+import io.github.saltmango.navbeam.ui.components.routeDestPinBitmap
+import io.github.saltmango.navbeam.ui.components.routeStartDotBitmap
+import io.github.saltmango.navbeam.ui.components.routeStopBadgeBitmap
+import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
+import kotlinx.coroutines.launch
+
+private const val FOLLOW_ZOOM = 15.5f
+private const val NAV_ZOOM = 17.5f
+private const val NAV_TILT = 45.0f
+
+internal class GoogleInAppMapRenderer(private val keys: MapKeyStore) : InAppMapRenderer {
+    @Composable
+    override fun Render(preview: MapPreview, modifier: Modifier) {
+        GooglePreview(preview, modifier, keys)
+    }
+}
+
+@Composable
+private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyStore) {
+    val riderLat = preview.riderLat
+    val riderLng = preview.riderLng
+    val dest = preview.dest
+    val stops = preview.stops
+    val routePoints = preview.routePoints
+    val hasLocationPermission = preview.hasLocationPermission
+    val fitRoute = preview.fitRoute
+    val navMode = preview.navMode
+    val riderBearing = preview.riderBearing
+    val routeColor = preview.routeColor
+    val routeWidth = preview.routeWidth
+    val onRequestCurrentLocation = preview.onRequestCurrentLocation
+    val onMapClick = preview.onMapClick
+    val bottomOverlayOffsetPx = preview.bottomOverlayOffsetPx
+    val viewportPadding = preview.viewportPadding
+    val context = LocalContext.current
+    val mapsContext = remember(context) { wrapContextWithMapsApiKey(context, keys::getKey) }
+    val cameraPositionState = rememberCameraPositionState()
+
+    val uiSettings = remember {
+        MapUiSettings(
+            compassEnabled = false,
+            myLocationButtonEnabled = false,
+            rotationGesturesEnabled = false,
+            tiltGesturesEnabled = false,
+            zoomControlsEnabled = false,
+            mapToolbarEnabled = false,
+        )
+    }
+
+    val properties = remember(navMode, hasLocationPermission) {
+        MapProperties(
+            isMyLocationEnabled = hasLocationPermission && (
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, android.Manifest.permission.ACCESS_FINE_LOCATION
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ),
+            isTrafficEnabled = true,
+        )
+    }
+
+    var riderIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
+    var startIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
+    var destIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
+
+    LaunchedEffect(mapsContext) {
+        MapsInitializer.initialize(mapsContext)
+        riderIcon = BitmapDescriptorFactory.fromBitmap(chevronBitmap())
+        startIcon = BitmapDescriptorFactory.fromBitmap(routeStartDotBitmap())
+        destIcon = BitmapDescriptorFactory.fromBitmap(routeDestPinBitmap())
+    }
+
+    val coroutineScope = rememberCoroutineScope()
+    val colors = NavBeamTheme.colors
+
+    fun recenterCameraToCurrentLocation() {
+        onRequestCurrentLocation?.invoke { lat, lng ->
+            coroutineScope.launch {
+                cameraPositionState.animate(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.builder()
+                            .target(LatLng(lat, lng))
+                            .zoom(FOLLOW_ZOOM)
+                            .build()
+                    )
+                )
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        CompositionLocalProvider(LocalContext provides mapsContext) {
+            GoogleMap(
+                modifier = Modifier.fillMaxSize(),
+                cameraPositionState = cameraPositionState,
+                contentPadding = viewportPadding,
+                uiSettings = uiSettings,
+                properties = properties,
+                onMapClick = { onMapClick?.invoke(it.latitude, it.longitude) },
+            ) {
+            if (routePoints.size >= 2) {
+                Polyline(
+                    points = routePoints.map { LatLng(it.lat, it.lng) },
+                    color = routeColor.copy(alpha = 0.65f),
+                    width = routeWidth,
+                    jointType = JointType.ROUND,
+                    startCap = RoundCap(),
+                    endCap = RoundCap(),
+                )
+            }
+
+            val markers = remember(routePoints, stops, dest, navMode) {
+                buildRouteMapMarkers(
+                    routePoints = routePoints,
+                    stops = stops,
+                    dest = dest,
+                    showStartMarker = !navMode,
+                )
+            }
+            markers.forEach { spec ->
+                val markerState = remember(spec.lat, spec.lng, spec.kind) {
+                    MarkerState(position = LatLng(spec.lat, spec.lng))
+                }
+                when (spec.kind) {
+                    RouteMarkerKind.Start -> {
+                        startIcon?.let { icon ->
+                            Marker(
+                                state = markerState,
+                                icon = icon,
+                                anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                                zIndex = 0.5f,
+                            )
+                        }
+                    }
+                    is RouteMarkerKind.Stop -> {
+                        val stopIcon = remember(spec.kind.label, mapsContext) {
+                            BitmapDescriptorFactory.fromBitmap(routeStopBadgeBitmap(spec.kind.label))
+                        }
+                        Marker(
+                            state = markerState,
+                            icon = stopIcon,
+                            anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                            zIndex = 0.8f,
+                        )
+                    }
+                    RouteMarkerKind.End -> {
+                        destIcon?.let { icon ->
+                            Marker(
+                                state = markerState,
+                                icon = icon,
+                                anchor = androidx.compose.ui.geometry.Offset(0.5f, ROUTE_DEST_PIN_TIP_Y_FRACTION),
+                                zIndex = 1.0f,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (navMode && riderLat != null && riderLng != null) {
+                riderIcon?.let { icon ->
+                    val riderState = remember(riderLat, riderLng) {
+                        MarkerState(position = LatLng(riderLat, riderLng))
+                    }
+                    Marker(
+                        state = riderState,
+                        icon = icon,
+                        rotation = riderBearing,
+                        anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                        flat = true,
+                    )
+                }
+            }
+            }
+        }
+
+        if (hasLocationPermission && onRequestCurrentLocation != null) {
+            NavBeamIconButton(
+                icon = NavBeamIcons.Recenter,
+                onClick = ::recenterCameraToCurrentLocation,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .then(
+                        if (bottomOverlayOffsetPx != null) {
+                            Modifier
+                                .offset { IntOffset(0, -bottomOverlayOffsetPx()) }
+                                .padding(bottom = 12.dp, end = 16.dp)
+                        } else {
+                            Modifier.padding(bottom = 38.dp, end = 16.dp)
+                        },
+                    )
+                    .shadow(
+                        elevation = 4.dp,
+                        shape = NavBeamTheme.shapes.iconButton,
+                        ambientColor = colors.shadow,
+                        spotColor = colors.shadow,
+                    ),
+            )
+        }
+    }
+
+    val density = LocalDensity.current.density
+    LaunchedEffect(riderLat, riderLng, riderBearing, navMode, fitRoute, routePoints, dest, hasLocationPermission, viewportPadding) {
+        when {
+            fitRoute && routePoints.size >= 2 -> {
+                val bounds = LatLngBounds.builder().apply {
+                    routePoints.forEach { include(LatLng(it.lat, it.lng)) }
+                }.build()
+                val boundsPaddingPx = if (viewportPadding == PaddingValues(0.dp)) {
+                    220
+                } else {
+                    (28 * density).toInt()
+                }
+                cameraPositionState.animate(CameraUpdateFactory.newLatLngBounds(bounds, boundsPaddingPx))
+            }
+            riderLat != null && riderLng != null -> {
+                val target = LatLng(riderLat, riderLng)
+                val cameraPosition = if (navMode) {
+                    CameraPosition.builder()
+                        .target(target)
+                        .zoom(NAV_ZOOM)
+                        .tilt(NAV_TILT)
+                        .bearing(riderBearing)
+                        .build()
+                } else {
+                    CameraPosition.builder()
+                        .target(target)
+                        .zoom(FOLLOW_ZOOM)
+                        .build()
+                }
+                cameraPositionState.animate(CameraUpdateFactory.newCameraPosition(cameraPosition))
+            }
+            dest != null -> {
+                cameraPositionState.animate(
+                    CameraUpdateFactory.newLatLngZoom(LatLng(dest.first, dest.second), 13.0f)
+                )
+            }
+            hasLocationPermission -> {
+                onRequestCurrentLocation?.invoke { lat, lng ->
+                    coroutineScope.launch {
+                        cameraPositionState.animate(
+                            CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), FOLLOW_ZOOM)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun chevronBitmap(): Bitmap {
+    val s = 84
+    val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = android.graphics.Color.WHITE
+    c.drawCircle(s / 2f, s / 2f, s * 0.34f, p)
+    p.color = android.graphics.Color.rgb(66, 133, 244)
+    c.drawCircle(s / 2f, s / 2f, s * 0.30f, p)
+    p.color = android.graphics.Color.WHITE
+    val cx = s / 2f
+    c.drawPath(
+        Path().apply {
+            moveTo(cx, s * 0.24f)
+            lineTo(s * 0.72f, s * 0.70f)
+            lineTo(cx, s * 0.58f)
+            lineTo(s * 0.28f, s * 0.70f)
+            close()
+        },
+        p,
+    )
+    return bmp
+}

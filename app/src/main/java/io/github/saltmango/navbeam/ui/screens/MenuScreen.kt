@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.ui.screens
 
+import io.github.saltmango.navbeam.system.osm.OsmAttribution
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
@@ -480,7 +481,7 @@ fun MenuScreen(
                 NavBeamRow(
                     icon = NavBeamIcons.Map,
                     title = "Data & Open-Source Licenses",
-                    sub = "© OpenStreetMap contributors (ODbL 1.0) · Mapsforge · BRouter",
+                    sub = OsmAttribution.MENU_SUMMARY,
                     trailingIcon = true,
                     onClick = { showAttributionDialog = true },
                 )

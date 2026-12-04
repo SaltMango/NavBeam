@@ -71,15 +71,13 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         val container = app.container
         RouteViewModel(
             repo = container.navigationRepository,
-            placesSearchService = container.placesSearchService,
-            routeRouter = container.routeRouter,
+            activeMapSystem = container.mapSystems.activeSystem,
             lastKnownOriginProvider = {
                 container.locationTracker.lastKnown()?.let { GeoPoint(it.latitude, it.longitude) }
             },
             dispatchers = container.appDispatchers,
             timeSource = container.timeSource,
             offlineZoneStore = container.offlineZoneStore,
-            activeMapModeProvider = { container.menuSettingsPort.getMapProviderMode() },
             activeApiKeyProvider = { mode -> container.menuSettingsPort.getApiKey(mode) },
         )
     }

@@ -12,7 +12,7 @@ import io.github.saltmango.navbeam.dash.coordinator.DashFramePipeline
 import io.github.saltmango.navbeam.dash.coordinator.DashHardwareInputBridge
 import io.github.saltmango.navbeam.dash.coordinator.DashNavigationCoordinator
 import io.github.saltmango.navbeam.dash.coordinator.LinkConnectionStage
-import io.github.saltmango.navbeam.dash.render.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import kotlinx.coroutines.flow.MutableStateFlow

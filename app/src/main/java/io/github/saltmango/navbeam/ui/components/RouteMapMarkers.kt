@@ -143,11 +143,6 @@ internal fun routeDestPinBitmap(widthPx: Int = 72): Bitmap {
     return bmp
 }
 
-internal fun routeDestPinMapsforgeVerticalOffset(bitmapHeightPx: Int): Int {
-    val tipY = bitmapHeightPx * ROUTE_DEST_PIN_TIP_Y_FRACTION
-    return (bitmapHeightPx / 2f - tipY).roundToInt()
-}
-
 private fun buildTeardropPath(
     cx: Float,
     cy: Float,

@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.github.saltmango.navbeam.nav.offline.OsmAttribution
+import io.github.saltmango.navbeam.system.osm.OsmAttribution
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.BtnSize
 import io.github.saltmango.navbeam.ui.components.BtnVariant
@@ -356,12 +356,7 @@ fun DataAttributionDialog(
                     lineHeight = 17.sp,
                     fontFamily = GeistFamily,
                 )
-                listOf(
-                    "OpenStreetMap Copyright" to OsmAttribution.COPYRIGHT_URL,
-                    "Open Database License (ODbL 1.0)" to OsmAttribution.ODBL_URL,
-                    "Mapsforge License (LGPL-3.0)" to OsmAttribution.MAPSFORGE_LICENSE_URL,
-                    "BRouter License (MIT)" to OsmAttribution.BROUTER_LICENSE_URL,
-                ).forEach { (label, url) ->
+                OsmAttribution.detailLinks.forEach { (label, url) ->
                     Text(
                         text = label,
                         color = colors.primary,
