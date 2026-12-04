@@ -396,7 +396,6 @@ fun ColumnScope.RouteSheetContent(
                 )
             }
 
-            val isZoneBlocked = mapProviderMode == MapProviderMode.OSM && routeState.zoneCoverageIssue != null
             if (!routing && !routeState.routeError.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -484,16 +483,18 @@ fun ColumnScope.RouteSheetContent(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-            NavBeamButton(
-                label = "Save Route Offline (Both Directions)",
-                onClick = onSaveRouteOffline,
-                icon = NavBeamIcons.Save,
-                variant = BtnVariant.Secondary,
-                size = BtnSize.Lg,
-                enabled = routeState.route != null && !routeState.routing && !isZoneBlocked,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (mapProviderMode != MapProviderMode.OSM) {
+                Spacer(Modifier.height(10.dp))
+                NavBeamButton(
+                    label = "Save Route Offline (Both Directions)",
+                    onClick = onSaveRouteOffline,
+                    icon = NavBeamIcons.Save,
+                    variant = BtnVariant.Secondary,
+                    size = BtnSize.Lg,
+                    enabled = routeState.route != null && !routeState.routing,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             Spacer(Modifier.height(22.dp))
 
@@ -541,7 +542,7 @@ fun ColumnScope.RouteSheetContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 2.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
