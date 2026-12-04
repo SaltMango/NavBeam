@@ -1,10 +1,6 @@
 package io.github.saltmango.navbeam.ui.components
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.view.GestureDetector
 import android.view.MotionEvent
 import androidx.compose.animation.AnimatedContent
@@ -811,24 +807,25 @@ fun OsmOfflineMapPanel(
                         added.add(polyline)
                     }
 
-                    if (stops.isNotEmpty()) {
-                        stops.forEachIndexed { idx, stopLoc ->
-                            val letter = ('A' + idx).toString()
-                            val marker = Marker(
-                                LatLong(stopLoc.lat, stopLoc.lng),
-                                AndroidBitmap(osmLetterPinBitmap(letter, idx == 0)),
-                                0,
-                                0,
-                            )
-                            mapView.layerManager.layers.add(marker)
-                            added.add(marker)
+                    buildRouteMapMarkers(
+                        routePoints = routePoints,
+                        stops = stops,
+                        dest = dest,
+                        showStartMarker = true,
+                    ).forEach { spec ->
+                        val (bmp, verticalOffset) = when (spec.kind) {
+                            RouteMarkerKind.Start -> routeStartDotBitmap() to 0
+                            is RouteMarkerKind.Stop -> routeStopBadgeBitmap(spec.kind.label) to 0
+                            RouteMarkerKind.End -> {
+                                val pinBmp = routeDestPinBitmap()
+                                pinBmp to routeDestPinMapsforgeVerticalOffset(pinBmp.height)
+                            }
                         }
-                    } else if (dest != null) {
                         val marker = Marker(
-                            LatLong(dest.first, dest.second),
-                            AndroidBitmap(osmDestPinBitmap()),
+                            LatLong(spec.lat, spec.lng),
+                            AndroidBitmap(bmp),
                             0,
-                            0,
+                            verticalOffset,
                         )
                         mapView.layerManager.layers.add(marker)
                         added.add(marker)
@@ -1114,44 +1111,6 @@ fun OsmOfflineMapPanel(
                 .padding(horizontal = 9.dp, vertical = 4.dp),
         )
     }
-}
-
-private fun osmDestPinBitmap(): Bitmap {
-    val s = 64
-    val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-    val c = Canvas(bmp)
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    p.color = android.graphics.Color.WHITE
-    c.drawCircle(s / 2f, s / 2f, s * 0.30f, p)
-    p.color = android.graphics.Color.rgb(234, 67, 53)
-    c.drawCircle(s / 2f, s / 2f, s * 0.24f, p)
-    p.color = android.graphics.Color.WHITE
-    c.drawCircle(s / 2f, s / 2f, s * 0.09f, p)
-    return bmp
-}
-
-private fun osmLetterPinBitmap(letter: String, isFirst: Boolean): Bitmap {
-    val s = 64
-    val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    paint.color = android.graphics.Color.WHITE
-    canvas.drawCircle(s / 2f, s / 2f, s * 0.44f, paint)
-
-    paint.color = if (isFirst) android.graphics.Color.rgb(66, 133, 244) else android.graphics.Color.rgb(234, 67, 53)
-    canvas.drawCircle(s / 2f, s / 2f, s * 0.38f, paint)
-
-    paint.color = android.graphics.Color.WHITE
-    paint.textSize = s * 0.40f
-    paint.textAlign = Paint.Align.CENTER
-    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-
-    val xPos = s / 2f
-    val yPos = (s / 2f - (paint.descent() + paint.ascent()) / 2f)
-    canvas.drawText(letter, xPos, yPos, paint)
-
-    return bmp
 }
 
 internal fun shiftedCenterForViewport(

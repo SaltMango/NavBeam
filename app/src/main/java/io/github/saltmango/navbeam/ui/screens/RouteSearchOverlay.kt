@@ -284,13 +284,23 @@ fun RouteSearchOverlay(
                                     modifier = Modifier.size(22.dp),
                                 )
                             } else {
+                                val stopLabel = if (index < 26) ('A' + index).toString() else (index + 1).toString()
                                 Box(
                                     modifier = Modifier
-                                        .size(12.dp)
+                                        .size(20.dp)
                                         .clip(CircleShape)
                                         .background(colors.surf1)
-                                        .border(2.5.dp, colors.textMid, CircleShape),
-                                )
+                                        .border(1.5.dp, colors.textHi, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stopLabel,
+                                        color = colors.textHi,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = GeistFamily,
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.width(12.dp))
@@ -591,6 +601,45 @@ private fun RouteSearchBarEmptyLightPreview() {
         Box(modifier = Modifier.background(NavBeamTheme.colors.surf2)) {
             RouteSearchOverlay(
                 stops = emptyList(),
+                activeStopIndex = null,
+                searchQuery = "",
+                predictions = emptyList(),
+                searchError = null,
+                onSearchQueryChange = {},
+                onClearSearch = {},
+                onSelectPrediction = {},
+                onSelectStop = {},
+                onAddStop = {},
+                onRemoveStop = {},
+                onMoveStop = { _, _ -> },
+                onFinalizeStopOrder = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun RouteSearchOverlayMultiStopLightPreview() {
+    NavBeamTheme(mode = ThemeMode.Light) {
+        Box(modifier = Modifier.background(NavBeamTheme.colors.surf2)) {
+            RouteSearchOverlay(
+                stops = listOf(
+                    RouteStop(
+                        location = SharedLocation(
+                            name = "Thalassery Bypass",
+                            lat = 11.75,
+                            lng = 75.49,
+                        )
+                    ),
+                    RouteStop(
+                        location = SharedLocation(
+                            name = "Club 46 Pitstop",
+                            lat = 11.98,
+                            lng = 75.38,
+                        )
+                    ),
+                ),
                 activeStopIndex = null,
                 searchQuery = "",
                 predictions = emptyList(),

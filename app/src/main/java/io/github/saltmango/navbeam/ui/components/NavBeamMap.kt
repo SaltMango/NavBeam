@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Typeface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -83,12 +82,14 @@ fun NavBeamMap(
     }
 
     var riderIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
+    var startIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
     var destIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
 
     LaunchedEffect(mapsContext) {
         MapsInitializer.initialize(mapsContext)
         riderIcon = BitmapDescriptorFactory.fromBitmap(chevronBitmap())
-        destIcon = BitmapDescriptorFactory.fromBitmap(destPinBitmap())
+        startIcon = BitmapDescriptorFactory.fromBitmap(routeStartDotBitmap())
+        destIcon = BitmapDescriptorFactory.fromBitmap(routeDestPinBitmap())
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -130,33 +131,49 @@ fun NavBeamMap(
                 )
             }
 
-            if (stops.isNotEmpty()) {
-                stops.forEachIndexed { i, stopLoc ->
-                    val letter = ('A' + i).toString()
-                    val isFirst = i == 0
-                    val icon = remember(letter, isFirst) {
-                        BitmapDescriptorFactory.fromBitmap(letterPinBitmap(letter, isFirst))
-                    }
-                    val markerState = remember(stopLoc.lat, stopLoc.lng) {
-                        MarkerState(position = LatLng(stopLoc.lat, stopLoc.lng))
-                    }
-                    Marker(
-                        state = markerState,
-                        icon = icon,
-                        anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
-                    )
+            val markers = remember(routePoints, stops, dest, navMode) {
+                buildRouteMapMarkers(
+                    routePoints = routePoints,
+                    stops = stops,
+                    dest = dest,
+                    showStartMarker = !navMode,
+                )
+            }
+            markers.forEach { spec ->
+                val markerState = remember(spec.lat, spec.lng, spec.kind) {
+                    MarkerState(position = LatLng(spec.lat, spec.lng))
                 }
-            } else {
-                dest?.let { d ->
-                    destIcon?.let { icon ->
-                        val destState = remember(d.first, d.second) {
-                            MarkerState(position = LatLng(d.first, d.second))
+                when (spec.kind) {
+                    RouteMarkerKind.Start -> {
+                        startIcon?.let { icon ->
+                            Marker(
+                                state = markerState,
+                                icon = icon,
+                                anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                                zIndex = 0.5f,
+                            )
+                        }
+                    }
+                    is RouteMarkerKind.Stop -> {
+                        val stopIcon = remember(spec.kind.label, mapsContext) {
+                            BitmapDescriptorFactory.fromBitmap(routeStopBadgeBitmap(spec.kind.label))
                         }
                         Marker(
-                            state = destState,
-                            icon = icon,
+                            state = markerState,
+                            icon = stopIcon,
                             anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                            zIndex = 0.8f,
                         )
+                    }
+                    RouteMarkerKind.End -> {
+                        destIcon?.let { icon ->
+                            Marker(
+                                state = markerState,
+                                icon = icon,
+                                anchor = androidx.compose.ui.geometry.Offset(0.5f, ROUTE_DEST_PIN_TIP_Y_FRACTION),
+                                zIndex = 1.0f,
+                            )
+                        }
                     }
                 }
             }
@@ -273,43 +290,5 @@ private fun chevronBitmap(): Bitmap {
         },
         p,
     )
-    return bmp
-}
-
-private fun destPinBitmap(): Bitmap {
-    val s = 72
-    val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-    val c = Canvas(bmp)
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    p.color = android.graphics.Color.WHITE
-    c.drawCircle(s / 2f, s / 2f, s * 0.30f, p)
-    p.color = android.graphics.Color.rgb(234, 67, 53)
-    c.drawCircle(s / 2f, s / 2f, s * 0.24f, p)
-    p.color = android.graphics.Color.WHITE
-    c.drawCircle(s / 2f, s / 2f, s * 0.09f, p)
-    return bmp
-}
-
-private fun letterPinBitmap(letter: String, isFirst: Boolean): Bitmap {
-    val s = 72
-    val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    paint.color = android.graphics.Color.WHITE
-    canvas.drawCircle(s / 2f, s / 2f, s * 0.44f, paint)
-
-    paint.color = if (isFirst) android.graphics.Color.rgb(66, 133, 244) else android.graphics.Color.rgb(234, 67, 53)
-    canvas.drawCircle(s / 2f, s / 2f, s * 0.38f, paint)
-
-    paint.color = android.graphics.Color.WHITE
-    paint.textSize = s * 0.40f
-    paint.textAlign = Paint.Align.CENTER
-    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-
-    val xPos = s / 2f
-    val yPos = (s / 2f - (paint.descent() + paint.ascent()) / 2f)
-    canvas.drawText(letter, xPos, yPos, paint)
-
     return bmp
 }

@@ -1,8 +1,6 @@
 package io.github.saltmango.navbeam.ui.screens
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -25,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.core.MapProviderMode
@@ -75,14 +75,12 @@ fun ColumnScope.RouteSheetContent(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Max)
                 .padding(horizontal = 18.dp),
         ) {
             Box(
                 modifier = Modifier
                     .width(4.dp)
-                    .fillMaxHeight()
-                    .padding(vertical = 2.dp)
+                    .height(40.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(colors.primary),
             )
@@ -91,7 +89,6 @@ fun ColumnScope.RouteSheetContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.Center,
             ) {
-                @OptIn(ExperimentalFoundationApi::class)
                 Text(
                     text = destName,
                     color = colors.textHi,
@@ -100,7 +97,8 @@ fun ColumnScope.RouteSheetContent(
                     fontFamily = GeistFamily,
                     letterSpacing = (-0.3).sp,
                     maxLines = 1,
-                    modifier = Modifier.basicMarquee(),
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 if (destSub.isNotBlank()) {
                     Text(
@@ -113,6 +111,7 @@ fun ColumnScope.RouteSheetContent(
                     )
                 }
             }
+            Spacer(Modifier.width(12.dp))
             NavBeamIconButton(
                 icon = NavBeamIcons.Gear,
                 onClick = onOpenQuickSettings,
@@ -750,4 +749,51 @@ fun EditLocationDialog(
         },
         containerColor = colors.surf1,
     )
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun RouteSheetHeaderLongTitlePreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Light) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NavBeamTheme.colors.surf1),
+        ) {
+            RouteSheetContent(
+                routeState = RouteState(
+                    stops = listOf(
+                        io.github.saltmango.navbeam.viewmodel.RouteStop(
+                            location = SharedLocation(
+                                name = "Palliparamba - Chekkikulam Road",
+                                lat = 11.96257,
+                                lng = 75.42483,
+                            ),
+                        ),
+                    ),
+                    distanceText = "12 km",
+                    durationText = "24m",
+                    etaText = "11:40",
+                ),
+                savedList = emptyList(),
+                recents = emptyList(),
+                savedRoutes = emptyList(),
+                prefetchProgress = PrefetchProgress(),
+                voiceMode = VoiceMode.TONE,
+                mapProviderMode = MapProviderMode.OSM,
+                sending = false,
+                onOpenQuickSettings = {},
+                onClearDestination = {},
+                onSelectRecent = {},
+                onLoadSavedRoute = { _, _ -> },
+                onDeleteSavedRoute = {},
+                onSelectSaved = {},
+                onEditSaved = {},
+                onSaveRouteOffline = {},
+                onVoiceModeChange = {},
+                onStartNavigation = {},
+                onToggleSaveDestination = {},
+            )
+        }
+    }
 }
