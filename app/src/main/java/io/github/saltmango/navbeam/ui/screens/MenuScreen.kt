@@ -342,7 +342,7 @@ fun MenuScreen(
                     icon = NavBeamIcons.Zap,
                     title = "Now playing & calls on dash",
                     sub = if (uiState.mediaAccessGranted) "Enabled · song info + caller shown while riding"
-                    else "Tap to allow notification access",
+                    else "Optional · show song info & caller on dash",
                     trailingContent = {
                         NavBeamChip(
                             label = if (uiState.mediaAccessGranted) "On" else "Enable",
@@ -350,7 +350,7 @@ fun MenuScreen(
                             dot = true,
                         )
                     },
-                    onClick = if (uiState.mediaAccessGranted) null else menuViewModel::openMediaAccessSettings,
+                    onClick = menuViewModel::requestNotificationAccessSettings,
                 )
                 NavBeamDivider(Modifier.padding(horizontal = 6.dp))
                 NavBeamRow(
@@ -570,5 +570,13 @@ fun MenuScreen(
 
     if (showAttributionDialog) {
         DataAttributionDialog(onDismiss = { showAttributionDialog = false })
+    }
+
+    if (uiState.showNotificationAccessDisclosure) {
+        NotificationAccessDisclosureDialog(
+            isGranted = uiState.mediaAccessGranted,
+            onConfirm = menuViewModel::confirmNotificationAccessSettings,
+            onDismiss = menuViewModel::dismissNotificationAccessDisclosure,
+        )
     }
 }

@@ -13,8 +13,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -338,5 +340,40 @@ class MenuViewModelTest {
         assertEquals("", vm.uiState.value.directionsApiKey)
         assertEquals("", vm.uiState.value.directionsApiKeyMasked)
         assertFalse(vm.uiState.value.hasRequiredMapsKey)
+    }
+
+    @Test
+    fun `notification access request shows disclosure before launching settings`() = runTest {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+        val events = mutableListOf<MenuEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events.add(it) }
+        }
+
+        assertFalse(vm.uiState.value.showNotificationAccessDisclosure)
+
+        vm.requestNotificationAccessSettings()
+        assertTrue(vm.uiState.value.showNotificationAccessDisclosure)
+        assertTrue(events.isEmpty())
+
+        vm.dismissNotificationAccessDisclosure()
+        assertFalse(vm.uiState.value.showNotificationAccessDisclosure)
+        assertTrue(events.isEmpty())
+
+        vm.requestNotificationAccessSettings()
+        assertTrue(vm.uiState.value.showNotificationAccessDisclosure)
+
+        vm.confirmNotificationAccessSettings()
+        assertFalse(vm.uiState.value.showNotificationAccessDisclosure)
+        assertEquals(1, events.size)
+        assertTrue(events.single() is MenuEvent.LaunchIntent)
+
+        job.cancel()
     }
 }

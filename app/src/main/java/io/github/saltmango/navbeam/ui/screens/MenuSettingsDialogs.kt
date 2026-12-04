@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -23,14 +24,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.saltmango.navbeam.nav.offline.OsmAttribution
 import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.BtnSize
+import io.github.saltmango.navbeam.ui.components.BtnVariant
+import io.github.saltmango.navbeam.ui.components.NavBeamButton
+import io.github.saltmango.navbeam.ui.components.NavBeamDivider
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
@@ -370,4 +379,190 @@ fun DataAttributionDialog(
         },
         containerColor = colors.surf1,
     )
+}
+
+/**
+ * Prominent in-app disclosure shown before redirecting the rider to Android's Notification Access
+ * settings for [io.github.saltmango.navbeam.media.NavBeamNotificationListener].
+ */
+@Composable
+fun NotificationAccessDisclosureDialog(
+    isGranted: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val dialogShape = RoundedCornerShape(24.dp)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .widthIn(max = 420.dp)
+                .shadow(
+                    elevation = 24.dp,
+                    shape = dialogShape,
+                    ambientColor = colors.shadow,
+                    spotColor = colors.shadow,
+                )
+                .clip(dialogShape)
+                .background(colors.surf1)
+                .border(1.dp, colors.line, dialogShape),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 16.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(colors.primaryTint)
+                        .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Bell,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Notification access",
+                        color = colors.textHi,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistFamily,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (isGranted) "Currently enabled" else "Optional dash media & call alerts",
+                        color = colors.textLo,
+                        fontSize = 12.sp,
+                        fontFamily = GeistFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(colors.surf2)
+                        .border(1.dp, colors.line, CircleShape)
+                        .clickable(onClick = onDismiss),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.X,
+                        contentDescription = "Close",
+                        tint = colors.textMid,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            NavBeamDivider()
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+            ) {
+                Text(
+                    text = "NavBeam requests Notification access solely to show media and call overlays on your connected dash while riding.",
+                    color = colors.textMid,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    fontFamily = GeistFamily,
+                )
+
+                DisclosureBullet(
+                    title = "Media playback",
+                    body = "Reads active track title, artist, album, and artwork from your music player to display now-playing info on the dash.",
+                )
+                DisclosureBullet(
+                    title = "Incoming & active calls",
+                    body = "Reads call notifications (caller name and answer/decline actions) so incoming calls can be shown on the dash.",
+                )
+                DisclosureBullet(
+                    title = "On-device only",
+                    body = "Messages, emails, and all other notifications are ignored. Nothing is stored to disk or sent off your device, and you can revoke access anytime in Android Settings.",
+                )
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
+            ) {
+                NavBeamButton(
+                    label = if (isGranted) "Open Settings" else "Continue to Settings",
+                    icon = NavBeamIcons.OpenInNew,
+                    variant = BtnVariant.Primary,
+                    size = BtnSize.Md,
+                    onClick = onConfirm,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                NavBeamButton(
+                    label = if (isGranted) "Close" else "Not now",
+                    variant = BtnVariant.Ghost,
+                    size = BtnSize.Sm,
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisclosureBullet(
+    title: String,
+    body: String,
+) {
+    val colors = NavBeamTheme.colors
+    Column(
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surf2.copy(alpha = 0.65f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = title,
+            color = colors.textHi,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GeistFamily,
+        )
+        Text(
+            text = body,
+            color = colors.textMid,
+            fontSize = 12.sp,
+            lineHeight = 17.5.sp,
+            fontFamily = GeistFamily,
+        )
+    }
 }

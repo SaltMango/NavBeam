@@ -40,6 +40,7 @@ data class MenuUiState(
     val routeLineWidth: Float = 8f,
     val voiceMode: VoiceMode = VoiceMode.TONE,
     val mediaAccessGranted: Boolean = false,
+    val showNotificationAccessDisclosure: Boolean = false,
     val diagSummary: DiagLogStore.DiagSummary = DiagLogStore.DiagSummary(0, 0, 0, 0L),
     val exportingDiag: Boolean = false,
     val appVersion: String = "0",
@@ -359,8 +360,22 @@ class MenuViewModel(
         setVoiceMode(next)
     }
 
-    fun openMediaAccessSettings() {
-        _events.tryEmit(MenuEvent.LaunchIntent(settings.mediaAccessSettingsIntent()))
+    fun requestNotificationAccessSettings() {
+        _uiState.update { it.copy(showNotificationAccessDisclosure = true) }
+    }
+
+    fun dismissNotificationAccessDisclosure() {
+        _uiState.update { it.copy(showNotificationAccessDisclosure = false) }
+    }
+
+    fun confirmNotificationAccessSettings() {
+        _uiState.update { it.copy(showNotificationAccessDisclosure = false) }
+        _events.tryEmit(
+            MenuEvent.LaunchIntent(
+                intent = settings.mediaAccessSettingsIntent(),
+                fallbackToast = "Unable to open Notification access settings",
+            )
+        )
     }
 
     fun reportDiagnosticsOnGitHub() {
