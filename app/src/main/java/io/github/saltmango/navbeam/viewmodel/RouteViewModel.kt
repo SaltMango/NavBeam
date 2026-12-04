@@ -18,10 +18,13 @@ import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageValidator
+import io.github.saltmango.navbeam.nav.routing.HttpGoogleMapsLinkResolver
+import io.github.saltmango.navbeam.nav.routing.LocationParser
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteJsonCodec
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import io.github.saltmango.navbeam.nav.routing.SharedLinkResolver
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.nav.routing.SharedLocationParser
 import kotlinx.coroutines.FlowPreview
@@ -74,6 +77,10 @@ sealed interface RoutePrefetchCommand {
     ) : RoutePrefetchCommand
 }
 
+sealed interface RouteEvent {
+    data class ShowToast(val message: String) : RouteEvent
+}
+
 @OptIn(FlowPreview::class)
 class RouteViewModel(
     private val repo: NavigationRepository,
@@ -88,6 +95,7 @@ class RouteViewModel(
     private val onEvent: (String, Array<Pair<String, Any?>>) -> Unit = { name, attrs ->
         AppLog.event(name, *attrs)
     },
+    private val linkResolver: SharedLinkResolver = HttpGoogleMapsLinkResolver(dispatchers.io),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -119,8 +127,13 @@ class RouteViewModel(
     private val _prefetchCommands = MutableSharedFlow<RoutePrefetchCommand>(extraBufferCapacity = 4)
     val prefetchCommands = _prefetchCommands.asSharedFlow()
 
+    private val _events = MutableSharedFlow<RouteEvent>(extraBufferCapacity = 4)
+    val events = _events.asSharedFlow()
+
     private var routeJob: Job? = null
     private var searchRefreshJob: Job? = null
+    private var shareResolveJob: Job? = null
+    private var shareGeocodeJob: Job? = null
     private var lastProviderSignature: String = currentProviderSignature()
 
     init {
@@ -229,20 +242,131 @@ class RouteViewModel(
         _activeStopIndex.value = null
     }
 
-    /** Extracts destination coordinates from shared Maps text or geo URI and starts routing. */
-    fun handleSharedText(text: String) {
-        val dest = SharedLocationParser.parseSharedText(text)
-        if (dest != null) {
-            _state.update {
-                RouteState(
-                    stops = listOf(RouteStop(location = dest)),
-                    pendingNavigate = true,
-                    downloadedZones = it.downloadedZones,
+    /**
+     * Extracts destination coordinates from shared Google Maps text, shortened `maps.app.goo.gl`
+     * links, `maps.google.com` URLs, or `geo:` URIs and opens the Route screen.
+     */
+    fun handleSharedText(text: String, subject: String? = null) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+
+        shareResolveJob?.cancel()
+        shareGeocodeJob?.cancel()
+
+        val directCoords = LocationParser.extractCoords(trimmed)
+        if (directCoords != null) {
+            applySharedDestination(
+                lat = directCoords.first,
+                lng = directCoords.second,
+                rawText = trimmed,
+                resolvedUrl = null,
+                subject = subject,
+            )
+            return
+        }
+
+        val shareUrl = SharedLocationParser.extractShareUrl(trimmed)
+        if (shareUrl == null || !HttpGoogleMapsLinkResolver.isExpandableMapsShortUrl(shareUrl)) {
+            AppLog.w(TAG, "Could not extract coordinates from shared text (len=${trimmed.length})")
+            _events.tryEmit(RouteEvent.ShowToast("Could not read location from the shared link."))
+            return
+        }
+
+        _state.update {
+            it.copy(
+                pendingNavigate = true,
+                routing = true,
+                routeError = null,
+            )
+        }
+        shareResolveJob = viewModelScope.launch {
+            val resolved = linkResolver.resolve(shareUrl)
+            val resolvedCoords = resolved?.let { LocationParser.extractCoords(it) }
+            if (resolvedCoords != null) {
+                applySharedDestination(
+                    lat = resolvedCoords.first,
+                    lng = resolvedCoords.second,
+                    rawText = trimmed,
+                    resolvedUrl = resolved,
+                    subject = subject,
                 )
+                return@launch
             }
-            computeRouteFromCurrentStops()
-        } else {
-            AppLog.w(TAG, "Could not extract coordinates from shared text (len=${text.length})")
+
+            val fallbackQuery = SharedLocationParser.extractLabel(
+                text = trimmed,
+                resolvedUrl = resolved,
+                subject = subject,
+            )
+            if (fallbackQuery != null) {
+                val searchRes = placesSearchService.searchPredictions(fallbackQuery)
+                if (searchRes is PlacesSearchResult.Success && searchRes.predictions.isNotEmpty()) {
+                    val top = searchRes.predictions.first()
+                    val fetched = placesSearchService.fetchPlaceLocation(top.placeId, top.primaryText)
+                    if (fetched != null) {
+                        _state.update {
+                            RouteState(
+                                stops = listOf(RouteStop(location = fetched)),
+                                pendingNavigate = true,
+                                downloadedZones = it.downloadedZones,
+                            )
+                        }
+                        computeRouteFromCurrentStops()
+                        return@launch
+                    }
+                }
+            }
+
+            _state.update { it.copy(routing = false) }
+            _events.tryEmit(
+                RouteEvent.ShowToast("Could not open shared Google Maps link. Check internet or share coordinates.")
+            )
+        }
+    }
+
+    private fun applySharedDestination(
+        lat: Double,
+        lng: Double,
+        rawText: String,
+        resolvedUrl: String?,
+        subject: String?,
+    ) {
+        val extractedLabel = SharedLocationParser.extractLabel(
+            text = rawText,
+            resolvedUrl = resolvedUrl,
+            subject = subject,
+        )
+        val initialName = extractedLabel ?: "Shared location"
+        val dest = SharedLocation(name = initialName, lat = lat, lng = lng)
+        _state.update {
+            RouteState(
+                stops = listOf(RouteStop(location = dest)),
+                pendingNavigate = true,
+                downloadedZones = it.downloadedZones,
+            )
+        }
+        computeRouteFromCurrentStops()
+
+        if (extractedLabel == null) {
+            shareGeocodeJob = viewModelScope.launch {
+                val geocoded = placesSearchService.reverseGeocode(lat, lng)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@launch
+                _state.update { current ->
+                    val updatedStops = current.stops.mapIndexed { idx, stop ->
+                        if (idx == current.stops.lastIndex &&
+                            stop.location?.lat == lat &&
+                            stop.location.lng == lng &&
+                            stop.location.name == "Shared location"
+                        ) {
+                            stop.copy(location = stop.location.copy(name = geocoded))
+                        } else {
+                            stop
+                        }
+                    }
+                    current.copy(stops = updatedStops)
+                }
+            }
         }
     }
 

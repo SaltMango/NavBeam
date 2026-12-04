@@ -2,8 +2,10 @@ package io.github.saltmango.navbeam.nav.routing
 
 import io.github.saltmango.navbeam.core.GeoPoint
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteJsonCodecAndLocationParserTest {
@@ -97,9 +99,57 @@ class RouteJsonCodecAndLocationParserTest {
             -33.8688 to 151.2093,
             LocationParser.extractCoords("geo:-33.8688,151.2093?q=Sydney"),
         )
+        assertEquals(
+            11.88897 to 75.36100,
+            LocationParser.extractCoords("https://www.google.com/maps/search/?api=1&query=11.88897%2C75.36100"),
+        )
+        assertEquals(
+            11.9812 to 75.3823,
+            LocationParser.extractCoords("https://www.google.com/maps/place/Club+46/data=%213m1%214b1%218m2%213d11.9812%214d75.3823"),
+        )
+        assertEquals(
+            12.2958 to 76.6394,
+            LocationParser.extractCoords("google.navigation:q=12.2958,76.6394"),
+        )
         assertNull(LocationParser.extractCoords("@91.5000,77.5946"))
 
         val pad = "a".repeat(LocationParser.MAX_INPUT_CHARS + 50)
         assertNull(LocationParser.extractCoords("$pad@12.9716,77.5946"))
+    }
+
+    @Test
+    fun sharedLocationParser_extractsShareUrlAndMeaningfulLabels() {
+        val shareText = "Club 46 Pitstop\nhttps://maps.app.goo.gl/AbCdEf123456"
+        assertEquals("https://maps.app.goo.gl/AbCdEf123456", SharedLocationParser.extractShareUrl(shareText))
+        assertEquals("Club 46 Pitstop", SharedLocationParser.extractLabel(shareText))
+
+        assertEquals(
+            "Cafe Spot",
+            SharedLocationParser.extractLabel("geo:11.88,75.36?q=11.88,75.36(Cafe+Spot)"),
+        )
+        assertEquals(
+            "Thalassery Fort",
+            SharedLocationParser.extractLabel(
+                text = "https://maps.app.goo.gl/xyz",
+                resolvedUrl = "https://www.google.com/maps/place/Thalassery+Fort/@11.7480,75.4890,17z",
+            ),
+        )
+        assertNull(SharedLocationParser.extractLabel("Dropped pin\nhttps://maps.app.goo.gl/xyz"))
+        assertNull(SharedLocationParser.extractLabel("11.88897, 75.36100\nhttps://maps.app.goo.gl/xyz"))
+    }
+
+    @Test
+    fun linkResolver_allowlistsGoogleMapsShortUrlsAndTargetsOnly() {
+        assertTrue(HttpGoogleMapsLinkResolver.isExpandableMapsShortUrl("https://maps.app.goo.gl/AbCdEf"))
+        assertTrue(HttpGoogleMapsLinkResolver.isExpandableMapsShortUrl("https://goo.gl/maps/AbCdEf"))
+        assertTrue(HttpGoogleMapsLinkResolver.isExpandableMapsShortUrl("https://g.co/maps/AbCdEf"))
+        assertFalse(HttpGoogleMapsLinkResolver.isExpandableMapsShortUrl("https://goo.gl/other"))
+        assertFalse(HttpGoogleMapsLinkResolver.isExpandableMapsShortUrl("https://evil.example/maps"))
+        assertFalse(HttpGoogleMapsLinkResolver.isExpandableMapsShortUrl("file:///etc/passwd"))
+
+        assertTrue(HttpGoogleMapsLinkResolver.isAllowedHost("maps.google.co.in"))
+        assertTrue(HttpGoogleMapsLinkResolver.isAllowedHost("www.google.com"))
+        assertFalse(HttpGoogleMapsLinkResolver.isAllowedHost("www.google.evil.com"))
+        assertFalse(HttpGoogleMapsLinkResolver.isAllowedHost("maps.google.evil.com"))
     }
 }

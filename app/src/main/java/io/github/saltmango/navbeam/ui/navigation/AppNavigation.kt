@@ -63,6 +63,7 @@ import io.github.saltmango.navbeam.viewmodel.NavBeamViewModelFactory
 import io.github.saltmango.navbeam.viewmodel.OfflineZonesViewModel
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
 import io.github.saltmango.navbeam.viewmodel.RidesViewModel
+import io.github.saltmango.navbeam.viewmodel.RouteEvent
 import io.github.saltmango.navbeam.viewmodel.RoutePrefetchCommand
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 
@@ -125,6 +126,16 @@ fun AppNavigation(
             when (event) {
                 is AppEvent.ShowToast -> {
                     Toast.makeText(ctx, event.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(routeViewModel) {
+        routeViewModel.events.collect { event ->
+            when (event) {
+                is RouteEvent.ShowToast -> {
+                    Toast.makeText(ctx, event.message, Toast.LENGTH_LONG).show()
                 }
             }
         }

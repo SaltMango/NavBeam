@@ -51,9 +51,10 @@ class MainActivity : ComponentActivity() {
                     ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
                 if (streamUri != null) {
                     appViewModel.importProfileFromUri(streamUri)
-                } else if (intent.type == "text/plain") {
+                } else if (intent.type?.startsWith("text/") == true || intent.hasExtra(Intent.EXTRA_TEXT)) {
                     val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
-                    routeViewModel.handleSharedText(text)
+                    val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                    routeViewModel.handleSharedText(text, subject)
                 }
             }
             Intent.ACTION_VIEW -> {

@@ -23,6 +23,7 @@ import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouteRouter
+import io.github.saltmango.navbeam.nav.routing.SharedLinkResolver
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -168,6 +169,7 @@ class RouteViewModelTest {
         offlineZoneStore: OfflineZoneStore? = null,
         activeMapModeProvider: () -> MapProviderMode = { MapProviderMode.DIRECTIONS },
         activeApiKeyProvider: (MapProviderMode) -> String = { "test-key" },
+        linkResolver: SharedLinkResolver = SharedLinkResolver { null },
     ): RouteViewModel {
         val dispatchers = testDispatchers(mainRule.dispatcher)
         var sidCounter = 0
@@ -200,12 +202,14 @@ class RouteViewModelTest {
             activeMapModeProvider = activeMapModeProvider,
             activeApiKeyProvider = activeApiKeyProvider,
             onEvent = { _, _ -> },
+            linkResolver = linkResolver,
         )
     }
 
     @Test
     fun handleSharedText_setsPendingNavigateAndComputesRoute() = runTest(mainRule.dispatcher) {
-        val vm = createVm()
+        val places = FakePlacesSearchService().apply { geocodedName = null }
+        val vm = createVm(placesService = places)
         vm.handleSharedText("https://maps.google.com/?q=13.0100,77.6200")
         advanceUntilIdle()
 
@@ -216,6 +220,57 @@ class RouteViewModelTest {
         assertEquals("35 km", state.distanceText)
         assertEquals("1h 0m", state.durationText)
         assertEquals(600.0, state.trafficDelaySeconds, 0.01)
+    }
+
+    @Test
+    fun handleSharedText_shortGoogleMapsUrlExpandsAndUsesSharedLabel() = runTest(mainRule.dispatcher) {
+        val vm = createVm(
+            linkResolver = SharedLinkResolver { url ->
+                assertEquals("https://maps.app.goo.gl/AbCdEf123", url)
+                "https://www.google.com/maps/place/Club+46+Pitstop/@11.9800,75.3800,17z/data=!3m1!4b1!8m2!3d11.9812!4d75.3823"
+            },
+        )
+        vm.handleSharedText("Club 46 Pitstop\nhttps://maps.app.goo.gl/AbCdEf123")
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertTrue(state.pendingNavigate)
+        assertNotNull(state.route)
+        assertEquals("Club 46 Pitstop", state.destination?.name)
+        assertEquals(11.9812, state.destination!!.lat, 1e-4)
+        assertEquals(75.3823, state.destination!!.lng, 1e-4)
+    }
+
+    @Test
+    fun handleSharedText_directCoordsReverseGeocodesWhenNoTitleProvided() = runTest(mainRule.dispatcher) {
+        val places = FakePlacesSearchService().apply { geocodedName = "Pannenpara Road" }
+        val vm = createVm(placesService = places)
+        vm.handleSharedText("https://maps.google.com/?q=11.88897,75.36100")
+        advanceUntilIdle()
+
+        assertEquals("Pannenpara Road", vm.state.value.destination?.name)
+    }
+
+    @Test
+    fun handleSharedText_unresolvableShortUrlEmitsToastAndStopsRouting() = runTest(mainRule.dispatcher) {
+        val places = FakePlacesSearchService().apply {
+            nextResult = PlacesSearchResult.Error("Offline")
+        }
+        val vm = createVm(
+            placesService = places,
+            linkResolver = SharedLinkResolver { null },
+        )
+        val events = mutableListOf<RouteEvent>()
+        val collectJob = launch { vm.events.collect { events.add(it) } }
+        testScheduler.runCurrent()
+
+        vm.handleSharedText("https://maps.app.goo.gl/OfflineLink")
+        advanceUntilIdle()
+        collectJob.cancel()
+
+        assertFalse(vm.state.value.routing)
+        assertNull(vm.state.value.destination)
+        assertTrue(events.any { it is RouteEvent.ShowToast })
     }
 
     @Test
