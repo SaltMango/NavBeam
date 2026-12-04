@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -35,15 +39,17 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.nav.data.PlacePrediction
+import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.NavBeamCard
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
-import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
+import io.github.saltmango.navbeam.ui.theme.MapRoute
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.RouteStop
 import io.github.saltmango.navbeam.viewmodel.ThemeMode
@@ -64,6 +70,7 @@ fun RouteSearchOverlay(
     onMoveStop: (Int, Int) -> Unit,
     onFinalizeStopOrder: () -> Unit,
     modifier: Modifier = Modifier,
+    onClearRoute: () -> Unit = { onRemoveStop(0) },
 ) {
     val colors = NavBeamTheme.colors
     val focusManager = LocalFocusManager.current
@@ -73,32 +80,43 @@ fun RouteSearchOverlay(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     ) {
         if (stops.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = CircleShape,
+                        ambientColor = colors.shadow,
+                        spotColor = colors.shadow,
+                    )
                     .clip(CircleShape)
-                    .background(colors.bg1)
-                    .border(1.dp, colors.line3, CircleShape)
-                    .padding(horizontal = 12.dp),
+                    .background(colors.surf1)
+                    .border(1.dp, colors.line, CircleShape)
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Outlined.Search, null, tint = colors.textLo, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = colors.textMid,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
 
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
                                 text = "Search for a place...",
                                 color = colors.textLo,
-                                fontSize = 14.sp,
+                                fontSize = 16.sp,
                                 fontFamily = GeistFamily,
                             )
                         }
@@ -107,7 +125,7 @@ fun RouteSearchOverlay(
                             onValueChange = onSearchQueryChange,
                             textStyle = TextStyle(
                                 color = colors.textHi,
-                                fontSize = 14.sp,
+                                fontSize = 16.sp,
                                 fontFamily = GeistFamily,
                             ),
                             cursorBrush = SolidColor(colors.primary),
@@ -130,7 +148,7 @@ fun RouteSearchOverlay(
                             contentDescription = "Clear search",
                             tint = colors.textLo,
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(20.dp)
                                 .clickable {
                                     onClearSearch()
                                     focusManager.clearFocus()
@@ -138,141 +156,265 @@ fun RouteSearchOverlay(
                                 },
                         )
                     }
-                    }
                 }
-            } else {
+            }
+        } else {
             var draggedIndex by remember { mutableStateOf<Int?>(null) }
             var dragOffset by remember { mutableStateOf(0f) }
+            val originColor = if (colors.isDark) colors.primary else MapRoute
+            val cardShape = RoundedCornerShape(20.dp)
 
-            NavBeamCard(
-                modifier = Modifier.fillMaxWidth(),
-                padding = 8.dp,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = cardShape,
+                        ambientColor = colors.shadow,
+                        spotColor = colors.shadow,
+                    )
+                    .clip(cardShape)
+                    .background(colors.surf1)
+                    .border(1.dp, colors.line, cardShape)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    stops.forEachIndexed { index, stop ->
-                        val isDragging = draggedIndex == index
-                        val itemOffset = if (isDragging) dragOffset else 0f
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.width(28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp)
-                                .offset(y = with(LocalDensity.current) { itemOffset.toDp() })
-                                .background(if (isDragging) colors.surf2 else Color.Transparent),
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(originColor.copy(alpha = 0.20f)),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(if (index == 0) colors.primary else colors.alert),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = ('A' + index).toString(),
-                                    color = colors.onPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = GeistMonoFamily,
+                                    .background(originColor),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "Your location",
+                        color = originColor,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = GeistFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                onClearRoute()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = NavBeamIcons.X,
+                            contentDescription = "Clear destination",
+                            tint = colors.textLo,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                stops.forEachIndexed { index, stop ->
+                    val isDragging = draggedIndex == index
+                    val itemOffset = if (isDragging) dragOffset else 0f
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(12.dp),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.5.dp),
+                            modifier = Modifier.width(28.dp),
+                        ) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(2.5.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.textLo.copy(alpha = 0.55f)),
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        NavBeamDivider(modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(44.dp))
+                    }
 
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .offset(y = with(LocalDensity.current) { itemOffset.toDp() })
+                            .background(if (isDragging) colors.surf2 else Color.Transparent),
+                    ) {
+                        Box(
+                            modifier = Modifier.width(28.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (index == stops.lastIndex) {
+                                Icon(
+                                    imageVector = NavBeamIcons.LocationPin,
+                                    contentDescription = null,
+                                    tint = colors.alert,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.surf1)
+                                        .border(2.5.dp, colors.textMid, CircleShape),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable {
+                                    onSelectStop(index)
+                                    onSearchQueryChange(stop.location?.name ?: "")
+                                },
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (activeStopIndex == index) {
+                                val focusRequester = remember { FocusRequester() }
+                                LaunchedEffect(activeStopIndex) {
+                                    if (activeStopIndex == index) {
+                                        runCatching { focusRequester.requestFocus() }
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = if (index == stops.lastIndex) "Choose destination..." else "Choose stop...",
+                                                color = colors.textLo,
+                                                fontSize = 15.sp,
+                                                fontFamily = GeistFamily,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = onSearchQueryChange,
+                                            textStyle = TextStyle(
+                                                color = colors.textHi,
+                                                fontSize = 15.sp,
+                                                fontFamily = GeistFamily,
+                                            ),
+                                            cursorBrush = SolidColor(colors.primary),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                    onSelectStop(null)
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(focusRequester),
+                                        )
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = NavBeamIcons.X,
+                                            contentDescription = "Clear search",
+                                            tint = colors.textLo,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable(onClick = onClearSearch),
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = stop.location?.name
+                                        ?: if (index == stops.lastIndex) "Choose destination..." else "Choose stop...",
+                                    color = if (stop.location != null) colors.textHi else colors.textLo,
+                                    fontSize = 15.sp,
+                                    fontFamily = GeistFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+
+                        if (stops.size == 1) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(
-                                        1.dp,
-                                        if (activeStopIndex == index) colors.primary else colors.line3,
-                                        RoundedCornerShape(8.dp),
-                                    )
-                                    .background(colors.surf1)
-                                    .clickable {
-                                        onSelectStop(index)
-                                        onSearchQueryChange(stop.location?.name ?: "")
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.CenterStart,
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onAddStop),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                if (activeStopIndex == index) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            if (searchQuery.isEmpty()) {
-                                                Text(
-                                                    text = "Type location...",
-                                                    color = colors.textLo,
-                                                    fontSize = 13.5.sp,
-                                                    fontFamily = GeistFamily,
-                                                )
-                                            }
-                                            BasicTextField(
-                                                value = searchQuery,
-                                                onValueChange = onSearchQueryChange,
-                                                textStyle = TextStyle(
-                                                    color = colors.textHi,
-                                                    fontSize = 13.5.sp,
-                                                    fontFamily = GeistFamily,
-                                                ),
-                                                cursorBrush = SolidColor(colors.primary),
-                                                singleLine = true,
-                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                                keyboardActions = KeyboardActions(
-                                                    onSearch = {
-                                                        focusManager.clearFocus()
-                                                        keyboardController?.hide()
-                                                        onSelectStop(null)
-                                                    }
-                                                ),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
-                                        if (searchQuery.isNotEmpty()) {
-                                            Icon(
-                                                imageVector = NavBeamIcons.X,
-                                                contentDescription = "Clear search",
-                                                tint = colors.textLo,
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clickable(onClick = onClearSearch),
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Text(
-                                        text = stop.location?.name ?: "Choose stop...",
-                                        color = if (stop.location != null) colors.textHi else colors.textLo,
-                                        fontSize = 13.5.sp,
-                                        fontFamily = GeistFamily,
-                                        maxLines = 1,
-                                        modifier = Modifier.fillMaxWidth(),
+                                Icon(
+                                    imageVector = NavBeamIcons.Plus,
+                                    contentDescription = "Add stop",
+                                    tint = colors.textMid,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveStop(index) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = NavBeamIcons.X,
+                                        contentDescription = "Delete stop",
+                                        tint = colors.textLo,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
-                            }
 
-                            Spacer(Modifier.width(8.dp))
-
-                            Icon(
-                                imageVector = NavBeamIcons.X,
-                                contentDescription = "Delete stop",
-                                tint = colors.textLo,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clickable { onRemoveStop(index) },
-                            )
-                            Spacer(Modifier.width(8.dp))
-
-                            if (stops.size > 1) {
                                 val currentIndex = rememberUpdatedState(index)
-                                Icon(
-                                    imageVector = Icons.Outlined.Menu,
-                                    contentDescription = "Drag to reorder",
-                                    tint = colors.textLo,
+                                Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(30.dp)
                                         .pointerInput(stop.id) {
                                             detectDragGestures(
                                                 onDragStart = {
@@ -284,7 +426,7 @@ fun RouteSearchOverlay(
                                                     dragOffset += dragAmount.y
 
                                                     val idx = currentIndex.value
-                                                    val threshold = 58.dp.toPx()
+                                                    val threshold = 56.dp.toPx()
                                                     val targetIndex = when {
                                                         dragOffset > threshold -> idx + 1
                                                         dragOffset < -threshold -> idx - 1
@@ -308,33 +450,33 @@ fun RouteSearchOverlay(
                                                 },
                                             )
                                         },
-                                )
-                            }
-                        }
-                    }
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Menu,
+                                        contentDescription = "Drag to reorder",
+                                        tint = colors.textLo,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
 
-                    if (stops.size < 5) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onAddStop)
-                                .padding(vertical = 4.dp, horizontal = 4.dp),
-                        ) {
-                            Icon(
-                                imageVector = NavBeamIcons.Plus,
-                                contentDescription = "Add stop",
-                                tint = colors.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Add stop",
-                                color = colors.primary,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = GeistFamily,
-                            )
+                                if (index == stops.lastIndex && stops.size < 5) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onAddStop),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = NavBeamIcons.Plus,
+                                            contentDescription = "Add stop",
+                                            tint = colors.textMid,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -414,7 +556,39 @@ fun RouteSearchOverlay(
 @Composable
 private fun RouteSearchOverlayLightPreview() {
     NavBeamTheme(mode = ThemeMode.Light) {
-        Box(modifier = Modifier.background(NavBeamTheme.colors.surf1)) {
+        Box(modifier = Modifier.background(NavBeamTheme.colors.surf2)) {
+            RouteSearchOverlay(
+                stops = listOf(
+                    RouteStop(
+                        location = SharedLocation(
+                            name = "Club 46 Pitstop",
+                            lat = 11.98,
+                            lng = 75.38,
+                        )
+                    )
+                ),
+                activeStopIndex = null,
+                searchQuery = "",
+                predictions = emptyList(),
+                searchError = null,
+                onSearchQueryChange = {},
+                onClearSearch = {},
+                onSelectPrediction = {},
+                onSelectStop = {},
+                onAddStop = {},
+                onRemoveStop = {},
+                onMoveStop = { _, _ -> },
+                onFinalizeStopOrder = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun RouteSearchBarEmptyLightPreview() {
+    NavBeamTheme(mode = ThemeMode.Light) {
+        Box(modifier = Modifier.background(NavBeamTheme.colors.surf2)) {
             RouteSearchOverlay(
                 stops = emptyList(),
                 activeStopIndex = null,
@@ -438,9 +612,17 @@ private fun RouteSearchOverlayLightPreview() {
 @Composable
 private fun RouteSearchOverlayDarkPreview() {
     NavBeamTheme(mode = ThemeMode.Dark) {
-        Box(modifier = Modifier.background(NavBeamTheme.colors.surf1)) {
+        Box(modifier = Modifier.background(NavBeamTheme.colors.bg0)) {
             RouteSearchOverlay(
-                stops = emptyList(),
+                stops = listOf(
+                    RouteStop(
+                        location = SharedLocation(
+                            name = "Club 46 Pitstop",
+                            lat = 11.98,
+                            lng = 75.38,
+                        )
+                    )
+                ),
                 activeStopIndex = null,
                 searchQuery = "",
                 predictions = emptyList(),

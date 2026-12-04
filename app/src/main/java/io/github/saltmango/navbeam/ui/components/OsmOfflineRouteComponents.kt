@@ -36,7 +36,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.dash.render.Mercator
 import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.offline.OsmAttribution
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
@@ -689,6 +690,8 @@ fun OsmOfflineMapPanel(
     onMapClick: ((Double, Double) -> Unit)? = null,
     onOpenOfflineZones: (IndiaZone?) -> Unit = {},
     bottomOverlayOffsetPx: () -> Int = { 0 },
+    topOverlayOverlapPx: Int = 0,
+    settledBottomOverlapPx: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val colors = NavBeamTheme.colors
@@ -839,51 +842,108 @@ fun OsmOfflineMapPanel(
                 }
             }
 
-            LaunchedEffect(mapView, routePoints, dest, hasLocationPermission, loadedBounds) {
-                mapView.post {
-                    when {
-                        routePoints.size >= 2 -> {
-                            val minLat = routePoints.minOf { it.lat }
-                            val maxLat = routePoints.maxOf { it.lat }
-                            val minLon = routePoints.minOf { it.lng }
-                            val maxLon = routePoints.maxOf { it.lng }
-                            val box = BoundingBox(
-                                minLat - 1e-4,
-                                minLon - 1e-4,
-                                maxLat + 1e-4,
-                                maxLon + 1e-4,
-                            )
-                            val dim = Dimension(
-                                (mapView.width * 0.78).toInt().coerceAtLeast(256),
-                                (mapView.height * 0.52).toInt().coerceAtLeast(256),
-                            )
-                            val zoom = LatLongUtils.zoomForBounds(
-                                dim,
-                                box,
-                                mapView.model.displayModel.tileSize,
-                            ).toInt().coerceIn(5, 17).toByte()
-                            mapView.model.mapViewPosition.setMapPosition(MapPosition(box.centerPoint, zoom))
-                        }
-                        dest != null -> {
-                            mapView.model.mapViewPosition.setMapPosition(
-                                MapPosition(LatLong(dest.first, dest.second), 13.toByte()),
-                            )
-                        }
-                        hasLocationPermission && onRequestCurrentLocation != null -> {
-                            onRequestCurrentLocation { lat, lng ->
-                                mapView.post {
-                                    mapView.model.mapViewPosition.setMapPosition(
-                                        MapPosition(LatLong(lat, lng), 14.toByte()),
-                                    )
-                                }
+            fun applyViewportPosition() {
+                if (mapView.width <= 0 || mapView.height <= 0) return
+                val tileSize = mapView.model.displayModel.tileSize
+                val marginPx = (24 * density).toInt()
+                val safeTop = topOverlayOverlapPx.coerceIn(0, mapView.height)
+                val safeBottom = settledBottomOverlapPx.coerceIn(0, (mapView.height - safeTop).coerceAtLeast(0))
+                val visibleWidth = (mapView.width - marginPx * 2).coerceAtLeast(160)
+                val visibleHeight = (mapView.height - safeTop - safeBottom - marginPx * 2).coerceAtLeast(120)
+
+                when {
+                    routePoints.size >= 2 -> {
+                        val minLat = routePoints.minOf { it.lat }
+                        val maxLat = routePoints.maxOf { it.lat }
+                        val minLon = routePoints.minOf { it.lng }
+                        val maxLon = routePoints.maxOf { it.lng }
+                        val box = BoundingBox(
+                            minLat - 1e-4,
+                            minLon - 1e-4,
+                            maxLat + 1e-4,
+                            maxLon + 1e-4,
+                        )
+                        val dim = Dimension(visibleWidth, visibleHeight)
+                        val zoom = LatLongUtils.zoomForBounds(
+                            dim,
+                            box,
+                            tileSize,
+                        ).toInt().coerceIn(5, 17).toByte()
+                        val center = shiftedCenterForViewport(
+                            lat = box.centerPoint.latitude,
+                            lng = box.centerPoint.longitude,
+                            zoom = zoom,
+                            viewHeightPx = mapView.height,
+                            tileSizePx = tileSize,
+                            topOverlapPx = safeTop,
+                            bottomOverlapPx = safeBottom,
+                        )
+                        mapView.model.mapViewPosition.setMapPosition(MapPosition(center, zoom))
+                    }
+                    dest != null -> {
+                        val zoom = 13.toByte()
+                        val center = shiftedCenterForViewport(
+                            lat = dest.first,
+                            lng = dest.second,
+                            zoom = zoom,
+                            viewHeightPx = mapView.height,
+                            tileSizePx = tileSize,
+                            topOverlapPx = safeTop,
+                            bottomOverlapPx = safeBottom,
+                        )
+                        mapView.model.mapViewPosition.setMapPosition(MapPosition(center, zoom))
+                    }
+                    hasLocationPermission && onRequestCurrentLocation != null -> {
+                        onRequestCurrentLocation { lat, lng ->
+                            mapView.post {
+                                if (mapView.width <= 0 || mapView.height <= 0) return@post
+                                val zoom = 14.toByte()
+                                val center = shiftedCenterForViewport(
+                                    lat = lat,
+                                    lng = lng,
+                                    zoom = zoom,
+                                    viewHeightPx = mapView.height,
+                                    tileSizePx = mapView.model.displayModel.tileSize,
+                                    topOverlapPx = topOverlayOverlapPx,
+                                    bottomOverlapPx = settledBottomOverlapPx,
+                                )
+                                mapView.model.mapViewPosition.setMapPosition(MapPosition(center, zoom))
                             }
                         }
-                        else -> {
-                            val center = loadedBounds?.centerPoint ?: LatLong(20.5937, 78.9629)
-                            val zoom = if (loadedBounds != null) 7.toByte() else 5.toByte()
-                            mapView.model.mapViewPosition.setMapPosition(MapPosition(center, zoom))
+                    }
+                    else -> {
+                        val center = loadedBounds?.centerPoint ?: LatLong(20.5937, 78.9629)
+                        val zoom = if (loadedBounds != null) 7.toByte() else 5.toByte()
+                        mapView.model.mapViewPosition.setMapPosition(MapPosition(center, zoom))
+                    }
+                }
+            }
+
+            DisposableEffect(
+                mapView,
+                routePoints,
+                dest,
+                hasLocationPermission,
+                loadedBounds,
+                topOverlayOverlapPx,
+                settledBottomOverlapPx,
+            ) {
+                var layoutListener: android.view.View.OnLayoutChangeListener? = null
+                if (mapView.width > 0 && mapView.height > 0) {
+                    mapView.post { applyViewportPosition() }
+                } else {
+                    val listener = android.view.View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                        if (v.width > 0 && v.height > 0) {
+                            layoutListener?.let { mapView.removeOnLayoutChangeListener(it) }
+                            layoutListener = null
+                            mapView.post { applyViewportPosition() }
                         }
                     }
+                    layoutListener = listener
+                    mapView.addOnLayoutChangeListener(listener)
+                }
+                onDispose {
+                    layoutListener?.let { mapView.removeOnLayoutChangeListener(it) }
                 }
             }
 
@@ -935,9 +995,18 @@ fun OsmOfflineMapPanel(
                     onClick = {
                         onRequestCurrentLocation { lat, lng ->
                             mapView.post {
-                                mapView.model.mapViewPosition.setMapPosition(
-                                    MapPosition(LatLong(lat, lng), 15.toByte()),
+                                if (mapView.width <= 0 || mapView.height <= 0) return@post
+                                val zoom = 15.toByte()
+                                val center = shiftedCenterForViewport(
+                                    lat = lat,
+                                    lng = lng,
+                                    zoom = zoom,
+                                    viewHeightPx = mapView.height,
+                                    tileSizePx = mapView.model.displayModel.tileSize,
+                                    topOverlapPx = topOverlayOverlapPx,
+                                    bottomOverlapPx = settledBottomOverlapPx,
                                 )
+                                mapView.model.mapViewPosition.setMapPosition(MapPosition(center, zoom))
                             }
                         }
                     },
@@ -945,7 +1014,12 @@ fun OsmOfflineMapPanel(
                         .align(Alignment.BottomEnd)
                         .offset { IntOffset(0, -bottomOverlayOffsetPx()) }
                         .padding(bottom = 12.dp, end = 16.dp)
-                        .background(colors.bg1.copy(alpha = 0.88f), NavBeamTheme.shapes.iconButton),
+                        .shadow(
+                            elevation = 4.dp,
+                            shape = NavBeamTheme.shapes.iconButton,
+                            ambientColor = colors.shadow,
+                            spotColor = colors.shadow,
+                        ),
                 )
             }
         } else {
@@ -1078,4 +1152,26 @@ private fun osmLetterPinBitmap(letter: String, isFirst: Boolean): Bitmap {
     canvas.drawText(letter, xPos, yPos, paint)
 
     return bmp
+}
+
+internal fun shiftedCenterForViewport(
+    lat: Double,
+    lng: Double,
+    zoom: Byte,
+    viewHeightPx: Int,
+    tileSizePx: Int,
+    topOverlapPx: Int,
+    bottomOverlapPx: Int,
+): LatLong {
+    if (viewHeightPx <= 0 || tileSizePx <= 0) return LatLong(lat, lng)
+    val clampedTop = topOverlapPx.coerceIn(0, viewHeightPx)
+    val clampedBottom = bottomOverlapPx.coerceIn(0, (viewHeightPx - clampedTop).coerceAtLeast(0))
+    val visibleCenterY = clampedTop + (viewHeightPx - clampedTop - clampedBottom) / 2.0
+    val screenCenterY = viewHeightPx / 2.0
+    val deltaYPx = screenCenterY - visibleCenterY
+    val z = zoom.toInt().coerceIn(0, 22)
+    val maxTiles = (1 shl z).toDouble()
+    val targetTileY = (Mercator.latToTileY(lat, z) + deltaYPx / tileSizePx.toDouble())
+        .coerceIn(0.0, maxTiles)
+    return LatLong(Mercator.tileYToLat(targetTileY, z), lng)
 }

@@ -256,8 +256,8 @@ fun NavBeamIconButton(
 ) {
     val colors = NavBeamTheme.colors
     val shape = NavBeamTheme.shapes.iconButton
-    val bg = if (active) colors.primaryTint else colors.surf2
-    val bd = if (active) colors.primaryTint2 else colors.line2
+    val bg = if (active) colors.primaryTint else colors.surf1
+    val bd = if (active) colors.primaryTint2 else colors.line
     val iconTint = tint ?: if (active) colors.primary else colors.textMid
 
     Box(

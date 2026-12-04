@@ -50,6 +50,7 @@ import io.github.saltmango.navbeam.viewmodel.MenuEvent
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -219,6 +220,8 @@ fun RouteScreen(
     val sheetPeekHeight = 100.dp
     val peekHeightPx = with(density) { sheetPeekHeight.roundToPx() }
     var scaffoldHeightPx by remember { mutableIntStateOf(0) }
+    var topOverlayHeightPx by remember { mutableIntStateOf(0) }
+    var settledBottomOverlapPx by remember { mutableIntStateOf(peekHeightPx) }
     val sheetBottomOverlapPx: () -> Int = {
         val offset = runCatching { scaffoldState.bottomSheetState.requireOffset() }.getOrNull()
         if (offset != null && offset.isFinite() && scaffoldHeightPx > 0) {
@@ -228,6 +231,23 @@ fun RouteScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            val state = scaffoldState.bottomSheetState
+            if (state.currentValue == state.targetValue && scaffoldHeightPx > 0) {
+                sheetBottomOverlapPx()
+            } else {
+                null
+            }
+        }
+            .distinctUntilChanged()
+            .collect { settled ->
+                if (settled != null) {
+                    settledBottomOverlapPx = settled
+                }
+            }
+    }
+
     Box(Modifier.fillMaxSize()) {
         BottomSheetScaffold(
             modifier = Modifier
@@ -235,9 +255,9 @@ fun RouteScreen(
                 .onSizeChanged { scaffoldHeightPx = it.height },
             scaffoldState = scaffoldState,
             sheetPeekHeight = sheetPeekHeight,
-            sheetContainerColor = colors.bg1,
+            sheetContainerColor = colors.surf1,
             sheetTonalElevation = 0.dp,
-            sheetShadowElevation = 0.dp,
+            sheetShadowElevation = 12.dp,
             sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
             sheetDragHandle = {
                 Box(
@@ -313,6 +333,12 @@ fun RouteScreen(
             ) {
                 val isRedirecting = dashUi.stage == ConnStage.STREAMING && routeState.destination != null
                 val showGoogleMap = menuUi.mapProviderMode.requiresGoogleKey && menuUi.hasRequiredMapsKey
+                val mapViewportPadding = with(density) {
+                    PaddingValues(
+                        top = topOverlayHeightPx.toDp(),
+                        bottom = settledBottomOverlapPx.toDp(),
+                    )
+                }
                 if (showGoogleMap && !sent && !isRedirecting) {
                     key(menuUi.mapProviderMode, activeApiKey) {
                         NavBeamMap(
@@ -330,6 +356,7 @@ fun RouteScreen(
                                 routeViewModel.selectLocationFromMap(latLng.latitude, latLng.longitude)
                             },
                             bottomOverlayOffsetPx = sheetBottomOverlapPx,
+                            viewportPadding = mapViewportPadding,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -363,6 +390,8 @@ fun RouteScreen(
                             },
                             onOpenOfflineZones = onOpenOfflineZones,
                             bottomOverlayOffsetPx = sheetBottomOverlapPx,
+                            topOverlayOverlapPx = topOverlayHeightPx,
+                            settledBottomOverlapPx = settledBottomOverlapPx,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -426,7 +455,13 @@ fun RouteScreen(
                     onRemoveStop = routeViewModel::removeStop,
                     onMoveStop = routeViewModel::moveStop,
                     onFinalizeStopOrder = routeViewModel::finalizeStopOrder,
-                    modifier = Modifier.align(Alignment.TopStart),
+                    onClearRoute = {
+                        routeViewModel.clear()
+                        routeViewModel.clearSearch()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .onSizeChanged { topOverlayHeightPx = it.height },
                 )
             }
         }

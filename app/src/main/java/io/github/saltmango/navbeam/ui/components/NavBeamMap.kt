@@ -5,15 +5,17 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -49,6 +51,7 @@ fun NavBeamMap(
     onRequestCurrentLocation: ((onLocated: (Double, Double) -> Unit) -> Unit)? = null,
     onMapClick: ((LatLng) -> Unit)? = null,
     bottomOverlayOffsetPx: (() -> Int)? = null,
+    viewportPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val context = LocalContext.current
     val mapsContext = remember(context) { MapsKeyManager.wrapContext(context) }
@@ -111,6 +114,7 @@ fun NavBeamMap(
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
                 cameraPositionState = cameraPositionState,
+                contentPadding = viewportPadding,
                 uiSettings = uiSettings,
                 properties = properties,
                 onMapClick = { onMapClick?.invoke(it) },
@@ -189,18 +193,29 @@ fun NavBeamMap(
                             Modifier.padding(bottom = 38.dp, end = 16.dp)
                         },
                     )
-                    .background(colors.bg1.copy(alpha = 0.85f), NavBeamTheme.shapes.iconButton),
+                    .shadow(
+                        elevation = 4.dp,
+                        shape = NavBeamTheme.shapes.iconButton,
+                        ambientColor = colors.shadow,
+                        spotColor = colors.shadow,
+                    ),
             )
         }
     }
 
-    LaunchedEffect(riderLat, riderLng, riderBearing, navMode, fitRoute, routePoints.size, hasLocationPermission) {
+    val density = LocalDensity.current.density
+    LaunchedEffect(riderLat, riderLng, riderBearing, navMode, fitRoute, routePoints, dest, hasLocationPermission, viewportPadding) {
         when {
             fitRoute && routePoints.size >= 2 -> {
                 val bounds = LatLngBounds.builder().apply {
                     routePoints.forEach { include(LatLng(it.lat, it.lng)) }
                 }.build()
-                cameraPositionState.animate(CameraUpdateFactory.newLatLngBounds(bounds, 220))
+                val boundsPaddingPx = if (viewportPadding == PaddingValues(0.dp)) {
+                    220
+                } else {
+                    (28 * density).toInt()
+                }
+                cameraPositionState.animate(CameraUpdateFactory.newLatLngBounds(bounds, boundsPaddingPx))
             }
             riderLat != null && riderLng != null -> {
                 val target = LatLng(riderLat, riderLng)

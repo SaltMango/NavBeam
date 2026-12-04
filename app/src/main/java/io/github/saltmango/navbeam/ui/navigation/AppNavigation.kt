@@ -23,8 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -224,7 +226,8 @@ fun AppNavigation(
             Box(
                 Modifier
                     .weight(1f)
-                    .background(colors.bg1),
+                    .background(colors.bg1)
+                    .clipToBounds(),
             ) {
                 val tabRoutes = remember {
                     listOf(
@@ -477,15 +480,23 @@ private fun NavBeamBottomNav(
     onNavSelect: (Screen) -> Unit,
 ) {
     val colors = NavBeamTheme.colors
-    val shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    val isDockedSheet = currentRoute == Screen.Route.route
+    val shape = if (isDockedSheet) RectangleShape else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    val shadowElevation = if (isDockedSheet) 0.dp else 24.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 24.dp,
-                shape = shape,
-                ambientColor = colors.shadow,
-                spotColor = colors.shadow,
+            .then(
+                if (shadowElevation > 0.dp) {
+                    Modifier.shadow(
+                        elevation = shadowElevation,
+                        shape = shape,
+                        ambientColor = colors.shadow,
+                        spotColor = colors.shadow,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .background(colors.surf1, shape = shape)
             .navigationBarsPadding(),

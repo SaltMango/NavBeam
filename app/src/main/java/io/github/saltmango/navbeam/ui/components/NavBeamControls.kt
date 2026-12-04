@@ -40,20 +40,29 @@ fun NavBeamSegmentedControl(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.surf1)
+            .background(colors.bg1)
             .border(1.dp, colors.line, RoundedCornerShape(12.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEach { opt ->
             val active = opt == selected
+            val itemShape = RoundedCornerShape(9.dp)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
                     .height(36.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (active) colors.primaryTint else Color.Transparent)
+                    .then(
+                        if (active) {
+                            Modifier
+                                .border(1.dp, colors.line, itemShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(itemShape)
+                    .background(if (active) colors.surf1 else Color.Transparent)
                     .clickable { onSelect(opt) },
             ) {
                 Text(
