@@ -207,6 +207,41 @@ class OfflinePoiSearchServiceTest {
     }
 
     @Test
+    fun searchPredictions_supportsAddressOnlyPoiEntriesWithoutNameTag() = runTest {
+        val d = UnconfinedTestDispatcher(testScheduler)
+        val poiFile = tempFolder.newFile("southern_addr.poi").apply { writeText("stub") }
+        val store = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to poiFile))
+
+        val service = OfflinePoiSearchService(
+            zoneStore = store,
+            dispatchers = testDispatchers(d),
+            databaseOpener = {
+                FakePoiDb(
+                    tables = setOf("poi_data", "poi_index"),
+                    indexColumns = setOf("id", "lat", "lon"),
+                ) { _, _ ->
+                    listOf(
+                        arrayOf(
+                            "91",
+                            "addr:housenumber=42\naddr:street=12th Main Road\naddr:suburb=Indiranagar\naddr:city=Bengaluru\naddr:postcode=560038",
+                            "12.9718",
+                            "77.6412",
+                        ),
+                    )
+                }
+            },
+        )
+
+        val result = service.searchPredictions("12th Main 560038")
+        assertTrue(result is PlacesSearchResult.Success)
+        val preds = (result as PlacesSearchResult.Success).predictions
+        assertEquals(1, preds.size)
+        assertEquals("osm:southern-zone:91", preds[0].placeId)
+        assertEquals("42 12th Main Road, Bengaluru", preds[0].primaryText)
+        assertTrue(preds[0].secondaryText.contains("560038"))
+    }
+
+    @Test
     fun helperParsers_escapeLikeAndDecodePlaceIds() {
         assertEquals("a\\%b\\_c\\\\d", OfflinePoiSearchService.escapeSqlLike("a%b_c\\d"))
         assertEquals("mg* road*", OfflinePoiSearchService.buildFtsMatchQuery(listOf("mg", "road!")))

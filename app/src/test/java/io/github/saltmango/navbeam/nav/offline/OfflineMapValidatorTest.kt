@@ -144,6 +144,15 @@ class OfflineMapValidatorTest {
         bytes[bytes.size - 104] = (bytes[bytes.size - 104].toInt() xor 0xFF).toByte()
         corruptedCrc.writeBytes(bytes)
         assertTrue(runCatching { OfflineMapValidator.validateRd5File(corruptedCrc) }.isFailure)
+
+        val stdCrcInvertedWrong = tempFolder.newFile("std_crc_wrong.rd5")
+        val stdWrongBytes = validBytes.copyOf()
+        val stdCrc = CRC32().apply { update(stdWrongBytes, 0, 200) }.value.toInt()
+        ByteBuffer.wrap(stdWrongBytes, stdWrongBytes.size - 104, 4)
+            .order(ByteOrder.BIG_ENDIAN)
+            .putInt(stdCrc)
+        stdCrcInvertedWrong.writeBytes(stdWrongBytes)
+        assertTrue(runCatching { OfflineMapValidator.validateRd5File(stdCrcInvertedWrong) }.isFailure)
     }
 
     @Test
@@ -230,7 +239,8 @@ internal object OfflineMapTestFixtures {
             headerBuf.putLong((0x1234L shl 48) or offset)
         }
         val headerBytes = headerBuf.array()
-        val crc = CRC32().apply { update(headerBytes) }.value.toInt()
+        // Match BRouter's btools.util.Crc32.crc (standard IEEE CRC-32 without final inversion).
+        val crc = CRC32().apply { update(headerBytes) }.value.toInt().inv()
         val crcData = if (useNewCrc) (crc xor 2) else crc
 
         val trailerBuf = ByteBuffer.allocate(trailerSize).order(ByteOrder.BIG_ENDIAN)

@@ -163,8 +163,9 @@ internal object OfflineMapValidator {
                 input.channel.position(lastOffset + 8L)
                 DataInputStream(input).readInt()
             }
-            val crc = CRC32().apply { update(headerBytes) }.value.toInt()
-            if (crcData != crc && (crcData xor 2) != crc) {
+            // BRouter's btools.util.Crc32.crc initializes to -1 and omits standard CRC-32 final bitwise inversion.
+            val brouterCrc = CRC32().apply { update(headerBytes) }.value.toInt().inv()
+            if (crcData != brouterCrc && (crcData xor 2) != brouterCrc) {
                 throw IOException("BRouter .rd5 header CRC mismatch (${file.name}).")
             }
         }

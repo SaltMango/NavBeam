@@ -948,11 +948,11 @@ fun OsmOfflineMapPanel(
         } else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Top,
+                verticalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
+                    .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(top = 120.dp, start = 24.dp, end = 24.dp, bottom = 24.dp),
+                    .padding(top = 84.dp, bottom = 128.dp, start = 24.dp, end = 24.dp),
             ) {
                 Icon(
                     imageVector = if (downloadedZones.isEmpty()) NavBeamIcons.Download else NavBeamIcons.Route,

@@ -123,7 +123,8 @@ class OfflinePoiSearchService(
                     val lat = row.getOrNull(1)?.toDoubleOrNull() ?: return@withContext null
                     val lng = row.getOrNull(2)?.toDoubleOrNull() ?: return@withContext null
                     if (!isValidCoordinate(lat, lng)) return@withContext null
-                    val resolvedName = extractDisplayName(tags)?.takeIf { it.isNotBlank() }
+                    val resolvedName = (extractDisplayName(tags) ?: extractAddressLabel(tags))
+                        ?.takeIf { it.isNotBlank() }
                         ?: fallbackName.ifBlank { "Selected place" }
                     SharedLocation(resolvedName, lat, lng)
                 }
@@ -181,7 +182,7 @@ class OfflinePoiSearchService(
                         val pLng = row.getOrNull(2)?.toDoubleOrNull() ?: continue
                         if (!isValidCoordinate(pLat, pLng)) continue
                         val tags = parsePoiTags(row.getOrNull(0).orEmpty())
-                        val name = extractDisplayName(tags) ?: continue
+                        val name = extractDisplayName(tags) ?: extractAddressLabel(tags) ?: continue
                         val dist = GeoPoint.distMeters(target, GeoPoint(pLat, pLng))
                         if (dist < bestDistance) {
                             bestDistance = dist
@@ -249,7 +250,10 @@ class OfflinePoiSearchService(
             if (!isValidCoordinate(lat, lng)) continue
 
             val tags = parsePoiTags(rawData)
-            val displayName = extractDisplayName(tags) ?: fallbackCategoryLabel(tags) ?: continue
+            val displayName = extractDisplayName(tags)
+                ?: extractAddressLabel(tags)
+                ?: fallbackCategoryLabel(tags)
+                ?: continue
             val nameLower = displayName.lowercase(Locale.US)
             val fullDataLower = rawData.lowercase(Locale.US)
             if (tokenLowers.any { tok -> !fullDataLower.contains(tok) }) continue
@@ -361,6 +365,27 @@ class OfflinePoiSearchService(
                 ?: tags["brand"]
                 ?: tags["operator"]
 
+        fun extractAddressLabel(tags: Map<String, String>): String? {
+            val streetPart = listOfNotNull(
+                tags["addr:housenumber"]?.takeIf { it.isNotBlank() },
+                tags["addr:street"]?.takeIf { it.isNotBlank() },
+            ).joinToString(" ").takeIf { it.isNotBlank() }
+            val localityPart = tags["addr:suburb"]
+                ?: tags["addr:neighbourhood"]
+                ?: tags["addr:place"]
+                ?: tags["addr:city"]
+                ?: tags["addr:town"]
+                ?: tags["addr:village"]
+                ?: tags["is_in:city"]
+            val primary = streetPart ?: localityPart ?: tags["addr:postcode"] ?: return null
+            val city = tags["addr:city"] ?: tags["addr:town"] ?: tags["addr:village"] ?: tags["is_in:city"]
+            return if (streetPart != null && !city.isNullOrBlank() && !streetPart.contains(city, ignoreCase = true)) {
+                "$streetPart, $city"
+            } else {
+                primary
+            }
+        }
+
         fun fallbackCategoryLabel(tags: Map<String, String>): String? {
             val raw = tags["amenity"]
                 ?: tags["tourism"]
@@ -381,13 +406,20 @@ class OfflinePoiSearchService(
             if (category != null && !category.equals(primary, ignoreCase = true)) {
                 parts.add(category)
             }
-            val street = tags["addr:street"] ?: tags["addr:suburb"]
-            if (!street.isNullOrBlank() && !street.equals(primary, ignoreCase = true)) {
+            val street = listOfNotNull(
+                tags["addr:housenumber"]?.takeIf { it.isNotBlank() },
+                tags["addr:street"]?.takeIf { it.isNotBlank() },
+            ).joinToString(" ").takeIf { it.isNotBlank() } ?: tags["addr:suburb"]
+            if (!street.isNullOrBlank() && !primary.contains(street, ignoreCase = true)) {
                 parts.add(street)
             }
-            val city = tags["addr:city"] ?: tags["is_in:city"]
-            if (!city.isNullOrBlank() && !city.equals(primary, ignoreCase = true)) {
+            val city = tags["addr:city"] ?: tags["addr:town"] ?: tags["addr:village"] ?: tags["is_in:city"]
+            if (!city.isNullOrBlank() && !primary.contains(city, ignoreCase = true)) {
                 parts.add(city)
+            }
+            val postcode = tags["addr:postcode"]
+            if (!postcode.isNullOrBlank() && !primary.contains(postcode, ignoreCase = true)) {
+                parts.add(postcode)
             }
             if (parts.isEmpty()) {
                 parts.add(zone.displayName)
