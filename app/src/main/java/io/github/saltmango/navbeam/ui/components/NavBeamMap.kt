@@ -8,11 +8,13 @@ import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.MapsInitializer
@@ -46,6 +48,7 @@ fun NavBeamMap(
     routeWidth: Float = 8f,
     onRequestCurrentLocation: ((onLocated: (Double, Double) -> Unit) -> Unit)? = null,
     onMapClick: ((LatLng) -> Unit)? = null,
+    bottomOverlayOffsetPx: (() -> Int)? = null,
 ) {
     val context = LocalContext.current
     val mapsContext = remember(context) { MapsKeyManager.wrapContext(context) }
@@ -177,7 +180,15 @@ fun NavBeamMap(
                 onClick = ::recenterCameraToCurrentLocation,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(bottom = 38.dp, end = 16.dp)
+                    .then(
+                        if (bottomOverlayOffsetPx != null) {
+                            Modifier
+                                .offset { IntOffset(0, -bottomOverlayOffsetPx()) }
+                                .padding(bottom = 12.dp, end = 16.dp)
+                        } else {
+                            Modifier.padding(bottom = 38.dp, end = 16.dp)
+                        },
+                    )
                     .background(colors.bg1.copy(alpha = 0.85f), NavBeamTheme.shapes.iconButton),
             )
         }

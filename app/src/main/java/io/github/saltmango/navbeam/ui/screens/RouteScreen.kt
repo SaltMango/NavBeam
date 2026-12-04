@@ -25,7 +25,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,7 @@ import io.github.saltmango.navbeam.viewmodel.MenuEvent
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
 import io.github.saltmango.navbeam.viewmodel.ProfileSetupViewModel
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -212,11 +215,26 @@ fun RouteScreen(
         sent = false
     }
 
+    val density = LocalDensity.current
+    val sheetPeekHeight = 100.dp
+    val peekHeightPx = with(density) { sheetPeekHeight.roundToPx() }
+    var scaffoldHeightPx by remember { mutableIntStateOf(0) }
+    val sheetBottomOverlapPx: () -> Int = {
+        val offset = runCatching { scaffoldState.bottomSheetState.requireOffset() }.getOrNull()
+        if (offset != null && offset.isFinite() && scaffoldHeightPx > 0) {
+            (scaffoldHeightPx - offset).roundToInt().coerceIn(0, scaffoldHeightPx)
+        } else {
+            peekHeightPx
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         BottomSheetScaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { scaffoldHeightPx = it.height },
             scaffoldState = scaffoldState,
-            sheetPeekHeight = 100.dp,
+            sheetPeekHeight = sheetPeekHeight,
             sheetContainerColor = colors.bg1,
             sheetTonalElevation = 0.dp,
             sheetShadowElevation = 0.dp,
@@ -311,6 +329,7 @@ fun RouteScreen(
                             onMapClick = { latLng ->
                                 routeViewModel.selectLocationFromMap(latLng.latitude, latLng.longitude)
                             },
+                            bottomOverlayOffsetPx = sheetBottomOverlapPx,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -343,6 +362,7 @@ fun RouteScreen(
                                 routeViewModel.selectLocationFromMap(lat, lng)
                             },
                             onOpenOfflineZones = onOpenOfflineZones,
+                            bottomOverlayOffsetPx = sheetBottomOverlapPx,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {

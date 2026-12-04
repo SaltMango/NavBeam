@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -687,6 +688,7 @@ fun OsmOfflineMapPanel(
     onRequestCurrentLocation: ((onLocated: (Double, Double) -> Unit) -> Unit)? = null,
     onMapClick: ((Double, Double) -> Unit)? = null,
     onOpenOfflineZones: (IndiaZone?) -> Unit = {},
+    bottomOverlayOffsetPx: () -> Int = { 0 },
     modifier: Modifier = Modifier,
 ) {
     val colors = NavBeamTheme.colors
@@ -941,7 +943,8 @@ fun OsmOfflineMapPanel(
                     },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(bottom = 112.dp, end = 16.dp)
+                        .offset { IntOffset(0, -bottomOverlayOffsetPx()) }
+                        .padding(bottom = 12.dp, end = 16.dp)
                         .background(colors.bg1.copy(alpha = 0.88f), NavBeamTheme.shapes.iconButton),
                 )
             }
@@ -1022,7 +1025,7 @@ fun OsmOfflineMapPanel(
         }
 
         Text(
-            text = OsmAttribution.SHORT,
+            text = OsmAttribution.DASH_BADGE,
             color = colors.textHi.copy(alpha = 0.78f),
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
