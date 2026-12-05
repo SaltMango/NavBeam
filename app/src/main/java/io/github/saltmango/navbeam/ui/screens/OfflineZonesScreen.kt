@@ -109,7 +109,11 @@ fun OfflineZonesScreen(
                     Spacer(Modifier.width(12.dp))
                     NavBeamChip(
                         label = formatBytes(uiState.totalUsedBytes),
-                        tone = if (uiState.downloadedCount > 0) ChipTone.Success else ChipTone.Off,
+                        tone = when {
+                            uiState.downloadedCount > 0 -> ChipTone.Success
+                            uiState.totalUsedBytes > 0L -> ChipTone.Warn
+                            else -> ChipTone.Off
+                        },
                     )
                 }
             }
@@ -198,7 +202,7 @@ fun OfflineZonesScreen(
             },
             text = {
                 Text(
-                    text = "Removes downloaded map, POI search, and routing data for ${zone.displayName}.",
+                    text = "Removes saved or partial map, POI search, and routing data for ${zone.displayName}.",
                     color = colors.textMid,
                     fontFamily = GeistFamily,
                 )
@@ -272,6 +276,8 @@ private fun OfflineZoneCard(
                 when (state) {
                     is ZoneDownloadState.NotDownloaded ->
                         NavBeamChip(label = "Not saved", tone = ChipTone.Off)
+                    is ZoneDownloadState.Partial ->
+                        NavBeamChip(label = "${formatBytes(state.downloadedBytes)} partial", tone = ChipTone.Warn, dot = true)
                     is ZoneDownloadState.Downloading ->
                         NavBeamChip(label = "${(state.progress * 100).toInt()}%", tone = ChipTone.Primary)
                     is ZoneDownloadState.Downloaded ->
@@ -326,15 +332,14 @@ private fun OfflineZoneCard(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                when (state) {
-                    is ZoneDownloadState.NotDownloaded,
-                    is ZoneDownloadState.Failed -> {
+            when (state) {
+                is ZoneDownloadState.NotDownloaded -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         NavBeamButton(
-                            label = if (state is ZoneDownloadState.Failed) "Retry Download" else "Download Zone",
+                            label = "Download Zone",
                             icon = NavBeamIcons.Download,
                             onClick = onDownload,
                             variant = BtnVariant.Primary,
@@ -349,17 +354,58 @@ private fun OfflineZoneCard(
                             size = BtnSize.Sm,
                         )
                     }
-                    is ZoneDownloadState.Downloading -> {
+                }
+                is ZoneDownloadState.Partial,
+                is ZoneDownloadState.Failed -> {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         NavBeamButton(
-                            label = "Pause / Cancel",
-                            icon = NavBeamIcons.X,
-                            onClick = onCancel,
-                            variant = BtnVariant.Secondary,
+                            label = if (state is ZoneDownloadState.Failed) "Retry Download" else "Resume Download",
+                            icon = NavBeamIcons.Download,
+                            onClick = onDownload,
+                            variant = BtnVariant.Primary,
                             size = BtnSize.Sm,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            NavBeamButton(
+                                label = "Import",
+                                icon = NavBeamIcons.UploadFile,
+                                onClick = onImportFile,
+                                variant = BtnVariant.Secondary,
+                                size = BtnSize.Sm,
+                                modifier = Modifier.weight(1f),
+                            )
+                            NavBeamButton(
+                                label = "Delete",
+                                icon = NavBeamIcons.Trash,
+                                onClick = onDelete,
+                                variant = BtnVariant.Danger,
+                                size = BtnSize.Sm,
+                            )
+                        }
                     }
-                    is ZoneDownloadState.Downloaded -> {
+                }
+                is ZoneDownloadState.Downloading -> {
+                    NavBeamButton(
+                        label = "Pause / Cancel",
+                        icon = NavBeamIcons.X,
+                        onClick = onCancel,
+                        variant = BtnVariant.Secondary,
+                        size = BtnSize.Sm,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                is ZoneDownloadState.Downloaded -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         NavBeamButton(
                             label = "Import Update",
                             icon = NavBeamIcons.UploadFile,
@@ -384,6 +430,10 @@ private fun OfflineZoneCard(
 
 private fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
+    if (bytes < 1024L * 1024L) {
+        val kb = (bytes / 1024.0).coerceAtLeast(1.0)
+        return "%.0f KB".format(kb)
+    }
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1024.0) "%.2f GB".format(mb / 1024.0) else "%.0f MB".format(mb)
 }

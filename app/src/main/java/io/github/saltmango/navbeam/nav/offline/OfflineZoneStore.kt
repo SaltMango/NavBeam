@@ -15,6 +15,10 @@ sealed interface ZoneDownloadState {
             get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     }
 
+    data class Partial(
+        val downloadedBytes: Long,
+    ) : ZoneDownloadState
+
     data class Downloaded(
         val totalBytes: Long,
         val downloadedAtMs: Long,

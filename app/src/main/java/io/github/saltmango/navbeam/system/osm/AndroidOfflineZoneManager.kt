@@ -169,7 +169,12 @@ class AndroidOfflineZoneManager private constructor(
                     ready.add(zone)
                     diskStates[zone] = ZoneDownloadState.Failed("Import ${zone.mapFileName} to update this map. Saved routing and POI data are available.")
                 } else {
-                    diskStates[zone] = ZoneDownloadState.NotDownloaded
+                    val partialBytes = computePartialBytes(zone)
+                    diskStates[zone] = if (partialBytes > 0L) {
+                        ZoneDownloadState.Partial(partialBytes)
+                    } else {
+                        ZoneDownloadState.NotDownloaded
+                    }
                 }
             }
 
@@ -326,6 +331,7 @@ class AndroidOfflineZoneManager private constructor(
                     bundleTempFile(zone).delete()
                     bundleMetaFile(zone).delete()
                     stagingExtractDir(zone).deleteRecursively()
+                    backupDir(zone).deleteRecursively()
                 }.onFailure { err ->
                     AppLog.w(TAG, "Failed deleting zone ${zone.id}: ${err.message}")
                 }
@@ -496,6 +502,8 @@ class AndroidOfflineZoneManager private constructor(
 
     private fun stagingExtractDir(zone: IndiaZone): File = File(rootDir, "${zone.id}.extract.tmp")
 
+    private fun backupDir(zone: IndiaZone): File = File(rootDir, "${zone.id}.previous")
+
     private fun manifestFile(zone: IndiaZone): File = File(zoneDir(zone), "manifest.json")
 
     private fun readManifest(zone: IndiaZone): JSONObject? {
@@ -550,6 +558,33 @@ class AndroidOfflineZoneManager private constructor(
         val poiBytes = File(dir, zone.poiFileName).takeIf { it.isFile }?.length() ?: 0L
         val segBytes = File(dir, "segments").listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
         return mapBytes + poiBytes + segBytes
+    }
+
+    private fun computePartialBytes(zone: IndiaZone): Long {
+        val tmpBytes = bundleTempFile(zone).takeIf { it.isFile }?.length() ?: 0L
+        val dirBytes = directoryFileBytes(zoneDir(zone))
+        val stagingBytes = directoryFileBytes(stagingExtractDir(zone))
+        val backupBytes = directoryFileBytes(backupDir(zone))
+        return tmpBytes + dirBytes + stagingBytes + backupBytes
+    }
+
+    private fun directoryFileBytes(dir: File): Long {
+        if (!dir.isDirectory) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.add(child)
+                } else if (child.isFile) {
+                    total += child.length()
+                }
+            }
+        }
+        return total
     }
 
     private fun ensureFreeSpace(neededBytes: Long) {

@@ -147,12 +147,42 @@ class IndiaZoneAndOfflineManagerTest {
         File(directory, "manifest.json").writeText("{}")
         File(directory, zone.poiFileName).writeBytes(OfflineMapTestFixtures.buildSqlitePoiBytes())
         File(directory, "segments").mkdir()
-        val manager = createManager(backgroundScope)
-        runCurrent()
+        val scope = CoroutineScope(SupervisorJob() + mainRule.dispatcher)
+        val manager = createManager(scope)
+        advanceUntilIdle()
         assertTrue(manager.archives.value.isEmpty())
         assertTrue(manager.zonesState.value[zone] is ZoneDownloadState.Failed)
         assertNotNull(manager.poiFileFor(zone))
         assertNotNull(manager.segmentsDirFor(zone))
+
+        manager.deleteZone(zone)
+        advanceUntilIdle()
+        assertEquals(ZoneDownloadState.NotDownloaded, manager.zonesState.value[zone])
+        assertFalse(zone in manager.downloadedZones.value)
+        assertFalse(directory.exists())
+    }
+
+    @Test
+    fun managerSurfacesPartialDownloadOnDiskAndDeletesCleanly() = runTest(mainRule.dispatcher) {
+        val zone = IndiaZone.SOUTHERN
+        val offlineRoot = File(tempFolder.root, "offline_maps").apply { mkdirs() }
+        val tmpZip = File(offlineRoot, "${zone.id}.zip.tmp").apply { writeBytes(ByteArray(2048) { 0x42 }) }
+        val tmpMeta = File(offlineRoot, "${zone.id}.zip.tmp.meta").apply { writeText("v1|abc|4096") }
+
+        val scope = CoroutineScope(SupervisorJob() + mainRule.dispatcher)
+        val manager = createManager(scope)
+        advanceUntilIdle()
+
+        val state = manager.zonesState.value[zone] as ZoneDownloadState.Partial
+        assertEquals(2048L, state.downloadedBytes)
+        assertFalse(zone in manager.downloadedZones.value)
+
+        manager.deleteZone(zone)
+        advanceUntilIdle()
+
+        assertEquals(ZoneDownloadState.NotDownloaded, manager.zonesState.value[zone])
+        assertFalse(tmpZip.exists())
+        assertFalse(tmpMeta.exists())
     }
 
     @Test

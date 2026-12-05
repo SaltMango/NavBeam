@@ -74,6 +74,12 @@ class OfflineZonesViewModelTest {
             _downloadedZones.value = _downloadedZones.value + zone
         }
 
+        fun setState(zone: IndiaZone, state: ZoneDownloadState) {
+            _zonesState.value = _zonesState.value.toMutableMap().apply {
+                put(zone, state)
+            }
+        }
+
         override fun cancelDownload(zone: IndiaZone) {
             cancelledDownloads.add(zone)
             _zonesState.value = _zonesState.value.toMutableMap().apply {
@@ -170,6 +176,34 @@ class OfflineZonesViewModelTest {
             vm.importZoneFile(IndiaZone.SOUTHERN, "content://downloads/bad.txt", "bad.txt")
             advanceUntilIdle()
             assertEquals("Unsupported file.", vm.uiState.value.statusMessage)
+
+            collector.cancel()
+        }
+
+    @Test
+    fun `partial and failed zones expose usage and can be deleted`() =
+        runTest(mainRule.dispatcher) {
+            val store = FakeOfflineZoneStore()
+            val vm = OfflineZonesViewModel(store, testDispatchers(mainRule.dispatcher))
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.uiState.collect {}
+            }
+
+            store.setState(IndiaZone.SOUTHERN, ZoneDownloadState.Failed("Import southern-zone.pmtiles to update this map."))
+            store.setState(IndiaZone.NORTHERN, ZoneDownloadState.Partial(128L * 1024L * 1024L))
+            advanceUntilIdle()
+
+            assertEquals(0, vm.uiState.value.downloadedCount)
+            assertEquals(128L * 1024L * 1024L, vm.uiState.value.totalUsedBytes)
+
+            vm.deleteZone(IndiaZone.SOUTHERN)
+            vm.deleteZone(IndiaZone.NORTHERN)
+            advanceUntilIdle()
+
+            assertEquals(listOf(IndiaZone.SOUTHERN, IndiaZone.NORTHERN), store.deletedZones)
+            assertEquals(0L, vm.uiState.value.totalUsedBytes)
+            assertTrue(vm.uiState.value.zones.first { it.zone == IndiaZone.SOUTHERN }.state is ZoneDownloadState.NotDownloaded)
+            assertTrue(vm.uiState.value.zones.first { it.zone == IndiaZone.NORTHERN }.state is ZoneDownloadState.NotDownloaded)
 
             collector.cancel()
         }

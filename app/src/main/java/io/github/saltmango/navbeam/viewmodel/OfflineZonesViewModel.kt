@@ -47,10 +47,11 @@ class OfflineZonesViewModel(
             )
         }
         val downloadedStates = items.mapNotNull { it.state as? ZoneDownloadState.Downloaded }
+        val partialBytes = items.mapNotNull { it.state as? ZoneDownloadState.Partial }.sumOf { it.downloadedBytes }
         OfflineZonesUiState(
             zones = items,
             downloadedCount = downloadedStates.size,
-            totalUsedBytes = downloadedStates.sumOf { it.totalBytes },
+            totalUsedBytes = downloadedStates.sumOf { it.totalBytes } + partialBytes,
             statusMessage = message,
         )
     }.stateIn(
