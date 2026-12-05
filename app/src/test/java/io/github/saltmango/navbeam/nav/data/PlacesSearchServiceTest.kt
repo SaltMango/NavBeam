@@ -1,13 +1,14 @@
 package io.github.saltmango.navbeam.nav.data
 
-import io.github.saltmango.navbeam.system.osm.OsmPlacesSearchService
 import io.github.saltmango.navbeam.core.AppDispatchers
-import io.github.saltmango.navbeam.nav.data.GeocoderCandidate
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
-import io.github.saltmango.navbeam.system.osm.OfflinePoiSearchService
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
+import io.github.saltmango.navbeam.nav.offline.OfflineCatalogState
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
-import io.github.saltmango.navbeam.system.osm.PoiDatabase
 import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
+import io.github.saltmango.navbeam.system.osm.OfflinePoiSearchService
+import io.github.saltmango.navbeam.system.osm.OsmPlacesSearchService
+import io.github.saltmango.navbeam.system.osm.PoiDatabase
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,20 +40,37 @@ class PlacesSearchServiceTest {
         override val networking: CoroutineDispatcher = d
     }
 
+    private fun southernZone(): InstalledZone = InstalledZone(
+        key = ZoneKey("india", "southern-zone"),
+        countryName = "India",
+        name = "Southern Zone",
+        coverage = "Kerala, Tamil Nadu",
+        version = "india-2026-12",
+        sha256 = "a".repeat(64),
+        pmtilesFile = "southern-zone.pmtiles",
+        poiFile = "southern-zone.poi",
+        rd5Count = 15,
+        bbox = null,
+        totalBytes = 1024L,
+        downloadedAtMs = 1_700_000_000_000L,
+    )
+
     private class FakeZoneStore(
-        zones: Set<IndiaZone>,
-        private val poiFiles: Map<IndiaZone, File> = emptyMap(),
+        zones: Set<InstalledZone>,
+        private val poiFiles: Map<ZoneKey, File> = emptyMap(),
     ) : OfflineZoneStore {
-        override val zonesState: StateFlow<Map<IndiaZone, ZoneDownloadState>> = MutableStateFlow(emptyMap())
-        override val downloadedZones: StateFlow<Set<IndiaZone>> = MutableStateFlow(zones)
-        override fun downloadZone(zone: IndiaZone) = Unit
-        override fun cancelDownload(zone: IndiaZone) = Unit
-        override fun deleteZone(zone: IndiaZone) = Unit
-        override suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?) =
+        override val catalogState: StateFlow<OfflineCatalogState> = MutableStateFlow(OfflineCatalogState())
+        override val zonesState: StateFlow<Map<ZoneKey, ZoneDownloadState>> = MutableStateFlow(emptyMap())
+        override val downloadedZones: StateFlow<Set<InstalledZone>> = MutableStateFlow(zones)
+        override fun refreshCatalog(force: Boolean) = Unit
+        override fun downloadZone(key: ZoneKey) = Unit
+        override fun cancelDownload(key: ZoneKey) = Unit
+        override fun deleteZone(key: ZoneKey) = Unit
+        override suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?) =
             Result.failure<String>(UnsupportedOperationException())
-        override fun mapFileFor(zone: IndiaZone): File? = null
-        override fun poiFileFor(zone: IndiaZone): File? = poiFiles[zone]
-        override fun segmentsDirFor(zone: IndiaZone): File? = null
+        override fun mapFileFor(key: ZoneKey): File? = null
+        override fun poiFileFor(key: ZoneKey): File? = poiFiles[key]
+        override fun segmentsDirFor(key: ZoneKey): File? = null
     }
 
     private class StubPoiDb(
@@ -98,8 +116,9 @@ class PlacesSearchServiceTest {
     fun osmHybridSearch_mergesLocalPoiAndAndroidGeocoderResultsAndHandlesErrorsGracefully() = runTest {
         val d = UnconfinedTestDispatcher(testScheduler)
         val poiFile = tempFolder.newFile("southern.poi").apply { writeText("stub") }
+        val southern = southernZone()
         val offlinePoi = OfflinePoiSearchService(
-            zoneStore = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to poiFile)),
+            zoneStore = FakeZoneStore(setOf(southern), mapOf(southern.key to poiFile)),
             dispatchers = testDispatchers(d),
             databaseOpener = {
                 StubPoiDb { _, _ ->
@@ -127,7 +146,7 @@ class PlacesSearchServiceTest {
         val result = service.searchPredictions("Indiranagar")
         val preds = (result as PlacesSearchResult.Success).predictions
         assertEquals(2, preds.size)
-        assertEquals("osm:southern-zone:10", preds[0].placeId)
+        assertEquals("osm:india/southern-zone:10", preds[0].placeId)
         assertEquals("Indiranagar Metro", preds[0].primaryText)
         assertEquals("12th Main Road", preds[1].primaryText)
         assertTrue(preds[1].placeId.startsWith("geo:"))
@@ -142,8 +161,9 @@ class PlacesSearchServiceTest {
     fun osmHybridSearch_survivesGeocoderFailureAndPrefersOfflineReverseGeocodeBeforeFallback() = runTest {
         val d = UnconfinedTestDispatcher(testScheduler)
         val poiFile = tempFolder.newFile("southern_rev.poi").apply { writeText("stub") }
+        val southern = southernZone()
         val offlinePoi = OfflinePoiSearchService(
-            zoneStore = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to poiFile)),
+            zoneStore = FakeZoneStore(setOf(southern), mapOf(southern.key to poiFile)),
             dispatchers = testDispatchers(d),
             databaseOpener = {
                 StubPoiDb { sql, _ ->
@@ -165,19 +185,16 @@ class PlacesSearchServiceTest {
             },
         )
 
-        // Should still return offline POI matches cleanly when Android Geocoder throws offline.
         val searchOutcome = service.searchPredictions("Cubbon")
         assertTrue(searchOutcome is PlacesSearchResult.Success)
         val preds = (searchOutcome as PlacesSearchResult.Success).predictions
         assertEquals(1, preds.size)
         assertEquals("Cubbon Park", preds[0].primaryText)
 
-        // Offline reverse geocode succeeds without calling fallback.
         val offlineAddr = service.reverseGeocode(12.9763, 77.5929)
         assertEquals("Cubbon Park, Bengaluru", offlineAddr)
         assertEquals(0, reverseFallbackCount)
 
-        // When offline DB yields nothing, Android Geocoder fallback supplies address.
         val emptyPoiService = OsmPlacesSearchService(
             offlinePoiSearchService = OfflinePoiSearchService(
                 zoneStore = FakeZoneStore(emptySet()),

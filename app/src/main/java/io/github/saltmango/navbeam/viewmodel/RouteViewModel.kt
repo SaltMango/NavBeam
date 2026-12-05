@@ -14,7 +14,7 @@ import io.github.saltmango.navbeam.nav.data.PlacesSearchResult
 import io.github.saltmango.navbeam.nav.data.PlacesSearchService
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedRoute
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageValidator
@@ -59,7 +59,7 @@ data class RouteState(
     val durationText: String? = null,
     val etaText: String? = null,
     val trafficDelaySeconds: Double = 0.0,
-    val downloadedZones: Set<IndiaZone> = emptySet(),
+    val downloadedZones: Set<InstalledZone> = emptySet(),
     val zoneCoverageIssue: ZoneCoverageResult.Issue? = null,
 ) {
     val destination: SharedLocation?
@@ -150,6 +150,11 @@ class RouteViewModel(
                 offlineZoneStore.downloadedZones.collect { zones ->
                     _state.update { it.copy(downloadedZones = zones) }
                     evaluateOsmZoneCoverage(recomputeIfCovered = true)
+                }
+            }
+            viewModelScope.launch(dispatchers.main) {
+                offlineZoneStore.catalogState.collect {
+                    evaluateOsmZoneCoverage(recomputeIfCovered = false)
                 }
             }
         }
@@ -530,10 +535,13 @@ class RouteViewModel(
         }
 
         val resolvedStops = current.stops.mapNotNull { it.location }
+        val catalogDescriptors = offlineZoneStore?.catalogState?.value?.catalog
+            ?.allZones()?.map { it.toDescriptor() }.orEmpty()
         val coverage = ZoneCoverageValidator.validate(
             origin = lastKnownOriginProvider(),
             stops = resolvedStops.map { it.name to GeoPoint(it.lat, it.lng) },
             downloadedZones = current.downloadedZones,
+            catalogZones = catalogDescriptors,
         )
         when (coverage) {
             is ZoneCoverageResult.Issue -> {
@@ -569,12 +577,15 @@ class RouteViewModel(
     fun computeRouteFromCurrentStops() {
         routeJob?.cancel()
         val resolvedStops = _state.value.stops.mapNotNull { it.location }
+        val catalogDescriptors = offlineZoneStore?.catalogState?.value?.catalog
+            ?.allZones()?.map { it.toDescriptor() }.orEmpty()
         if (resolvedStops.isEmpty()) {
             val osmIssue = if (mapSystem.capabilities.requiresOfflineZones) {
                 ZoneCoverageValidator.validate(
                     origin = lastKnownOriginProvider(),
                     stops = emptyList(),
                     downloadedZones = _state.value.downloadedZones,
+                    catalogZones = catalogDescriptors,
                 ) as? ZoneCoverageResult.Issue
             } else {
                 null
@@ -601,6 +612,7 @@ class RouteViewModel(
                 origin = origin,
                 stops = resolvedStops.map { it.name to GeoPoint(it.lat, it.lng) },
                 downloadedZones = _state.value.downloadedZones,
+                catalogZones = catalogDescriptors,
             )
             if (coverage is ZoneCoverageResult.Issue) {
                 _state.update {
@@ -737,10 +749,13 @@ class RouteViewModel(
             } else {
                 GeoPoint(savedRoute.fromLat, savedRoute.fromLng)
             }
+            val catalogDescriptors = offlineZoneStore?.catalogState?.value?.catalog
+                ?.allZones()?.map { it.toDescriptor() }.orEmpty()
             ZoneCoverageValidator.validate(
                 origin = originPt,
                 stops = listOf(destName to GeoPoint(destLat, destLng)),
                 downloadedZones = _state.value.downloadedZones,
+                catalogZones = catalogDescriptors,
             ) as? ZoneCoverageResult.Issue
         } else {
             null

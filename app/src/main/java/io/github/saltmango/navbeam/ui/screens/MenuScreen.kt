@@ -26,7 +26,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.saltmango.navbeam.core.MapProviderMode
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -169,9 +168,10 @@ fun MenuScreen(
                     MapProviderMode.OSM -> {
                         providerTitle = "OpenStreetMap"
                         providerSub = if (zoneCount > 0) {
-                            "Offline India · $zoneCount of ${IndiaZone.entries.size} zones ready"
+                            val zoneWord = if (zoneCount == 1) "zone" else "zones"
+                            "Offline Maps · $zoneCount $zoneWord ready"
                         } else {
-                            "Offline India · Tap to download"
+                            "Offline Maps · Tap to download"
                         }
                         providerIcon = NavBeamIcons.Map
                         isReady = zoneCount > 0

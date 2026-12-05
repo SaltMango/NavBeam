@@ -7,7 +7,6 @@ import btools.router.RoutingContext
 import btools.router.RoutingEngine
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageValidator
@@ -69,20 +68,21 @@ class OsmBrouterRouter internal constructor(
             origin = from,
             stops = stops.mapIndexed { idx, pt -> "Stop ${idx + 1}" to pt },
             downloadedZones = zoneStore.downloadedZones.value,
+            catalogZones = zoneStore.catalogState.value.catalog?.allZones()?.map { it.toDescriptor() }.orEmpty(),
         )
         if (coverage is ZoneCoverageResult.Issue) {
             return RouteOutcome.Failure(RouteError.PROVIDER_UNAVAILABLE, coverage.message)
         }
 
         val zone = (coverage as ZoneCoverageResult.Covered).zone
-        val segmentsDir = zoneStore.segmentsDirFor(zone)
+        val segmentsDir = zoneStore.segmentsDirFor(zone.key)
         val hasRd5 = segmentsDir?.listFiles { f ->
             f.isFile && f.name.endsWith(".rd5", ignoreCase = true) && f.length() > 0L
         }?.isNotEmpty() == true
         if (segmentsDir == null || !hasRd5) {
             return RouteOutcome.Failure(
                 RouteError.PROVIDER_UNAVAILABLE,
-                "Routing tiles (.rd5) are missing for ${zone.displayName}. Re-download or import the zone bundle.",
+                "Routing tiles (.rd5) are missing for ${zone.name}. Re-download or import the zone bundle.",
             )
         }
 

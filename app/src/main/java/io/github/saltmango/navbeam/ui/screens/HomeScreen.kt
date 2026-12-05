@@ -369,13 +369,13 @@ fun HomeScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = "OFFLINE INDIA ZONE REQUIRED",
+                                    text = "OFFLINE MAP ZONE REQUIRED",
                                     color = colors.alert,
                                     style = NavBeamTheme.typography.badge,
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "No offline India zone downloaded yet. Tap to download a zone.",
+                                    text = "No offline map zone downloaded yet. Tap to download a zone.",
                                     color = colors.textHi,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,

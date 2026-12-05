@@ -8,7 +8,7 @@ import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,7 +44,7 @@ data class MenuUiState(
     val diagSummary: DiagLogStore.DiagSummary = DiagLogStore.DiagSummary(0, 0, 0, 0L),
     val exportingDiag: Boolean = false,
     val appVersion: String = "0",
-    val downloadedZones: Set<IndiaZone> = emptySet(),
+    val downloadedZones: Set<InstalledZone> = emptySet(),
 ) {
     val directionsApiKey get() = apiKeys[MapProviderMode.DIRECTIONS].orEmpty()
     val routesApiKey get() = apiKeys[MapProviderMode.ROUTES].orEmpty()
@@ -110,7 +110,7 @@ class MenuViewModel(
     private val diagnostics: MenuDiagnosticsPort,
     val activeProfile: StateFlow<DashProfile>,
     private val dispatchers: AppDispatchers = AppDispatchers,
-    private val downloadedZonesFlow: StateFlow<Set<IndiaZone>> = MutableStateFlow(emptySet()),
+    private val downloadedZonesFlow: StateFlow<Set<InstalledZone>> = MutableStateFlow(emptySet()),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(readInitialState())

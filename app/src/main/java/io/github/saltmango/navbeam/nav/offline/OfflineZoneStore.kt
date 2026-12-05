@@ -20,9 +20,11 @@ sealed interface ZoneDownloadState {
     ) : ZoneDownloadState
 
     data class Downloaded(
-        val totalBytes: Long,
-        val downloadedAtMs: Long,
-    ) : ZoneDownloadState
+        val installed: InstalledZone,
+    ) : ZoneDownloadState {
+        val totalBytes: Long get() = installed.totalBytes
+        val downloadedAtMs: Long get() = installed.downloadedAtMs
+    }
 
     data class Failed(
         val message: String,
@@ -30,18 +32,21 @@ sealed interface ZoneDownloadState {
 }
 
 /**
- * Abstraction for managing downloaded regional India offline map packs.
+ * Abstraction for managing the dynamic GitHub offline map catalog and installed zone packs,
+ * keyed by `"{country.id}/{zone.id}"` ([ZoneKey]).
  */
 interface OfflineZoneStore {
-    val zonesState: StateFlow<Map<IndiaZone, ZoneDownloadState>>
-    val downloadedZones: StateFlow<Set<IndiaZone>>
+    val catalogState: StateFlow<OfflineCatalogState>
+    val zonesState: StateFlow<Map<ZoneKey, ZoneDownloadState>>
+    val downloadedZones: StateFlow<Set<InstalledZone>>
 
-    fun downloadZone(zone: IndiaZone)
-    fun cancelDownload(zone: IndiaZone)
-    fun deleteZone(zone: IndiaZone)
-    suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?): Result<String>
+    fun refreshCatalog(force: Boolean = false)
+    fun downloadZone(key: ZoneKey)
+    fun cancelDownload(key: ZoneKey)
+    fun deleteZone(key: ZoneKey)
+    suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?): Result<String>
 
-    fun mapFileFor(zone: IndiaZone): File?
-    fun poiFileFor(zone: IndiaZone): File?
-    fun segmentsDirFor(zone: IndiaZone): File?
+    fun mapFileFor(key: ZoneKey): File?
+    fun poiFileFor(key: ZoneKey): File?
+    fun segmentsDirFor(key: ZoneKey): File?
 }

@@ -10,8 +10,6 @@ object OsmAttribution {
         "Map data © OpenStreetMap contributors under ODbL 1.0 · Vector maps via MapLibre Native (BSD-2-Clause) · Routing via BRouter (MIT)"
 
     const val MENU_SUMMARY = "© OpenStreetMap contributors (ODbL 1.0) · MapLibre · BRouter"
-    const val DOWNLOAD_DESCRIPTION =
-        "Downloads PMTiles v3 vector maps, offline POI search, and BRouter routing grids. Routing works within downloaded zones."
 
     const val COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"
     const val ODBL_URL = "https://opendatacommons.org/licenses/odbl/1-0/"

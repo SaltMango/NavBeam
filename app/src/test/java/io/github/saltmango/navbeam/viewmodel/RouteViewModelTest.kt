@@ -20,10 +20,12 @@ import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedPlaceStore
 import io.github.saltmango.navbeam.nav.data.SavedRoute
 import io.github.saltmango.navbeam.nav.data.SavedRouteStore
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
+import io.github.saltmango.navbeam.nav.offline.OfflineCatalogState
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
 import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.Route
@@ -142,26 +144,44 @@ class RouteViewModelTest {
         cumulative = doubleArrayOf(0.0, 35_000.0),
     )
 
-    private class FakeZoneStore(
-        initialZones: Set<IndiaZone> = emptySet(),
-    ) : OfflineZoneStore {
-        private val _zonesState = MutableStateFlow(emptyMap<IndiaZone, ZoneDownloadState>())
-        override val zonesState: StateFlow<Map<IndiaZone, ZoneDownloadState>> = _zonesState.asStateFlow()
-        private val _downloadedZones = MutableStateFlow(initialZones)
-        override val downloadedZones: StateFlow<Set<IndiaZone>> = _downloadedZones.asStateFlow()
+    private fun installedZone(countryId: String, zoneId: String, name: String): InstalledZone =
+        InstalledZone(
+            key = ZoneKey(countryId, zoneId),
+            countryName = countryId.replaceFirstChar { it.uppercaseChar() },
+            name = name,
+            coverage = "",
+            version = "$countryId-2026-12",
+            sha256 = "a".repeat(64),
+            pmtilesFile = "$zoneId.pmtiles",
+            poiFile = "$zoneId.poi",
+            rd5Count = 1,
+            bbox = null,
+            totalBytes = 1024L,
+            downloadedAtMs = 1_700_000_000_000L,
+        )
 
-        fun setDownloadedZones(zones: Set<IndiaZone>) {
+    private class FakeZoneStore(
+        initialZones: Set<InstalledZone> = emptySet(),
+    ) : OfflineZoneStore {
+        override val catalogState: StateFlow<OfflineCatalogState> = MutableStateFlow(OfflineCatalogState())
+        private val _zonesState = MutableStateFlow(emptyMap<ZoneKey, ZoneDownloadState>())
+        override val zonesState: StateFlow<Map<ZoneKey, ZoneDownloadState>> = _zonesState.asStateFlow()
+        private val _downloadedZones = MutableStateFlow(initialZones)
+        override val downloadedZones: StateFlow<Set<InstalledZone>> = _downloadedZones.asStateFlow()
+
+        fun setDownloadedZones(zones: Set<InstalledZone>) {
             _downloadedZones.value = zones
         }
 
-        override fun downloadZone(zone: IndiaZone) = Unit
-        override fun cancelDownload(zone: IndiaZone) = Unit
-        override fun deleteZone(zone: IndiaZone) = Unit
-        override suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?): Result<String> =
+        override fun refreshCatalog(force: Boolean) = Unit
+        override fun downloadZone(key: ZoneKey) = Unit
+        override fun cancelDownload(key: ZoneKey) = Unit
+        override fun deleteZone(key: ZoneKey) = Unit
+        override suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?): Result<String> =
             Result.success("ok")
-        override fun mapFileFor(zone: IndiaZone): File? = null
-        override fun poiFileFor(zone: IndiaZone): File? = null
-        override fun segmentsDirFor(zone: IndiaZone): File? = null
+        override fun mapFileFor(key: ZoneKey): File? = null
+        override fun poiFileFor(key: ZoneKey): File? = null
+        override fun segmentsDirFor(key: ZoneKey): File? = null
     }
 
     private fun createVm(
@@ -377,7 +397,12 @@ class RouteViewModelTest {
             assertTrue(vm.state.value.zoneCoverageIssue is ZoneCoverageResult.Issue.NoZonesDownloaded)
 
             // Download Southern Zone, then attempt cross-zone Kannur -> Delhi (with Northern also downloaded)
-            zoneStore.setDownloadedZones(setOf(IndiaZone.SOUTHERN, IndiaZone.NORTHERN))
+            zoneStore.setDownloadedZones(
+                setOf(
+                    installedZone("india", "southern-zone", "Southern Zone"),
+                    installedZone("india", "northern-zone", "Northern Zone"),
+                ),
+            )
             advanceUntilIdle()
             assertNull(vm.state.value.zoneCoverageIssue)
 

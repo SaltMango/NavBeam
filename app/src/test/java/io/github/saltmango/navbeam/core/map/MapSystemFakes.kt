@@ -7,9 +7,11 @@ import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.nav.data.PlacesSearchResult
 import io.github.saltmango.navbeam.nav.data.PlacesSearchService
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
+import io.github.saltmango.navbeam.nav.offline.OfflineCatalogState
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
@@ -45,16 +47,18 @@ internal object EmptySearch : PlacesSearchService {
 }
 
 internal object EmptyZoneStore : OfflineZoneStore {
-    override val zonesState = MutableStateFlow<Map<IndiaZone, ZoneDownloadState>>(emptyMap())
-    override val downloadedZones = MutableStateFlow<Set<IndiaZone>>(emptySet())
-    override fun downloadZone(zone: IndiaZone) = Unit
-    override fun cancelDownload(zone: IndiaZone) = Unit
-    override fun deleteZone(zone: IndiaZone) = Unit
-    override suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?) =
+    override val catalogState = MutableStateFlow(OfflineCatalogState())
+    override val zonesState = MutableStateFlow<Map<ZoneKey, ZoneDownloadState>>(emptyMap())
+    override val downloadedZones = MutableStateFlow<Set<InstalledZone>>(emptySet())
+    override fun refreshCatalog(force: Boolean) = Unit
+    override fun downloadZone(key: ZoneKey) = Unit
+    override fun cancelDownload(key: ZoneKey) = Unit
+    override fun deleteZone(key: ZoneKey) = Unit
+    override suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?) =
         Result.failure<String>(UnsupportedOperationException())
-    override fun mapFileFor(zone: IndiaZone): File? = null
-    override fun poiFileFor(zone: IndiaZone): File? = null
-    override fun segmentsDirFor(zone: IndiaZone): File? = null
+    override fun mapFileFor(key: ZoneKey): File? = null
+    override fun poiFileFor(key: ZoneKey): File? = null
+    override fun segmentsDirFor(key: ZoneKey): File? = null
 }
 
 internal fun testMapRegistry(

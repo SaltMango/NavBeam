@@ -3,13 +3,14 @@ package io.github.saltmango.navbeam.nav.offline
 import kotlin.math.abs
 
 /**
- * Simplified boundary polygons derived from Geofabrik's India zone extracts (`*.poly`),
- * providing offline, zero-network point-in-polygon zone lookup for destination selection.
+ * Optional refined boundary polygons for zones whose rectangular bounding boxes overlap
+ * (e.g., India's 6 regional Geofabrik extracts), providing accurate point-in-polygon matching.
+ * Zones without a registered polygon fall back to their catalog `bbox`.
  */
-object IndiaZonePolygons {
+object ZonePolygons {
 
-    private val zoneRings: Map<IndiaZone, List<DoubleArray>> = mapOf(
-        IndiaZone.SOUTHERN to listOf(
+    private val zoneRings: Map<ZoneKey, List<DoubleArray>> = mapOf(
+        ZoneKey("india", "southern-zone") to listOf(
             doubleArrayOf(
                 10.2597, 81.2960, 10.8110, 80.3241, 10.0529, 80.1296, 9.6416, 79.4830,
                 9.2356, 79.6367, 8.8670, 79.5027, 7.4985, 78.3918, 7.5113, 72.1258,
@@ -31,7 +32,7 @@ object IndiaZonePolygons {
                 6.7519, 92.7026, 10.2597, 81.2960,
             ),
         ),
-        IndiaZone.WESTERN to listOf(
+        ZoneKey("india", "western-zone") to listOf(
             doubleArrayOf(
                 14.3893, 70.2459, 23.7970, 67.6746, 24.3759, 68.7895, 24.3058, 70.1038,
                 24.4440, 70.5659, 24.2348, 70.6459, 24.3790, 70.9669, 24.7176, 71.0341,
@@ -56,7 +57,7 @@ object IndiaZonePolygons {
                 14.9574, 74.2597, 14.3893, 70.2459,
             ),
         ),
-        IndiaZone.CENTRAL to listOf(
+        ZoneKey("india", "central-zone") to listOf(
             doubleArrayOf(
                 27.3800, 83.8538, 26.6278, 84.4588, 26.6143, 84.1106, 26.4239, 84.0427,
                 26.3150, 84.1985, 26.1277, 84.0729, 25.7245, 84.6466, 25.7022, 84.0983,
@@ -100,7 +101,7 @@ object IndiaZonePolygons {
                 27.3800, 83.8538,
             ),
         ),
-        IndiaZone.NORTHERN to listOf(
+        ZoneKey("india", "northern-zone") to listOf(
             doubleArrayOf(
                 24.6119, 70.9830, 24.7375, 71.0438, 25.3813, 70.6441, 25.6620, 70.6132,
                 25.6582, 70.2912, 26.7628, 69.4391, 27.2189, 69.4949, 28.0550, 70.3592,
@@ -133,7 +134,7 @@ object IndiaZonePolygons {
                 24.6458, 72.0758, 24.6119, 70.9830,
             ),
         ),
-        IndiaZone.EASTERN to listOf(
+        ZoneKey("india", "eastern-zone") to listOf(
             doubleArrayOf(
                 20.7197, 89.4116, 18.8569, 85.3308, 19.1533, 84.6782, 18.7818, 84.3232,
                 18.7484, 84.0945, 18.8117, 83.8765, 19.0998, 83.6362, 18.8312, 83.4171,
@@ -164,7 +165,7 @@ object IndiaZonePolygons {
                 23.0519, 88.8863, 20.7197, 89.4116,
             ),
         ),
-        IndiaZone.NORTH_EASTERN to listOf(
+        ZoneKey("india", "north-eastern-zone") to listOf(
             doubleArrayOf(
                 27.2079, 88.0085, 27.8124, 88.1577, 27.9471, 88.0850, 28.1801, 88.6362,
                 28.0502, 88.9299, 27.4717, 88.8083, 27.3349, 88.9316, 27.1316, 88.7630,
@@ -189,19 +190,23 @@ object IndiaZonePolygons {
         ),
     )
 
-    /** Returns every [IndiaZone] whose boundary polygon contains ([lat], [lng]). */
-    fun zonesFor(lat: Double, lng: Double): List<IndiaZone> {
+    fun hasPolygon(key: ZoneKey): Boolean = key in zoneRings
+
+    fun contains(key: ZoneKey, lat: Double, lng: Double): Boolean {
+        if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+            return false
+        }
+        return zoneRings[key]?.any { ring -> pointInRing(lat, lng, ring) } == true
+    }
+
+    fun matchingIndiaKeys(lat: Double, lng: Double): List<ZoneKey> {
         if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
             return emptyList()
         }
-        return IndiaZone.entries.filter { zone ->
-            zoneRings[zone]?.any { ring -> pointInRing(lat, lng, ring) } == true
-        }
+        return zoneRings.entries.filter { (_, rings) ->
+            rings.any { ring -> pointInRing(lat, lng, ring) }
+        }.map { it.key }
     }
-
-    /** Returns the primary [IndiaZone] containing ([lat], [lng]), if inside India. */
-    fun primaryZoneFor(lat: Double, lng: Double): IndiaZone? =
-        zonesFor(lat, lng).firstOrNull()
 
     private fun pointInRing(lat: Double, lng: Double, ring: DoubleArray): Boolean {
         val count = ring.size / 2

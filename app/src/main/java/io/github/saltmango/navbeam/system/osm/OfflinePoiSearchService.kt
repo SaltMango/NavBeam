@@ -7,9 +7,10 @@ import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.data.PlacePrediction
 import io.github.saltmango.navbeam.nav.data.PlacesSearchResult
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
-import io.github.saltmango.navbeam.nav.offline.IndiaZonePolygons
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.offline.ZoneCoverageValidator
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import java.io.File
 import java.util.Locale
@@ -27,7 +28,7 @@ interface PoiDatabase : AutoCloseable {
 
 internal data class ParsedPoiMatch(
     val poiId: Long,
-    val zone: IndiaZone,
+    val zone: InstalledZone,
     val name: String,
     val secondary: String,
     val lat: Double,
@@ -52,7 +53,7 @@ class OfflinePoiSearchService(
         val zones = zoneStore.downloadedZones.value
         if (zones.isEmpty()) {
             return@withContext PlacesSearchResult.Error(
-                "Download an offline India zone in Offline Maps to search places."
+                "Download an offline map zone in Offline Maps to search places.",
             )
         }
 
@@ -61,7 +62,7 @@ class OfflinePoiSearchService(
         var hadReadablePoiFile = false
 
         for (zone in zones) {
-            val poiFile = zoneStore.poiFileFor(zone) ?: continue
+            val poiFile = zoneStore.poiFileFor(zone.key) ?: continue
             if (!poiFile.isFile || poiFile.length() == 0L) continue
             try {
                 databaseOpener(poiFile).use { db ->
@@ -70,13 +71,13 @@ class OfflinePoiSearchService(
                     matches += searchZoneDatabase(db, schema, zone, trimmed, bias)
                 }
             } catch (e: Exception) {
-                AppLog.w(TAG, "POI search failed for ${zone.id}: ${e.message}")
+                AppLog.w(TAG, "POI search failed for ${zone.key.value}: ${e.message}")
             }
         }
 
         if (!hadReadablePoiFile) {
             return@withContext PlacesSearchResult.Error(
-                "Offline POI index unavailable. Re-download or import a valid .poi file."
+                "Offline POI index unavailable. Re-download or import a valid .poi file.",
             )
         }
 
@@ -90,12 +91,12 @@ class OfflinePoiSearchService(
                             0.0
                         }
                     }
-                    .thenBy { it.name.length }
+                    .thenBy { it.name.length },
             )
             .take(MAX_RESULTS)
             .map { match ->
                 PlacePrediction(
-                    placeId = encodePlaceId(match.zone, match.poiId),
+                    placeId = encodePlaceId(match.zone.key, match.poiId),
                     primaryText = match.name,
                     secondaryText = match.secondary,
                 )
@@ -106,8 +107,8 @@ class OfflinePoiSearchService(
 
     suspend fun fetchPlaceLocation(placeId: String, fallbackName: String): SharedLocation? =
         withContext(dispatchers.io) {
-            val (zone, poiId) = decodePlaceId(placeId) ?: return@withContext null
-            val poiFile = zoneStore.poiFileFor(zone) ?: return@withContext null
+            val (zoneKey, poiId) = decodePlaceId(placeId) ?: return@withContext null
+            val poiFile = zoneStore.poiFileFor(zoneKey) ?: return@withContext null
             if (!poiFile.isFile || poiFile.length() == 0L) return@withContext null
 
             try {
@@ -142,8 +143,8 @@ class OfflinePoiSearchService(
         val downloaded = zoneStore.downloadedZones.value
         if (downloaded.isEmpty()) return@withContext null
 
-        val candidateZones = IndiaZonePolygons.zonesFor(lat, lng)
-            .filter { it in downloaded }
+        val candidateZones = downloaded
+            .filter { ZoneCoverageValidator.zoneContains(it.toDescriptor(), lat, lng) }
             .ifEmpty { downloaded.toList() }
 
         val target = GeoPoint(lat, lng)
@@ -151,7 +152,7 @@ class OfflinePoiSearchService(
         var bestDistance = Double.MAX_VALUE
 
         for (zone in candidateZones) {
-            val poiFile = zoneStore.poiFileFor(zone) ?: continue
+            val poiFile = zoneStore.poiFileFor(zone.key) ?: continue
             if (!poiFile.isFile || poiFile.length() == 0L) continue
             try {
                 databaseOpener(poiFile).use { db ->
@@ -199,7 +200,7 @@ class OfflinePoiSearchService(
                     }
                 }
             } catch (e: Exception) {
-                AppLog.w(TAG, "Reverse geocode query failed for ${zone.id}: ${e.message}")
+                AppLog.w(TAG, "Reverse geocode query failed for ${zone.key.value}: ${e.message}")
             }
         }
 
@@ -209,7 +210,7 @@ class OfflinePoiSearchService(
     private fun searchZoneDatabase(
         db: PoiDatabase,
         schema: PoiSchema,
-        zone: IndiaZone,
+        zone: InstalledZone,
         query: String,
         bias: GeoPoint?,
     ): List<ParsedPoiMatch> {
@@ -320,15 +321,15 @@ class OfflinePoiSearchService(
         private const val MAX_QUERY_TOKENS = 4
         private const val REVERSE_DELTA_DEG = 0.025
         private val WHITESPACE_REGEX = Regex("\\s+")
-        private val PLACE_ID_REGEX = Regex("^osm:([a-z0-9-]+):(\\d+)$")
+        private val PLACE_ID_REGEX = Regex("^osm:([a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+):(\\d+)$")
 
-        fun encodePlaceId(zone: IndiaZone, poiId: Long): String = "osm:${zone.id}:$poiId"
+        fun encodePlaceId(zoneKey: ZoneKey, poiId: Long): String = "osm:${zoneKey.value}:$poiId"
 
-        fun decodePlaceId(placeId: String): Pair<IndiaZone, Long>? {
+        fun decodePlaceId(placeId: String): Pair<ZoneKey, Long>? {
             val m = PLACE_ID_REGEX.matchEntire(placeId.trim()) ?: return null
-            val zone = IndiaZone.fromId(m.groupValues[1]) ?: return null
+            val key = ZoneKey.parse(m.groupValues[1]) ?: return null
             val id = m.groupValues[2].toLongOrNull() ?: return null
-            return zone to id
+            return key to id
         }
 
         fun escapeSqlLike(token: String): String =
@@ -403,7 +404,7 @@ class OfflinePoiSearchService(
                 .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
         }
 
-        fun buildSecondaryText(tags: Map<String, String>, primary: String, zone: IndiaZone): String {
+        fun buildSecondaryText(tags: Map<String, String>, primary: String, zone: InstalledZone): String {
             val parts = LinkedHashSet<String>()
             val category = fallbackCategoryLabel(tags)
             if (category != null && !category.equals(primary, ignoreCase = true)) {
@@ -425,7 +426,7 @@ class OfflinePoiSearchService(
                 parts.add(postcode)
             }
             if (parts.isEmpty()) {
-                parts.add(zone.displayName)
+                parts.add(zone.name)
             }
             return parts.joinToString(" · ")
         }

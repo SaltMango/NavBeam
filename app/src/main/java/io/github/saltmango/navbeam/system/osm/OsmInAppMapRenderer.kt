@@ -106,7 +106,7 @@ internal class OsmInAppMapRenderer(
                         if (onOpenOfflineZones != null) {
                             NavBeamButton(
                                 label = zoneCoverageIssue.requiredZone?.let { "Get" } ?: "Zones",
-                                onClick = { onOpenOfflineZones(zoneCoverageIssue.requiredZone) },
+                                onClick = { onOpenOfflineZones(zoneCoverageIssue.requiredZone?.key) },
                                 variant = BtnVariant.Primary,
                                 size = BtnSize.Sm,
                             )
@@ -161,7 +161,7 @@ internal class OsmInAppMapRenderer(
                     Text(
                         text = when {
                             zoneCoverageIssue != null -> zoneCoverageIssue.message
-                            else -> "Download an India zone or import a PMTiles map."
+                            else -> "Download a map zone or import a PMTiles map."
                         },
                         color = colors.textLo,
                         fontSize = 12.5.sp,
@@ -172,11 +172,11 @@ internal class OsmInAppMapRenderer(
                         Spacer(Modifier.height(14.dp))
                         NavBeamButton(
                             label = when {
-                                zoneCoverageIssue?.requiredZone != null -> "Download ${zoneCoverageIssue.requiredZone?.displayName}"
+                                zoneCoverageIssue?.requiredZone != null -> "Download ${zoneCoverageIssue.requiredZone?.name}"
                                 else -> "Manage Offline Zones"
                             },
                             icon = NavBeamIcons.Download,
-                            onClick = { onOpenOfflineZones(zoneCoverageIssue?.requiredZone) },
+                            onClick = { onOpenOfflineZones(zoneCoverageIssue?.requiredZone?.key) },
                             variant = BtnVariant.Primary,
                             size = BtnSize.Sm,
                         )

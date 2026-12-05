@@ -227,7 +227,21 @@ class MenuViewModelTest {
     @Test
     fun `downloadedZonesFlow updates menu ui state for osm zone readiness`() = runTest {
         val settings = FakeSettingsPort()
-        val zonesFlow = MutableStateFlow(emptySet<io.github.saltmango.navbeam.nav.offline.IndiaZone>())
+        val zonesFlow = MutableStateFlow(emptySet<io.github.saltmango.navbeam.nav.offline.InstalledZone>())
+        val southern = io.github.saltmango.navbeam.nav.offline.InstalledZone(
+            key = io.github.saltmango.navbeam.nav.offline.ZoneKey("india", "southern-zone"),
+            countryName = "India",
+            name = "Southern Zone",
+            coverage = "Kerala, Tamil Nadu",
+            version = "india-2026-12",
+            sha256 = "a".repeat(64),
+            pmtilesFile = "southern-zone.pmtiles",
+            poiFile = "southern-zone.poi",
+            rd5Count = 15,
+            bbox = null,
+            totalBytes = 512L,
+            downloadedAtMs = 1_700_000_000_000L,
+        )
         val vm = MenuViewModel(
             settings = settings,
             diagnostics = FakeDiagPort(),
@@ -239,10 +253,10 @@ class MenuViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.uiState.value.downloadedZones.isEmpty())
 
-        zonesFlow.value = setOf(io.github.saltmango.navbeam.nav.offline.IndiaZone.SOUTHERN)
+        zonesFlow.value = setOf(southern)
         advanceUntilIdle()
         assertEquals(
-            setOf(io.github.saltmango.navbeam.nav.offline.IndiaZone.SOUTHERN),
+            setOf(southern),
             vm.uiState.value.downloadedZones,
         )
     }

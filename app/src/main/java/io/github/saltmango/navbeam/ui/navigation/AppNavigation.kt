@@ -76,7 +76,7 @@ sealed class Screen(val route: String) {
     object Rides : Screen("rides")
     object OfflineMaps : Screen("offline_maps?zone={zone}") {
         fun createRoute(zoneId: String? = null): String =
-            if (zoneId.isNullOrBlank()) "offline_maps" else "offline_maps?zone=$zoneId"
+            if (zoneId.isNullOrBlank()) "offline_maps" else "offline_maps?zone=${android.net.Uri.encode(zoneId)}"
     }
 }
 
@@ -360,7 +360,7 @@ fun AppNavigation(
                             menuViewModel = menuViewModel,
                             profileSetupViewModel = profileSetupViewModel,
                             onOpenOfflineZones = { zone ->
-                                navController.navigate(Screen.OfflineMaps.createRoute(zone?.id))
+                                navController.navigate(Screen.OfflineMaps.createRoute(zone?.value))
                             },
                             onSentToDash = { destName ->
                                 dashViewModel.setDestination(

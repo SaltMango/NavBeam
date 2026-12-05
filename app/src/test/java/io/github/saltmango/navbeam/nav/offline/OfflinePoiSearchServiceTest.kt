@@ -1,10 +1,10 @@
 package io.github.saltmango.navbeam.nav.offline
 
-import io.github.saltmango.navbeam.system.osm.PoiDatabase
-import io.github.saltmango.navbeam.system.osm.OfflinePoiSearchService
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.data.PlacesSearchResult
+import io.github.saltmango.navbeam.system.osm.OfflinePoiSearchService
+import io.github.saltmango.navbeam.system.osm.PoiDatabase
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,20 +36,41 @@ class OfflinePoiSearchServiceTest {
         override val networking: CoroutineDispatcher = d
     }
 
+    private fun installedZone(
+        countryId: String,
+        zoneId: String,
+        name: String = zoneId,
+    ): InstalledZone = InstalledZone(
+        key = ZoneKey(countryId, zoneId),
+        countryName = countryId.replaceFirstChar { it.uppercaseChar() },
+        name = name,
+        coverage = "",
+        version = "$countryId-2026-12",
+        sha256 = "a".repeat(64),
+        pmtilesFile = "$zoneId.pmtiles",
+        poiFile = "$zoneId.poi",
+        rd5Count = 1,
+        bbox = null,
+        totalBytes = 1024L,
+        downloadedAtMs = 1_700_000_000_000L,
+    )
+
     private class FakeZoneStore(
-        zones: Set<IndiaZone>,
-        private val poiFiles: Map<IndiaZone, File> = emptyMap(),
+        zones: Set<InstalledZone>,
+        private val poiFiles: Map<ZoneKey, File> = emptyMap(),
     ) : OfflineZoneStore {
-        override val zonesState: StateFlow<Map<IndiaZone, ZoneDownloadState>> = MutableStateFlow(emptyMap())
-        override val downloadedZones: StateFlow<Set<IndiaZone>> = MutableStateFlow(zones)
-        override fun downloadZone(zone: IndiaZone) = Unit
-        override fun cancelDownload(zone: IndiaZone) = Unit
-        override fun deleteZone(zone: IndiaZone) = Unit
-        override suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?) =
+        override val catalogState: StateFlow<OfflineCatalogState> = MutableStateFlow(OfflineCatalogState())
+        override val zonesState: StateFlow<Map<ZoneKey, ZoneDownloadState>> = MutableStateFlow(emptyMap())
+        override val downloadedZones: StateFlow<Set<InstalledZone>> = MutableStateFlow(zones)
+        override fun refreshCatalog(force: Boolean) = Unit
+        override fun downloadZone(key: ZoneKey) = Unit
+        override fun cancelDownload(key: ZoneKey) = Unit
+        override fun deleteZone(key: ZoneKey) = Unit
+        override suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?) =
             Result.failure<String>(UnsupportedOperationException())
-        override fun mapFileFor(zone: IndiaZone): File? = null
-        override fun poiFileFor(zone: IndiaZone): File? = poiFiles[zone]
-        override fun segmentsDirFor(zone: IndiaZone): File? = null
+        override fun mapFileFor(key: ZoneKey): File? = null
+        override fun poiFileFor(key: ZoneKey): File? = poiFiles[key]
+        override fun segmentsDirFor(key: ZoneKey): File? = null
     }
 
     private class FakePoiDb(
@@ -80,7 +101,8 @@ class OfflinePoiSearchServiceTest {
     fun searchPredictions_supportsPointIndexFtsAndProximityRanking() = runTest {
         val d = UnconfinedTestDispatcher(testScheduler)
         val poiFile = tempFolder.newFile("southern.poi").apply { writeText("stub") }
-        val store = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to poiFile))
+        val southern = installedZone("india", "southern-zone", "Southern Zone")
+        val store = FakeZoneStore(setOf(southern), mapOf(southern.key to poiFile))
         var recordedSql = ""
 
         val service = OfflinePoiSearchService(
@@ -108,10 +130,10 @@ class OfflinePoiSearchServiceTest {
         val preds = (result as PlacesSearchResult.Success).predictions
         assertEquals(3, preds.size)
         // Exact name "Cafe" scores highest despite being farther, followed by closer "MG Road Cafe".
-        assertEquals("osm:southern-zone:30", preds[0].placeId)
+        assertEquals("osm:india/southern-zone:30", preds[0].placeId)
         assertEquals("Cafe", preds[0].primaryText)
         assertTrue(preds[0].secondaryText.contains("Chennai"))
-        assertEquals("osm:southern-zone:10", preds[1].placeId)
+        assertEquals("osm:india/southern-zone:10", preds[1].placeId)
         assertEquals("MG Road Cafe", preds[1].primaryText)
     }
 
@@ -119,7 +141,8 @@ class OfflinePoiSearchServiceTest {
     fun searchPredictions_supportsLegacyRTreeSchemaAndFtsFallbackToLike() = runTest {
         val d = UnconfinedTestDispatcher(testScheduler)
         val poiFile = tempFolder.newFile("western.poi").apply { writeText("stub") }
-        val store = FakeZoneStore(setOf(IndiaZone.WESTERN), mapOf(IndiaZone.WESTERN to poiFile))
+        val western = installedZone("india", "western-zone", "Western Zone")
+        val store = FakeZoneStore(setOf(western), mapOf(western.key to poiFile))
         var likeSqlSeen = false
         var likeArgSeen = ""
 
@@ -149,35 +172,48 @@ class OfflinePoiSearchServiceTest {
         assertTrue(likeArgSeen.contains("\\_"))
         val preds = (result as PlacesSearchResult.Success).predictions
         assertEquals(1, preds.size)
-        assertEquals("osm:western-zone:77", preds[0].placeId)
+        assertEquals("osm:india/western-zone:77", preds[0].placeId)
         assertEquals("100% Fuel_Stop", preds[0].primaryText)
     }
 
     @Test
-    fun fetchPlaceLocation_resolvesEncodedOsmPlaceId() = runTest {
+    fun fetchPlaceLocation_resolvesEncodedOsmPlaceIdAcrossCountriesWithSharedZoneId() = runTest {
         val d = UnconfinedTestDispatcher(testScheduler)
-        val poiFile = tempFolder.newFile("southern.poi").apply { writeText("stub") }
-        val store = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to poiFile))
+        val indiaPoi = tempFolder.newFile("india_central.poi").apply { writeText("india") }
+        val ukPoi = tempFolder.newFile("uk_central.poi").apply { writeText("uk") }
+        val indiaCentral = installedZone("india", "central-zone", "Central Zone")
+        val ukCentral = installedZone("uk", "central-zone", "Midlands")
+        val store = FakeZoneStore(
+            setOf(indiaCentral, ukCentral),
+            mapOf(indiaCentral.key to indiaPoi, ukCentral.key to ukPoi),
+        )
 
         val service = OfflinePoiSearchService(
             zoneStore = store,
             dispatchers = testDispatchers(d),
-            databaseOpener = {
+            databaseOpener = { file ->
                 FakePoiDb(
                     tables = setOf("poi_data", "poi_index"),
                     indexColumns = setOf("id", "lat", "lon"),
                 ) { _, args ->
                     assertEquals("42", args[0])
-                    listOf(arrayOf("name=Cubbon Park\nleisure=park", "12.9763", "77.5929"))
+                    if (file == ukPoi) {
+                        listOf(arrayOf("name=Birmingham New Street\nrailway=station", "52.4778", "-1.8990"))
+                    } else {
+                        listOf(arrayOf("name=Upper Lake\nnatural=water", "23.2485", "77.3720"))
+                    }
                 }
             },
         )
 
-        val loc = service.fetchPlaceLocation("osm:southern-zone:42", "Fallback")
-        assertNotNull(loc)
-        assertEquals("Cubbon Park", loc?.name)
-        assertEquals(12.9763, loc!!.lat, 1e-4)
-        assertEquals(77.5929, loc.lng, 1e-4)
+        val ukLoc = service.fetchPlaceLocation("osm:uk/central-zone:42", "Fallback")
+        assertNotNull(ukLoc)
+        assertEquals("Birmingham New Street", ukLoc?.name)
+        assertEquals(52.4778, ukLoc!!.lat, 1e-4)
+        assertEquals(-1.8990, ukLoc.lng, 1e-4)
+
+        val indiaLoc = service.fetchPlaceLocation("osm:india/central-zone:42", "Fallback")
+        assertEquals("Upper Lake", indiaLoc?.name)
 
         assertNull(service.fetchPlaceLocation("ChIJGooglePlaceId", "Fallback"))
     }
@@ -186,7 +222,8 @@ class OfflinePoiSearchServiceTest {
     fun reverseGeocode_picksNearestNamedPoiWithCity() = runTest {
         val d = UnconfinedTestDispatcher(testScheduler)
         val poiFile = tempFolder.newFile("southern.poi").apply { writeText("stub") }
-        val store = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to poiFile))
+        val southern = installedZone("india", "southern-zone", "Southern Zone")
+        val store = FakeZoneStore(setOf(southern), mapOf(southern.key to poiFile))
 
         val service = OfflinePoiSearchService(
             zoneStore = store,
@@ -212,7 +249,8 @@ class OfflinePoiSearchServiceTest {
     fun searchPredictions_supportsAddressOnlyPoiEntriesWithoutNameTag() = runTest {
         val d = UnconfinedTestDispatcher(testScheduler)
         val poiFile = tempFolder.newFile("southern_addr.poi").apply { writeText("stub") }
-        val store = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to poiFile))
+        val southern = installedZone("india", "southern-zone", "Southern Zone")
+        val store = FakeZoneStore(setOf(southern), mapOf(southern.key to poiFile))
 
         val service = OfflinePoiSearchService(
             zoneStore = store,
@@ -238,7 +276,7 @@ class OfflinePoiSearchServiceTest {
         assertTrue(result is PlacesSearchResult.Success)
         val preds = (result as PlacesSearchResult.Success).predictions
         assertEquals(1, preds.size)
-        assertEquals("osm:southern-zone:91", preds[0].placeId)
+        assertEquals("osm:india/southern-zone:91", preds[0].placeId)
         assertEquals("42 12th Main Road, Bengaluru", preds[0].primaryText)
         assertTrue(preds[0].secondaryText.contains("560038"))
     }
@@ -248,9 +286,10 @@ class OfflinePoiSearchServiceTest {
         assertEquals("a\\%b\\_c\\\\d", OfflinePoiSearchService.escapeSqlLike("a%b_c\\d"))
         assertEquals("mg* road*", OfflinePoiSearchService.buildFtsMatchQuery(listOf("mg", "road!")))
         assertEquals(
-            IndiaZone.EASTERN to 12345L,
-            OfflinePoiSearchService.decodePlaceId("osm:eastern-zone:12345"),
+            ZoneKey("india", "eastern-zone") to 12345L,
+            OfflinePoiSearchService.decodePlaceId("osm:india/eastern-zone:12345"),
         )
+        assertNull(OfflinePoiSearchService.decodePlaceId("osm:eastern-zone:12345"))
         assertNull(OfflinePoiSearchService.decodePlaceId("not-an-osm-id"))
     }
 }

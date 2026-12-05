@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -59,48 +60,156 @@ class OfflineMapValidatorTest {
     private val validPoiTables = setOf("metadata", "poi_categories", "poi_category_map", "poi_data")
 
     @Test
-    fun parseManifest_parsesValidZonesAndNormalizesChecksum() {
-        val raw = JSONObject().apply {
-            put("version", "india-2026-12")
-            put(
-                "zones",
-                JSONArray().apply {
-                    put(
-                        JSONObject().apply {
-                            put("id", "southern-zone")
-                            put("fileName", "southern-zone.zip")
-                            put("sizeBytes", 123_456L)
-                            put("sha256", "A".repeat(64))
-                        },
-                    )
-                },
-            )
-        }.toString()
+    fun parseCatalog_parsesMultiCountryCatalogWithOptionalBboxAndNormalizesChecksum() {
+        val raw = OfflineMapTestFixtures.catalogJson(
+            countries = listOf(
+                OfflineMapTestFixtures.CatalogCountrySpec(
+                    id = "india",
+                    name = "India",
+                    version = "india-2026-12",
+                    zones = listOf(
+                        OfflineMapTestFixtures.CatalogZoneSpec(
+                            id = "southern-zone",
+                            name = "Southern Zone",
+                            coverage = "Kerala, Tamil Nadu",
+                            fileName = "southern-zone.zip",
+                            downloadUrl = "https://github.com/SaltMango/navbeam-maps/releases/download/india-2026-12/southern-zone.zip",
+                            sizeBytes = 512_000_000L,
+                            sha256 = "A".repeat(64),
+                            pmtilesFile = "southern-zone.pmtiles",
+                            poiFile = "southern-zone.poi",
+                            rd5Count = 15,
+                            bbox = GeoBoundingBox(68.0, 6.5, 94.2, 20.0),
+                        ),
+                    ),
+                ),
+                OfflineMapTestFixtures.CatalogCountrySpec(
+                    id = "uk",
+                    name = "United Kingdom",
+                    version = "uk-2026-12",
+                    zones = listOf(
+                        OfflineMapTestFixtures.CatalogZoneSpec(
+                            id = "england-south",
+                            name = "Southern England",
+                            coverage = "London, Kent, Devon",
+                            fileName = "england-south.zip",
+                            downloadUrl = "https://github.com/SaltMango/navbeam-maps/releases/download/uk-2026-12/england-south.zip",
+                            sizeBytes = 256_000_000L,
+                            sha256 = "B".repeat(64),
+                            pmtilesFile = "england-south.pmtiles",
+                            poiFile = "england-south.poi",
+                            rd5Count = 8,
+                            bbox = null,
+                        ),
+                    ),
+                ),
+            ),
+        )
 
-        val parsed = OfflineMapValidator.parseManifest(raw)
-        val asset = parsed.getValue("southern-zone")
-        assertEquals("india-2026-12", asset.version)
-        assertEquals("southern-zone.zip", asset.fileName)
-        assertEquals(123_456L, asset.sizeBytes)
-        assertEquals("a".repeat(64), asset.sha256)
+        val catalog = OfflineMapValidator.parseCatalog(raw)
+        assertEquals(1, catalog.schemaVersion)
+        assertEquals(2, catalog.countries.size)
+
+        val indiaZone = catalog.findZone(ZoneKey("india", "southern-zone"))!!
+        assertEquals("india-2026-12", indiaZone.countryVersion)
+        assertEquals("a".repeat(64), indiaZone.sha256)
+        assertEquals(15, indiaZone.rd5Count)
+        assertEquals(GeoBoundingBox(68.0, 6.5, 94.2, 20.0), indiaZone.bbox)
+
+        val ukZone = catalog.findZone(ZoneKey("uk", "england-south"))!!
+        assertEquals("United Kingdom", ukZone.countryName)
+        assertEquals("b".repeat(64), ukZone.sha256)
+        assertNull(ukZone.bbox)
     }
 
     @Test(expected = IOException::class)
-    fun parseManifest_rejectsMissingVersion() {
-        val raw = """{"zones":[{"id":"southern-zone","fileName":"southern-zone.zip","sizeBytes":1024,"sha256":"${"a".repeat(64)}"}]}"""
-        OfflineMapValidator.parseManifest(raw)
+    fun parseCatalog_rejectsUnsupportedSchemaVersion() {
+        val raw = """{"schemaVersion":2,"updatedAtUtc":"2026-12-05T10:00:00Z","countries":[]}"""
+        OfflineMapValidator.parseCatalog(raw)
     }
 
     @Test(expected = IOException::class)
-    fun parseManifest_rejectsInvalidSha256() {
-        val raw = """{"version":"v1","zones":[{"id":"southern-zone","fileName":"southern-zone.zip","sizeBytes":1024,"sha256":"not-a-sha"}]}"""
-        OfflineMapValidator.parseManifest(raw)
+    fun parseCatalog_rejectsInvalidSha256() {
+        val raw = OfflineMapTestFixtures.catalogJson(
+            countries = listOf(
+                OfflineMapTestFixtures.CatalogCountrySpec(
+                    id = "india",
+                    name = "India",
+                    version = "india-2026-12",
+                    zones = listOf(
+                        OfflineMapTestFixtures.CatalogZoneSpec(
+                            id = "southern-zone",
+                            name = "Southern Zone",
+                            coverage = "Kerala",
+                            fileName = "southern-zone.zip",
+                            downloadUrl = "https://github.com/SaltMango/navbeam-maps/releases/download/india-2026-12/southern-zone.zip",
+                            sizeBytes = 1024L,
+                            sha256 = "not-a-sha",
+                            pmtilesFile = "southern-zone.pmtiles",
+                            poiFile = "southern-zone.poi",
+                            rd5Count = 1,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        OfflineMapValidator.parseCatalog(raw)
     }
 
     @Test(expected = IOException::class)
-    fun parseManifest_rejectsOversizedBundle() {
-        val raw = """{"version":"v1","zones":[{"id":"southern-zone","fileName":"southern-zone.zip","sizeBytes":${OfflineMapValidator.MAX_BUNDLE_BYTES},"sha256":"${"a".repeat(64)}"}]}"""
-        OfflineMapValidator.parseManifest(raw)
+    fun parseCatalog_rejectsOversizedBundle() {
+        val raw = OfflineMapTestFixtures.catalogJson(
+            countries = listOf(
+                OfflineMapTestFixtures.CatalogCountrySpec(
+                    id = "india",
+                    name = "India",
+                    version = "india-2026-12",
+                    zones = listOf(
+                        OfflineMapTestFixtures.CatalogZoneSpec(
+                            id = "southern-zone",
+                            name = "Southern Zone",
+                            coverage = "Kerala",
+                            fileName = "southern-zone.zip",
+                            downloadUrl = "https://github.com/SaltMango/navbeam-maps/releases/download/india-2026-12/southern-zone.zip",
+                            sizeBytes = OfflineMapValidator.MAX_BUNDLE_BYTES,
+                            sha256 = "a".repeat(64),
+                            pmtilesFile = "southern-zone.pmtiles",
+                            poiFile = "southern-zone.poi",
+                            rd5Count = 1,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        OfflineMapValidator.parseCatalog(raw)
+    }
+
+    @Test(expected = IOException::class)
+    fun parseCatalog_rejectsUntrustedDownloadHost() {
+        val raw = OfflineMapTestFixtures.catalogJson(
+            countries = listOf(
+                OfflineMapTestFixtures.CatalogCountrySpec(
+                    id = "india",
+                    name = "India",
+                    version = "india-2026-12",
+                    zones = listOf(
+                        OfflineMapTestFixtures.CatalogZoneSpec(
+                            id = "southern-zone",
+                            name = "Southern Zone",
+                            coverage = "Kerala",
+                            fileName = "southern-zone.zip",
+                            downloadUrl = "https://evil.example.com/southern-zone.zip",
+                            sizeBytes = 1024L,
+                            sha256 = "a".repeat(64),
+                            pmtilesFile = "southern-zone.pmtiles",
+                            poiFile = "southern-zone.poi",
+                            rd5Count = 1,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        OfflineMapValidator.parseCatalog(raw)
     }
 
     @Test
@@ -172,7 +281,6 @@ class OfflineMapValidatorTest {
 
         val corruptedCrc = tempFolder.newFile("bad_crc.rd5")
         val bytes = validBytes.copyOf()
-        // crcData sits at trailer offset +8..+11 (bytes.size - 112 + 8 = bytes.size - 104)
         bytes[bytes.size - 104] = (bytes[bytes.size - 104].toInt() xor 0xFF).toByte()
         corruptedCrc.writeBytes(bytes)
         assertTrue(runCatching { OfflineMapValidator.validateRd5File(corruptedCrc) }.isFailure)
@@ -188,37 +296,55 @@ class OfflineMapValidatorTest {
     }
 
     @Test
-    fun extractAndValidateZoneZip_extractsValidBundleAndBlocksZipSlipOrWrongEntries() {
-        val zone = IndiaZone.SOUTHERN
-        val validZip = tempFolder.newFile("${zone.id}.zip")
+    fun extractAndValidateZoneZip_extractsValidBundleVerifiesRd5CountAndBlocksZipSlip() {
+        val validZip = tempFolder.newFile("southern-zone.zip")
         OfflineMapTestFixtures.writeZoneZip(
             dest = validZip,
-            zone = zone,
-            segmentNames = listOf(zone.rd5Segments.first()),
+            pmtilesFileName = "southern-zone.pmtiles",
+            poiFileName = "southern-zone.poi",
+            segmentNames = listOf("E75_N10.rd5", "E75_N15.rd5"),
         )
 
         val staging = File(tempFolder.root, "staging-valid")
         val rd5Count = OfflineMapValidator.extractAndValidateZoneZip(
             zipFile = validZip,
-            zone = zone,
+            pmtilesFileName = "southern-zone.pmtiles",
+            poiFileName = "southern-zone.poi",
+            expectedRd5Count = 2,
             stagingDir = staging,
             sqliteTableInspector = { validPoiTables },
         )
-        assertEquals(1, rd5Count)
-        assertTrue(File(staging, zone.mapFileName).isFile)
-        assertTrue(File(staging, zone.poiFileName).isFile)
-        assertTrue(File(staging, "segments/${zone.rd5Segments.first()}").isFile)
+        assertEquals(2, rd5Count)
+        assertTrue(File(staging, "southern-zone.pmtiles").isFile)
+        assertTrue(File(staging, "southern-zone.poi").isFile)
+        assertTrue(File(staging, "segments/E75_N10.rd5").isFile)
+        assertTrue(File(staging, "segments/E75_N15.rd5").isFile)
+
+        // Mismatched rd5Count must fail with IOException
+        val mismatchError = runCatching {
+            OfflineMapValidator.extractAndValidateZoneZip(
+                zipFile = validZip,
+                pmtilesFileName = "southern-zone.pmtiles",
+                poiFileName = "southern-zone.poi",
+                expectedRd5Count = 15,
+                stagingDir = File(tempFolder.root, "staging-count-mismatch"),
+                sqliteTableInspector = { validPoiTables },
+            )
+        }.exceptionOrNull()
+        assertTrue(mismatchError is IOException)
 
         // Zip-Slip path traversal must throw SecurityException
         val zipSlip = tempFolder.newFile("slip.zip")
         OfflineMapTestFixtures.writeCustomZip(
             zipSlip,
-            mapOf("../evil.map" to OfflineMapTestFixtures.buildValidMapBytes()),
+            mapOf("../evil.pmtiles" to OfflineMapTestFixtures.buildValidMapBytes()),
         )
         val slipError = runCatching {
             OfflineMapValidator.extractAndValidateZoneZip(
                 zipFile = zipSlip,
-                zone = zone,
+                pmtilesFileName = "southern-zone.pmtiles",
+                poiFileName = "southern-zone.poi",
+                expectedRd5Count = 1,
                 stagingDir = File(tempFolder.root, "staging-slip"),
                 sqliteTableInspector = { validPoiTables },
             )
@@ -229,13 +355,16 @@ class OfflineMapValidatorTest {
         val wrongZoneZip = tempFolder.newFile("wrong.zip")
         OfflineMapTestFixtures.writeZoneZip(
             dest = wrongZoneZip,
-            zone = IndiaZone.NORTHERN,
-            segmentNames = listOf(IndiaZone.NORTHERN.rd5Segments.first()),
+            pmtilesFileName = "northern-zone.pmtiles",
+            poiFileName = "northern-zone.poi",
+            segmentNames = listOf("E75_N25.rd5"),
         )
         val wrongZoneError = runCatching {
             OfflineMapValidator.extractAndValidateZoneZip(
                 zipFile = wrongZoneZip,
-                zone = zone,
+                pmtilesFileName = "southern-zone.pmtiles",
+                poiFileName = "southern-zone.poi",
+                expectedRd5Count = 1,
                 stagingDir = File(tempFolder.root, "staging-wrong"),
                 sqliteTableInspector = { validPoiTables },
             )
@@ -245,6 +374,86 @@ class OfflineMapValidatorTest {
 }
 
 internal object OfflineMapTestFixtures {
+    data class CatalogZoneSpec(
+        val id: String,
+        val name: String,
+        val coverage: String,
+        val fileName: String,
+        val downloadUrl: String,
+        val sizeBytes: Long,
+        val sha256: String,
+        val pmtilesFile: String,
+        val poiFile: String,
+        val rd5Count: Int,
+        val bbox: GeoBoundingBox? = null,
+    )
+
+    data class CatalogCountrySpec(
+        val id: String,
+        val name: String,
+        val version: String,
+        val generatedAtUtc: String = "2026-12-01T04:15:00Z",
+        val zones: List<CatalogZoneSpec>,
+    )
+
+    fun catalogJson(
+        schemaVersion: Int = 1,
+        updatedAtUtc: String = "2026-12-05T10:00:00Z",
+        countries: List<CatalogCountrySpec>,
+    ): String = JSONObject().apply {
+        put("schemaVersion", schemaVersion)
+        put("updatedAtUtc", updatedAtUtc)
+        put(
+            "countries",
+            JSONArray().apply {
+                for (country in countries) {
+                    put(
+                        JSONObject().apply {
+                            put("id", country.id)
+                            put("name", country.name)
+                            put("version", country.version)
+                            put("generatedAtUtc", country.generatedAtUtc)
+                            put(
+                                "zones",
+                                JSONArray().apply {
+                                    for (zone in country.zones) {
+                                        put(
+                                            JSONObject().apply {
+                                                put("id", zone.id)
+                                                put("name", zone.name)
+                                                put("coverage", zone.coverage)
+                                                put("fileName", zone.fileName)
+                                                put("downloadUrl", zone.downloadUrl)
+                                                put("sizeBytes", zone.sizeBytes)
+                                                put("sha256", zone.sha256)
+                                                put("pmtilesFile", zone.pmtilesFile)
+                                                put("poiFile", zone.poiFile)
+                                                put("rd5Count", zone.rd5Count)
+                                                if (zone.bbox != null) {
+                                                    put(
+                                                        "bbox",
+                                                        JSONArray().apply {
+                                                            put(zone.bbox.minLon)
+                                                            put(zone.bbox.minLat)
+                                                            put(zone.bbox.maxLon)
+                                                            put(zone.bbox.maxLat)
+                                                        },
+                                                    )
+                                                } else {
+                                                    put("bbox", JSONObject.NULL)
+                                                }
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            },
+        )
+    }.toString()
+
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256")
             .digest(bytes)
@@ -290,14 +499,12 @@ internal object OfflineMapTestFixtures {
             headerBuf.putLong((0x1234L shl 48) or offset)
         }
         val headerBytes = headerBuf.array()
-        // Match BRouter's btools.util.Crc32.crc (standard IEEE CRC-32 without final inversion).
         val crc = CRC32().apply { update(headerBytes) }.value.toInt().inv()
         val crcData = if (useNewCrc) (crc xor 2) else crc
 
         val trailerBuf = ByteBuffer.allocate(trailerSize).order(ByteOrder.BIG_ENDIAN)
         trailerBuf.putLong(1_700_000_000_000L)
         trailerBuf.putInt(crcData)
-        // Remaining 100 bytes = 25 tile header CRCs (left zeroed in fixture)
 
         return ByteArrayOutputStream(headerSize + dataBytes + trailerSize).apply {
             write(headerBytes)
@@ -308,15 +515,16 @@ internal object OfflineMapTestFixtures {
 
     fun writeZoneZip(
         dest: File,
-        zone: IndiaZone,
-        segmentNames: List<String> = listOf(zone.rd5Segments.first()),
+        pmtilesFileName: String,
+        poiFileName: String,
+        segmentNames: List<String> = listOf("E75_N10.rd5"),
         mapBytes: ByteArray = buildValidMapBytes(),
         poiBytes: ByteArray = buildSqlitePoiBytes(),
         rd5Bytes: ByteArray = buildValidRd5Bytes(),
     ) {
         val entries = LinkedHashMap<String, ByteArray>().apply {
-            put(zone.mapFileName, mapBytes)
-            put(zone.poiFileName, poiBytes)
+            put(pmtilesFileName, mapBytes)
+            put(poiFileName, poiBytes)
             put("NOTICE.txt", "Map data (c) OpenStreetMap contributors".toByteArray(Charsets.UTF_8))
             for (seg in segmentNames) {
                 put("segments/$seg", rd5Bytes)

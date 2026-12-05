@@ -48,7 +48,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.core.MapProviderMode
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
 import io.github.saltmango.navbeam.system.osm.OsmAttribution
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
@@ -229,9 +228,10 @@ private fun RouteMapProviderSheetContent(
                     MapProviderMode.OSM -> Triple(
                         "OSM",
                         if (downloadedZoneCount > 0) {
-                            "Offline India · $downloadedZoneCount/${IndiaZone.entries.size} zones ready"
+                            val zoneWord = if (downloadedZoneCount == 1) "zone" else "zones"
+                            "Offline Maps · $downloadedZoneCount $zoneWord ready"
                         } else {
-                            "Offline India · Zero API key"
+                            "Offline Maps · Zero API key"
                         },
                         NavBeamIcons.Map,
                     )

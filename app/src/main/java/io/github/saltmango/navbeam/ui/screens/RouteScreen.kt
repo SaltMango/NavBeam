@@ -40,7 +40,7 @@ import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.OfflineZonePreview
 import io.github.saltmango.navbeam.nav.data.SavedLocation
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -62,7 +62,7 @@ fun RouteScreen(
     appViewModel: AppViewModel,
     menuViewModel: MenuViewModel,
     profileSetupViewModel: ProfileSetupViewModel,
-    onOpenOfflineZones: (IndiaZone?) -> Unit = {},
+    onOpenOfflineZones: (ZoneKey?) -> Unit = {},
     onSentToDash: (String) -> Unit,
 ) {
     val colors = NavBeamTheme.colors

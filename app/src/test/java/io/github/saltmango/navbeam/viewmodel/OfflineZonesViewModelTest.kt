@@ -1,9 +1,14 @@
 package io.github.saltmango.navbeam.viewmodel
 
 import io.github.saltmango.navbeam.core.AppDispatchers
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
+import io.github.saltmango.navbeam.nav.offline.OfflineCatalog
+import io.github.saltmango.navbeam.nav.offline.OfflineCatalogState
+import io.github.saltmango.navbeam.nav.offline.OfflineCountry
+import io.github.saltmango.navbeam.nav.offline.OfflineZone
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.offline.ZoneDownloadState
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -46,61 +51,149 @@ class OfflineZonesViewModelTest {
     @get:Rule
     val mainRule = MainDispatcherRule()
 
-    private class FakeOfflineZoneStore : OfflineZoneStore {
-        private val _zonesState = MutableStateFlow(
-            IndiaZone.entries.associateWith<IndiaZone, ZoneDownloadState> { ZoneDownloadState.NotDownloaded }
-        )
-        override val zonesState: StateFlow<Map<IndiaZone, ZoneDownloadState>> = _zonesState.asStateFlow()
+    private val shaA = "a".repeat(64)
+    private val shaB = "b".repeat(64)
 
-        private val _downloadedZones = MutableStateFlow<Set<IndiaZone>>(emptySet())
-        override val downloadedZones: StateFlow<Set<IndiaZone>> = _downloadedZones.asStateFlow()
+    private fun zoneSpec(
+        countryId: String,
+        countryName: String,
+        countryVersion: String,
+        zoneId: String,
+        zoneName: String,
+        sha256: String = shaA,
+        sizeBytes: Long = 512L * 1024L * 1024L,
+    ): OfflineZone = OfflineZone(
+        id = zoneId,
+        countryId = countryId,
+        countryName = countryName,
+        countryVersion = countryVersion,
+        name = zoneName,
+        coverage = "$zoneName region",
+        fileName = "$zoneId.zip",
+        downloadUrl = "https://github.com/SaltMango/navbeam-maps/releases/download/$countryVersion/$zoneId.zip",
+        sizeBytes = sizeBytes,
+        sha256 = sha256,
+        pmtilesFile = "$zoneId.pmtiles",
+        poiFile = "$zoneId.poi",
+        rd5Count = 4,
+        bbox = null,
+    )
+
+    private fun sampleCatalog(): OfflineCatalog = OfflineCatalog(
+        schemaVersion = 1,
+        updatedAtUtc = "2026-12-05T10:00:00Z",
+        countries = listOf(
+            OfflineCountry(
+                id = "india",
+                name = "India",
+                version = "india-2026-12",
+                generatedAtUtc = "2026-12-01T04:15:00Z",
+                zones = listOf(
+                    zoneSpec("india", "India", "india-2026-12", "southern-zone", "Southern Zone"),
+                    zoneSpec("india", "India", "india-2026-12", "western-zone", "Western Zone"),
+                ),
+            ),
+            OfflineCountry(
+                id = "uk",
+                name = "United Kingdom",
+                version = "uk-2026-12",
+                generatedAtUtc = "2026-12-02T04:15:00Z",
+                zones = listOf(
+                    zoneSpec("uk", "United Kingdom", "uk-2026-12", "england-south", "Southern England"),
+                    zoneSpec("uk", "United Kingdom", "uk-2026-12", "scotland", "Scotland"),
+                ),
+            ),
+        ),
+    )
+
+    private class FakeOfflineZoneStore(
+        initialCatalog: OfflineCatalog?,
+    ) : OfflineZoneStore {
+        private val _catalogState = MutableStateFlow(OfflineCatalogState(catalog = initialCatalog))
+        override val catalogState: StateFlow<OfflineCatalogState> = _catalogState.asStateFlow()
+
+        private val _zonesState = MutableStateFlow<Map<ZoneKey, ZoneDownloadState>>(
+            initialCatalog?.allZones()?.associate { it.key to ZoneDownloadState.NotDownloaded }.orEmpty(),
+        )
+        override val zonesState: StateFlow<Map<ZoneKey, ZoneDownloadState>> = _zonesState.asStateFlow()
+
+        private val _downloadedZones = MutableStateFlow<Set<InstalledZone>>(emptySet())
+        override val downloadedZones: StateFlow<Set<InstalledZone>> = _downloadedZones.asStateFlow()
 
         var importResult: Result<String> = Result.success("Imported southern-zone.pmtiles into Southern Zone.")
-        val startedDownloads = mutableListOf<IndiaZone>()
-        val cancelledDownloads = mutableListOf<IndiaZone>()
-        val deletedZones = mutableListOf<IndiaZone>()
+        val refreshCalls = mutableListOf<Boolean>()
+        val startedDownloads = mutableListOf<ZoneKey>()
+        val cancelledDownloads = mutableListOf<ZoneKey>()
+        val deletedZones = mutableListOf<ZoneKey>()
 
-        override fun downloadZone(zone: IndiaZone) {
-            startedDownloads.add(zone)
+        override fun refreshCatalog(force: Boolean) {
+            refreshCalls.add(force)
+        }
+
+        fun setCatalogState(state: OfflineCatalogState) {
+            _catalogState.value = state
+        }
+
+        override fun downloadZone(key: ZoneKey) {
+            startedDownloads.add(key)
             _zonesState.value = _zonesState.value.toMutableMap().apply {
-                put(zone, ZoneDownloadState.Downloading(50L, 100L, "Vector map (1/17)"))
+                put(key, ZoneDownloadState.Downloading(50L, 100L, "Downloading…"))
             }
         }
 
-        fun completeDownload(zone: IndiaZone, totalBytes: Long = 450_000_000L) {
+        fun completeDownload(
+            key: ZoneKey,
+            version: String = "${key.countryId}-2026-12",
+            sha256: String = "a".repeat(64),
+            totalBytes: Long = 450_000_000L,
+        ) {
+            val installed = InstalledZone(
+                key = key,
+                countryName = key.countryId.replaceFirstChar { it.uppercaseChar() },
+                name = key.zoneId,
+                coverage = "",
+                version = version,
+                sha256 = sha256,
+                pmtilesFile = "${key.zoneId}.pmtiles",
+                poiFile = "${key.zoneId}.poi",
+                rd5Count = 4,
+                bbox = null,
+                totalBytes = totalBytes,
+                downloadedAtMs = 1_700_000_000_000L,
+            )
             _zonesState.value = _zonesState.value.toMutableMap().apply {
-                put(zone, ZoneDownloadState.Downloaded(totalBytes, 1_700_000_000_000L))
+                put(key, ZoneDownloadState.Downloaded(installed))
             }
-            _downloadedZones.value = _downloadedZones.value + zone
+            _downloadedZones.value = _downloadedZones.value + installed
         }
 
-        fun setState(zone: IndiaZone, state: ZoneDownloadState) {
+        fun setState(key: ZoneKey, state: ZoneDownloadState) {
             _zonesState.value = _zonesState.value.toMutableMap().apply {
-                put(zone, state)
+                put(key, state)
             }
         }
 
-        override fun cancelDownload(zone: IndiaZone) {
-            cancelledDownloads.add(zone)
+        override fun cancelDownload(key: ZoneKey) {
+            cancelledDownloads.add(key)
             _zonesState.value = _zonesState.value.toMutableMap().apply {
-                put(zone, ZoneDownloadState.NotDownloaded)
+                put(key, ZoneDownloadState.NotDownloaded)
             }
         }
 
-        override fun deleteZone(zone: IndiaZone) {
-            deletedZones.add(zone)
+        override fun deleteZone(key: ZoneKey) {
+            deletedZones.add(key)
             _zonesState.value = _zonesState.value.toMutableMap().apply {
-                put(zone, ZoneDownloadState.NotDownloaded)
+                put(key, ZoneDownloadState.NotDownloaded)
             }
-            _downloadedZones.value = _downloadedZones.value - zone
+            _downloadedZones.value = _downloadedZones.value.filterNot { it.key == key }.toSet()
         }
 
-        override suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?): Result<String> =
+        override suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?): Result<String> =
             importResult
 
-        override fun mapFileFor(zone: IndiaZone): File? = null
-        override fun poiFileFor(zone: IndiaZone): File? = null
-        override fun segmentsDirFor(zone: IndiaZone): File? = null
+        override fun mapFileFor(key: ZoneKey): File? = null
+        override fun poiFileFor(key: ZoneKey): File? = null
+        override fun segmentsDirFor(key: ZoneKey): File? = null
     }
 
     private fun testDispatchers(d: CoroutineDispatcher): AppDispatchers = object : AppDispatchers {
@@ -114,43 +207,120 @@ class OfflineZonesViewModelTest {
     }
 
     @Test
-    fun `exposes all 6 zones and tracks download, highlight, cancel, and delete`() =
+    fun `exposes dynamic multi-country catalog and tracks accordion, download, highlight, cancel, and delete`() =
         runTest(mainRule.dispatcher) {
-            val store = FakeOfflineZoneStore()
+            val southernKey = ZoneKey("india", "southern-zone")
+            val westernKey = ZoneKey("india", "western-zone")
+            val englandSouthKey = ZoneKey("uk", "england-south")
+
+            val store = FakeOfflineZoneStore(sampleCatalog())
             val vm = OfflineZonesViewModel(store, testDispatchers(mainRule.dispatcher))
             val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 vm.uiState.collect {}
             }
 
             advanceUntilIdle()
-            assertEquals(IndiaZone.entries.size, vm.uiState.value.zones.size)
+            assertEquals(2, vm.uiState.value.countries.size)
+            assertEquals("India", vm.uiState.value.countries[0].countryName)
+            assertEquals("United Kingdom", vm.uiState.value.countries[1].countryName)
+            assertEquals(4, vm.uiState.value.totalZonesCount)
             assertEquals(0, vm.uiState.value.downloadedCount)
 
-            vm.setHighlightedZone("southern-zone")
+            // Collapsing UK then highlighting a UK zone auto-expands it.
+            vm.toggleCountryExpanded("uk")
             advanceUntilIdle()
-            val southernItem = vm.uiState.value.zones.first { it.zone == IndiaZone.SOUTHERN }
-            assertTrue(southernItem.isHighlighted)
+            assertFalse(vm.uiState.value.countries[1].isExpanded)
 
-            vm.downloadZone(IndiaZone.SOUTHERN)
+            vm.setHighlightedZone(englandSouthKey.value)
             advanceUntilIdle()
-            assertEquals(listOf(IndiaZone.SOUTHERN), store.startedDownloads)
+            assertTrue(vm.uiState.value.countries[1].isExpanded)
             assertTrue(
-                vm.uiState.value.zones.first { it.zone == IndiaZone.SOUTHERN }.state is ZoneDownloadState.Downloading
+                vm.uiState.value.countries[1].zones.first { it.key == englandSouthKey }.isHighlighted,
             )
 
-            vm.cancelDownload(IndiaZone.SOUTHERN)
+            vm.downloadZone(southernKey)
             advanceUntilIdle()
-            assertEquals(listOf(IndiaZone.SOUTHERN), store.cancelledDownloads)
+            assertEquals(listOf(southernKey), store.startedDownloads)
+            assertTrue(
+                vm.uiState.value.countries[0].zones.first { it.key == southernKey }.state is ZoneDownloadState.Downloading,
+            )
 
-            store.completeDownload(IndiaZone.WESTERN, 512L * 1024L * 1024L)
+            vm.cancelDownload(southernKey)
+            advanceUntilIdle()
+            assertEquals(listOf(southernKey), store.cancelledDownloads)
+
+            store.completeDownload(westernKey, totalBytes = 512L * 1024L * 1024L)
             advanceUntilIdle()
             assertEquals(1, vm.uiState.value.downloadedCount)
             assertEquals(512L * 1024L * 1024L, vm.uiState.value.totalUsedBytes)
 
-            vm.deleteZone(IndiaZone.WESTERN)
+            vm.deleteZone(westernKey)
             advanceUntilIdle()
             assertEquals(0, vm.uiState.value.downloadedCount)
-            assertFalse(vm.uiState.value.zones.first { it.zone == IndiaZone.WESTERN }.state is ZoneDownloadState.Downloaded)
+            assertFalse(
+                vm.uiState.value.countries[0].zones.first { it.key == westernKey }.state is ZoneDownloadState.Downloaded,
+            )
+
+            collector.cancel()
+        }
+
+    @Test
+    fun `detects update available when sha256 or country version differs from catalog`() =
+        runTest(mainRule.dispatcher) {
+            val southernKey = ZoneKey("india", "southern-zone")
+            val westernKey = ZoneKey("india", "western-zone")
+            val scotlandKey = ZoneKey("uk", "scotland")
+
+            val store = FakeOfflineZoneStore(sampleCatalog())
+            val vm = OfflineZonesViewModel(store, testDispatchers(mainRule.dispatcher))
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.uiState.collect {}
+            }
+
+            // Up-to-date zone: both version and sha256 match
+            store.completeDownload(southernKey, version = "india-2026-12", sha256 = shaA)
+            // Stale sha256
+            store.completeDownload(westernKey, version = "india-2026-12", sha256 = shaB)
+            // Stale version
+            store.completeDownload(scotlandKey, version = "uk-2026-11", sha256 = shaA)
+            advanceUntilIdle()
+
+            val indiaZones = vm.uiState.value.countries[0].zones
+            val ukZones = vm.uiState.value.countries[1].zones
+            assertFalse(indiaZones.first { it.key == southernKey }.hasUpdate)
+            assertTrue(indiaZones.first { it.key == westernKey }.hasUpdate)
+            assertTrue(ukZones.first { it.key == scotlandKey }.hasUpdate)
+
+            collector.cancel()
+        }
+
+    @Test
+    fun `preserves installed zones offline when catalog is unavailable and surfaces cache status`() =
+        runTest(mainRule.dispatcher) {
+            val southernKey = ZoneKey("india", "southern-zone")
+            val store = FakeOfflineZoneStore(initialCatalog = null)
+            store.completeDownload(southernKey, totalBytes = 200_000_000L)
+            store.setCatalogState(
+                OfflineCatalogState(
+                    catalog = null,
+                    isLoading = false,
+                    isFromCache = false,
+                    errorMessage = "Network offline",
+                ),
+            )
+
+            val vm = OfflineZonesViewModel(store, testDispatchers(mainRule.dispatcher))
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                vm.uiState.collect {}
+            }
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.countries.size)
+            assertEquals(1, vm.uiState.value.downloadedCount)
+            assertEquals("Network offline", vm.uiState.value.catalogError)
+
+            vm.refreshCatalog(force = true)
+            assertEquals(listOf(true), store.refreshCalls)
 
             collector.cancel()
         }
@@ -158,13 +328,14 @@ class OfflineZonesViewModelTest {
     @Test
     fun `importZoneFile surfaces success and failure messages and clears cleanly`() =
         runTest(mainRule.dispatcher) {
-            val store = FakeOfflineZoneStore()
+            val southernKey = ZoneKey("india", "southern-zone")
+            val store = FakeOfflineZoneStore(sampleCatalog())
             val vm = OfflineZonesViewModel(store, testDispatchers(mainRule.dispatcher))
             val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 vm.uiState.collect {}
             }
 
-            vm.importZoneFile(IndiaZone.SOUTHERN, "content://downloads/southern-zone.pmtiles", "southern-zone.pmtiles")
+            vm.importZoneFile(southernKey, "content://downloads/southern-zone.pmtiles", "southern-zone.pmtiles")
             advanceUntilIdle()
             assertEquals("Imported southern-zone.pmtiles into Southern Zone.", vm.uiState.value.statusMessage)
 
@@ -173,7 +344,7 @@ class OfflineZonesViewModelTest {
             assertNull(vm.uiState.value.statusMessage)
 
             store.importResult = Result.failure(IllegalArgumentException("Unsupported file."))
-            vm.importZoneFile(IndiaZone.SOUTHERN, "content://downloads/bad.txt", "bad.txt")
+            vm.importZoneFile(southernKey, "content://downloads/bad.txt", "bad.txt")
             advanceUntilIdle()
             assertEquals("Unsupported file.", vm.uiState.value.statusMessage)
 
@@ -183,27 +354,30 @@ class OfflineZonesViewModelTest {
     @Test
     fun `partial and failed zones expose usage and can be deleted`() =
         runTest(mainRule.dispatcher) {
-            val store = FakeOfflineZoneStore()
+            val southernKey = ZoneKey("india", "southern-zone")
+            val westernKey = ZoneKey("india", "western-zone")
+            val store = FakeOfflineZoneStore(sampleCatalog())
             val vm = OfflineZonesViewModel(store, testDispatchers(mainRule.dispatcher))
             val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 vm.uiState.collect {}
             }
 
-            store.setState(IndiaZone.SOUTHERN, ZoneDownloadState.Failed("Import southern-zone.pmtiles to update this map."))
-            store.setState(IndiaZone.NORTHERN, ZoneDownloadState.Partial(128L * 1024L * 1024L))
+            store.setState(southernKey, ZoneDownloadState.Failed("Import southern-zone.pmtiles to update this map."))
+            store.setState(westernKey, ZoneDownloadState.Partial(128L * 1024L * 1024L))
             advanceUntilIdle()
 
             assertEquals(0, vm.uiState.value.downloadedCount)
             assertEquals(128L * 1024L * 1024L, vm.uiState.value.totalUsedBytes)
 
-            vm.deleteZone(IndiaZone.SOUTHERN)
-            vm.deleteZone(IndiaZone.NORTHERN)
+            vm.deleteZone(southernKey)
+            vm.deleteZone(westernKey)
             advanceUntilIdle()
 
-            assertEquals(listOf(IndiaZone.SOUTHERN, IndiaZone.NORTHERN), store.deletedZones)
+            assertEquals(listOf(southernKey, westernKey), store.deletedZones)
             assertEquals(0L, vm.uiState.value.totalUsedBytes)
-            assertTrue(vm.uiState.value.zones.first { it.zone == IndiaZone.SOUTHERN }.state is ZoneDownloadState.NotDownloaded)
-            assertTrue(vm.uiState.value.zones.first { it.zone == IndiaZone.NORTHERN }.state is ZoneDownloadState.NotDownloaded)
+            val indiaZones = vm.uiState.value.countries[0].zones
+            assertTrue(indiaZones.first { it.key == southernKey }.state is ZoneDownloadState.NotDownloaded)
+            assertTrue(indiaZones.first { it.key == westernKey }.state is ZoneDownloadState.NotDownloaded)
 
             collector.cancel()
         }

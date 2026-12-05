@@ -6,8 +6,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.saltmango.navbeam.core.GeoPoint
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.InstalledZone
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 
 /** Adapter between Compose and the selected phone map implementation. */
@@ -36,9 +37,9 @@ data class MapPreview(
 )
 
 data class OfflineZonePreview(
-    val downloadedZones: Set<IndiaZone>,
+    val downloadedZones: Set<InstalledZone>,
     val coverageIssue: ZoneCoverageResult.Issue?,
-    val onOpenOfflineZones: (IndiaZone?) -> Unit,
+    val onOpenOfflineZones: (ZoneKey?) -> Unit,
     val topOverlayOverlapPx: Int,
     val settledBottomOverlapPx: Int,
 )

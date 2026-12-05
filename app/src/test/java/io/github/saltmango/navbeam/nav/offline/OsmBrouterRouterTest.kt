@@ -1,14 +1,14 @@
 package io.github.saltmango.navbeam.nav.offline
 
-import io.github.saltmango.navbeam.system.osm.BrouterHint
-import io.github.saltmango.navbeam.system.osm.BrouterRawTrack
-import io.github.saltmango.navbeam.system.osm.BrouterEngineOutcome
-import io.github.saltmango.navbeam.system.osm.OsmAttribution
-import io.github.saltmango.navbeam.system.osm.OsmBrouterRouter
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.system.osm.BrouterEngineOutcome
+import io.github.saltmango.navbeam.system.osm.BrouterHint
+import io.github.saltmango.navbeam.system.osm.BrouterRawTrack
+import io.github.saltmango.navbeam.system.osm.OsmAttribution
+import io.github.saltmango.navbeam.system.osm.OsmBrouterRouter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
@@ -27,20 +27,37 @@ class OsmBrouterRouterTest {
     private val mysuru = GeoPoint(12.2958, 76.6394)
     private val delhi = GeoPoint(28.6139, 77.2090)
 
+    private fun southernZone(): InstalledZone = InstalledZone(
+        key = ZoneKey("india", "southern-zone"),
+        countryName = "India",
+        name = "Southern Zone",
+        coverage = "Kerala, Tamil Nadu, Karnataka",
+        version = "india-2026-12",
+        sha256 = "a".repeat(64),
+        pmtilesFile = "southern-zone.pmtiles",
+        poiFile = "southern-zone.poi",
+        rd5Count = 1,
+        bbox = null,
+        totalBytes = 1024L,
+        downloadedAtMs = 1_700_000_000_000L,
+    )
+
     private class FakeZoneStore(
-        zones: Set<IndiaZone>,
-        private val segmentsDirs: Map<IndiaZone, File> = emptyMap(),
+        zones: Set<InstalledZone>,
+        private val segmentsDirs: Map<ZoneKey, File> = emptyMap(),
     ) : OfflineZoneStore {
-        override val zonesState: StateFlow<Map<IndiaZone, ZoneDownloadState>> = MutableStateFlow(emptyMap())
-        override val downloadedZones: StateFlow<Set<IndiaZone>> = MutableStateFlow(zones)
-        override fun downloadZone(zone: IndiaZone) = Unit
-        override fun cancelDownload(zone: IndiaZone) = Unit
-        override fun deleteZone(zone: IndiaZone) = Unit
-        override suspend fun importZoneFile(zone: IndiaZone, uriString: String, displayName: String?) =
+        override val catalogState: StateFlow<OfflineCatalogState> = MutableStateFlow(OfflineCatalogState())
+        override val zonesState: StateFlow<Map<ZoneKey, ZoneDownloadState>> = MutableStateFlow(emptyMap())
+        override val downloadedZones: StateFlow<Set<InstalledZone>> = MutableStateFlow(zones)
+        override fun refreshCatalog(force: Boolean) = Unit
+        override fun downloadZone(key: ZoneKey) = Unit
+        override fun cancelDownload(key: ZoneKey) = Unit
+        override fun deleteZone(key: ZoneKey) = Unit
+        override suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?) =
             Result.failure<String>(UnsupportedOperationException())
-        override fun mapFileFor(zone: IndiaZone): File? = null
-        override fun poiFileFor(zone: IndiaZone): File? = null
-        override fun segmentsDirFor(zone: IndiaZone): File? = segmentsDirs[zone]
+        override fun mapFileFor(key: ZoneKey): File? = null
+        override fun poiFileFor(key: ZoneKey): File? = null
+        override fun segmentsDirFor(key: ZoneKey): File? = segmentsDirs[key]
     }
 
     @Test
@@ -77,6 +94,7 @@ class OsmBrouterRouterTest {
 
     @Test
     fun route_rejectsMissingZonesCrossZoneAndMissingRd5Segments() {
+        val southern = southernZone()
         val noZoneRouter = OsmBrouterRouter(
             zoneStore = FakeZoneStore(emptySet()),
             profileFileProvider = { tempFolder.newFile("car-vario.brf") },
@@ -87,7 +105,7 @@ class OsmBrouterRouterTest {
 
         val emptySegDir = tempFolder.newFolder("empty_segments")
         val missingRd5Router = OsmBrouterRouter(
-            zoneStore = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to emptySegDir)),
+            zoneStore = FakeZoneStore(setOf(southern), mapOf(southern.key to emptySegDir)),
             profileFileProvider = { tempFolder.newFile("car-vario2.brf") },
             trackRunner = { _, _, _ -> error("should not execute") },
         )
@@ -101,13 +119,14 @@ class OsmBrouterRouterTest {
 
     @Test
     fun route_buildsRouteWithDepartArriveAndCumulativeDistances() {
+        val southern = southernZone()
         val segDir = tempFolder.newFolder("southern_segments")
         File(segDir, "E75_N10.rd5").writeText("rd5")
         val profileFile = tempFolder.newFile("car-vario-valid.brf")
 
         var capturedWaypoints: List<GeoPoint> = emptyList()
         val router = OsmBrouterRouter(
-            zoneStore = FakeZoneStore(setOf(IndiaZone.SOUTHERN), mapOf(IndiaZone.SOUTHERN to segDir)),
+            zoneStore = FakeZoneStore(setOf(southern), mapOf(southern.key to segDir)),
             profileFileProvider = { profileFile },
             trackRunner = { _, _, waypoints ->
                 capturedWaypoints = waypoints

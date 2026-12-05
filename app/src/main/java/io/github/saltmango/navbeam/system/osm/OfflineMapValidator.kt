@@ -1,7 +1,11 @@
 package io.github.saltmango.navbeam.system.osm
 
 import android.database.sqlite.SQLiteDatabase
-import io.github.saltmango.navbeam.nav.offline.IndiaZone
+import io.github.saltmango.navbeam.nav.offline.GeoBoundingBox
+import io.github.saltmango.navbeam.nav.offline.OfflineCatalog
+import io.github.saltmango.navbeam.nav.offline.OfflineCountry
+import io.github.saltmango.navbeam.nav.offline.OfflineZone
+import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
@@ -9,26 +13,20 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.util.zip.GZIPInputStream
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.CRC32
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
+import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class RemoteZoneAsset(
-    val zoneId: String,
-    val fileName: String,
-    val sizeBytes: Long,
-    val sha256: String,
-    val version: String,
-)
-
 /**
- * Validates release manifests, SHA-256 digests, PMTiles v3 and offline `.poi` headers,
- * BRouter `.rd5` index/CRC structures, and `.zip` bundle extraction for offline India zones.
+ * Validates offline map catalogs, HTTPS download URLs, SHA-256 digests, PMTiles v3 and offline
+ * `.poi` headers, BRouter `.rd5` index/CRC structures, and `.zip` bundle extraction.
  */
 internal object OfflineMapValidator {
     const val MAX_BUNDLE_BYTES: Long = 2L * 1024L * 1024L * 1024L // GitHub Releases 2 GiB ceiling
@@ -41,39 +39,174 @@ internal object OfflineMapValidator {
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
     private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
     private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
+    private val SAFE_SLUG_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+    private val SAFE_SEGMENT_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.rd5$", RegexOption.IGNORE_CASE)
     private val REQUIRED_POI_TABLES = setOf("metadata", "poi_categories", "poi_category_map", "poi_data")
+    private val ALLOWED_DOWNLOAD_HOSTS = setOf(
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+    )
 
-    fun parseManifest(rawJson: String): Map<String, RemoteZoneAsset> {
-        val root = JSONObject(rawJson)
-        val version = root.optString("version", "").trim()
-        if (version.isEmpty()) {
-            throw IOException("Offline map manifest is missing release version.")
+    fun isAllowedDownloadUrl(rawUrl: String): Boolean {
+        val parsed = runCatching { URL(rawUrl) }.getOrNull() ?: return false
+        if (!parsed.protocol.equals("https", ignoreCase = true)) return false
+        if (!parsed.userInfo.isNullOrEmpty()) return false
+        if (parsed.port != -1 && parsed.port != 443) return false
+        return parsed.host.lowercase(Locale.US) in ALLOWED_DOWNLOAD_HOSTS
+    }
+
+    fun isValidSegmentFileName(name: String): Boolean =
+        SAFE_SEGMENT_NAME_REGEX.matches(name) && !name.contains("..")
+
+    fun parseCatalog(rawJson: String): OfflineCatalog {
+        val root = try {
+            JSONObject(rawJson)
+        } catch (e: Exception) {
+            throw IOException("Invalid offline map catalog JSON.", e)
         }
-        val zonesArray = root.optJSONArray("zones")
-            ?: throw IOException("Offline map manifest is missing zones array.")
+        val schemaVersion = root.optInt("schemaVersion", -1)
+        if (schemaVersion != 1) {
+            throw IOException("Unsupported offline map catalog schemaVersion: $schemaVersion.")
+        }
+        val updatedAtUtc = root.optString("updatedAtUtc", "").trim()
+        val countriesArray = root.optJSONArray("countries")
+            ?: throw IOException("Offline map catalog is missing countries array.")
 
-        val parsed = LinkedHashMap<String, RemoteZoneAsset>(zonesArray.length())
-        for (i in 0 until zonesArray.length()) {
-            val obj = zonesArray.optJSONObject(i) ?: continue
-            val zoneId = obj.optString("id", "").trim()
-            val fileName = obj.optString("fileName", "").trim()
-            val sizeBytes = obj.optLong("sizeBytes", -1L)
-            val sha256 = obj.optString("sha256", "").trim().lowercase(Locale.US)
-            if (zoneId.isEmpty() || fileName.isEmpty() || sizeBytes <= 0L || sizeBytes >= MAX_BUNDLE_BYTES) {
-                throw IOException("Invalid zone entry in offline map manifest ($zoneId).")
+        val countries = ArrayList<OfflineCountry>(countriesArray.length())
+        val seenCountryIds = HashSet<String>()
+        val seenKeys = HashSet<ZoneKey>()
+
+        for (cIdx in 0 until countriesArray.length()) {
+            val cObj = countriesArray.optJSONObject(cIdx)
+                ?: throw IOException("Invalid country entry at index $cIdx.")
+            val countryId = cObj.optString("id", "").trim()
+            val countryName = cObj.optString("name", "").trim()
+            val version = cObj.optString("version", "").trim()
+            val generatedAtUtc = cObj.optString("generatedAtUtc", "").trim()
+            if (!SAFE_SLUG_REGEX.matches(countryId) || countryId.contains("..")) {
+                throw IOException("Invalid country id in offline map catalog: $countryId")
             }
-            if (!SHA256_HEX_REGEX.matches(sha256)) {
-                throw IOException("Offline map manifest has invalid SHA-256 checksum for $zoneId.")
+            if (!seenCountryIds.add(countryId)) {
+                throw IOException("Duplicate country id in offline map catalog: $countryId")
             }
-            parsed[zoneId] = RemoteZoneAsset(
-                zoneId = zoneId,
-                fileName = fileName,
-                sizeBytes = sizeBytes,
-                sha256 = sha256,
+            if (countryName.isEmpty() || version.isEmpty()) {
+                throw IOException("Country $countryId is missing name or version.")
+            }
+
+            val zonesArray = cObj.optJSONArray("zones")
+                ?: throw IOException("Country $countryId is missing zones array.")
+            val zones = ArrayList<OfflineZone>(zonesArray.length())
+
+            for (zIdx in 0 until zonesArray.length()) {
+                val zObj = zonesArray.optJSONObject(zIdx)
+                    ?: throw IOException("Invalid zone entry at index $zIdx for $countryId.")
+                val zoneId = zObj.optString("id", "").trim()
+                val zoneName = zObj.optString("name", "").trim()
+                val coverage = zObj.optString("coverage", "").trim()
+                val fileName = sanitizeSingleFileName(zObj.optString("fileName", ""))
+                val downloadUrl = zObj.optString("downloadUrl", "").trim()
+                val sizeBytes = zObj.optLong("sizeBytes", -1L)
+                val sha256 = zObj.optString("sha256", "").trim().lowercase(Locale.US)
+                val pmtilesFile = sanitizeSingleFileName(zObj.optString("pmtilesFile", ""))
+                val poiFile = sanitizeSingleFileName(zObj.optString("poiFile", ""))
+                val rd5Count = zObj.optInt("rd5Count", -1)
+                val bbox = parseBoundingBox(zObj.opt("bbox"), "$countryId/$zoneId")
+
+                if (!SAFE_SLUG_REGEX.matches(zoneId) || zoneId.contains("..")) {
+                    throw IOException("Invalid zone id in offline map catalog: $zoneId")
+                }
+                val key = ZoneKey(countryId, zoneId)
+                if (!seenKeys.add(key)) {
+                    throw IOException("Duplicate zone key in offline map catalog: ${key.value}")
+                }
+                if (zoneName.isEmpty() || fileName == null || pmtilesFile == null || poiFile == null) {
+                    throw IOException("Invalid metadata for zone ${key.value} in offline map catalog.")
+                }
+                if (!pmtilesFile.endsWith(".pmtiles", ignoreCase = true) ||
+                    !poiFile.endsWith(".poi", ignoreCase = true)
+                ) {
+                    throw IOException("Invalid map/POI filename for zone ${key.value}.")
+                }
+                if (!isAllowedDownloadUrl(downloadUrl)) {
+                    throw IOException("Untrusted downloadUrl for zone ${key.value}.")
+                }
+                if (sizeBytes <= 0L || sizeBytes >= MAX_BUNDLE_BYTES) {
+                    throw IOException("Invalid sizeBytes for zone ${key.value}.")
+                }
+                if (!SHA256_HEX_REGEX.matches(sha256)) {
+                    throw IOException("Invalid SHA-256 checksum for zone ${key.value}.")
+                }
+                if (rd5Count < 0) {
+                    throw IOException("Invalid rd5Count for zone ${key.value}.")
+                }
+
+                zones += OfflineZone(
+                    id = zoneId,
+                    countryId = countryId,
+                    countryName = countryName,
+                    countryVersion = version,
+                    name = zoneName,
+                    coverage = coverage,
+                    fileName = fileName,
+                    downloadUrl = downloadUrl,
+                    sizeBytes = sizeBytes,
+                    sha256 = sha256,
+                    pmtilesFile = pmtilesFile,
+                    poiFile = poiFile,
+                    rd5Count = rd5Count,
+                    bbox = bbox,
+                )
+            }
+
+            countries += OfflineCountry(
+                id = countryId,
+                name = countryName,
                 version = version,
+                generatedAtUtc = generatedAtUtc,
+                zones = zones,
             )
         }
-        return parsed
+
+        return OfflineCatalog(
+            schemaVersion = schemaVersion,
+            updatedAtUtc = updatedAtUtc,
+            countries = countries,
+        )
+    }
+
+    private fun sanitizeSingleFileName(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() ||
+            trimmed.contains('/') ||
+            trimmed.contains('\\') ||
+            trimmed.contains("..")
+        ) {
+            return null
+        }
+        return trimmed
+    }
+
+    private fun parseBoundingBox(raw: Any?, label: String): GeoBoundingBox? {
+        if (raw == null || raw === JSONObject.NULL) return null
+        val arr = raw as? JSONArray
+            ?: throw IOException("Invalid bbox for $label.")
+        if (arr.length() != 4) {
+            throw IOException("Invalid bbox length for $label.")
+        }
+        val minLon = arr.optDouble(0, Double.NaN)
+        val minLat = arr.optDouble(1, Double.NaN)
+        val maxLon = arr.optDouble(2, Double.NaN)
+        val maxLat = arr.optDouble(3, Double.NaN)
+        if (!minLon.isFinite() || !minLat.isFinite() || !maxLon.isFinite() || !maxLat.isFinite() ||
+            minLon !in -180.0..180.0 || maxLon !in -180.0..180.0 ||
+            minLat !in -90.0..90.0 || maxLat !in -90.0..90.0 ||
+            minLon > maxLon || minLat > maxLat
+        ) {
+            throw IOException("Invalid bbox coordinates for $label.")
+        }
+        return GeoBoundingBox(minLon = minLon, minLat = minLat, maxLon = maxLon, maxLat = maxLat)
     }
 
     fun sha256Hex(file: File): String {
@@ -315,7 +448,9 @@ internal object OfflineMapValidator {
 
     fun extractAndValidateZoneZip(
         zipFile: File,
-        zone: IndiaZone,
+        pmtilesFileName: String,
+        poiFileName: String,
+        expectedRd5Count: Int?,
         stagingDir: File,
         sqliteTableInspector: (File) -> Set<String>? = ::defaultAndroidSqliteTables,
         checkCancelled: () -> Unit = {},
@@ -326,10 +461,9 @@ internal object OfflineMapValidator {
         }
         stagingDir.mkdirs()
         val segDir = File(stagingDir, "segments").apply { mkdirs() }
-        val allowedSegments = zone.rd5Segments.toSet()
 
         var totalExtracted = 0L
-        var extractedRd5Count = 0
+        val seenSegments = HashSet<String>()
         val buf = ByteArray(IO_BUFFER_BYTES)
 
         ZipInputStream(BufferedInputStream(FileInputStream(zipFile), IO_BUFFER_BYTES)).use { zis ->
@@ -339,40 +473,37 @@ internal object OfflineMapValidator {
                 try {
                     if (entry.isDirectory) continue
                     val entryName = sanitizeZipEntryPath(entry.name)
-                    val target: File? = when {
-                        entryName == zone.mapFileName -> File(stagingDir, zone.mapFileName)
-                        entryName == "${zone.id}.map" -> throw IOException(
-                            "This zone bundle needs a PMTiles update. Import ${zone.mapFileName} to use the map.",
-                        )
-                        entryName == zone.poiFileName -> File(stagingDir, zone.poiFileName)
+                    val target: File = when {
+                        entryName == pmtilesFileName -> File(stagingDir, pmtilesFileName)
+                        entryName == poiFileName -> File(stagingDir, poiFileName)
                         entryName == "NOTICE.txt" -> File(stagingDir, "NOTICE.txt")
                         entryName.startsWith("segments/") -> {
                             val segName = entryName.removePrefix("segments/")
-                            if (segName.contains('/') || segName !in allowedSegments) {
+                            if (segName.contains('/') || !isValidSegmentFileName(segName)) {
                                 throw SecurityException("Unexpected routing tile in archive: $entryName")
                             }
-                            extractedRd5Count++
+                            if (!seenSegments.add(segName)) {
+                                throw IOException("Duplicate routing tile in archive: $entryName")
+                            }
                             File(segDir, segName)
                         }
                         else -> throw SecurityException("Unexpected entry in archive: $entryName")
                     }
 
-                    if (target != null) {
-                        ensureCanonicalWithin(stagingDir, target)
-                        target.parentFile?.mkdirs()
-                        FileOutputStream(target, false).use { out ->
-                            while (true) {
-                                checkCancelled()
-                                val n = zis.read(buf)
-                                if (n <= 0) break
-                                totalExtracted += n
-                                if (totalExtracted > MAX_BUNDLE_BYTES) {
-                                    throw IOException("Archive exceeds maximum uncompressed size limit.")
-                                }
-                                out.write(buf, 0, n)
+                    ensureCanonicalWithin(stagingDir, target)
+                    target.parentFile?.mkdirs()
+                    FileOutputStream(target, false).use { out ->
+                        while (true) {
+                            checkCancelled()
+                            val n = zis.read(buf)
+                            if (n <= 0) break
+                            totalExtracted += n
+                            if (totalExtracted > MAX_BUNDLE_BYTES) {
+                                throw IOException("Archive exceeds maximum uncompressed size limit.")
                             }
-                            out.flush()
+                            out.write(buf, 0, n)
                         }
+                        out.flush()
                     }
                 } finally {
                     zis.closeEntry()
@@ -380,13 +511,18 @@ internal object OfflineMapValidator {
             }
         }
 
-        val mapFile = File(stagingDir, zone.mapFileName)
-        val poiFile = File(stagingDir, zone.poiFileName)
+        val mapFile = File(stagingDir, pmtilesFileName)
+        val poiFile = File(stagingDir, poiFileName)
         if (!mapFile.isFile || mapFile.length() == 0L) {
-            throw IOException("Archive is missing ${zone.mapFileName}.")
+            throw IOException("Archive is missing $pmtilesFileName.")
         }
         if (!poiFile.isFile || poiFile.length() == 0L) {
-            throw IOException("Archive is missing ${zone.poiFileName}.")
+            throw IOException("Archive is missing $poiFileName.")
+        }
+        if (expectedRd5Count != null && seenSegments.size != expectedRd5Count) {
+            throw IOException(
+                "Expected $expectedRd5Count routing tiles (.rd5) in archive, found ${seenSegments.size}.",
+            )
         }
 
         validateMapFile(mapFile)
@@ -394,7 +530,7 @@ internal object OfflineMapValidator {
         segDir.listFiles()?.forEach { segFile ->
             if (segFile.isFile) validateRd5File(segFile)
         }
-        return extractedRd5Count
+        return seenSegments.size
     }
 
     fun ensureCanonicalWithin(base: File, target: File) {
