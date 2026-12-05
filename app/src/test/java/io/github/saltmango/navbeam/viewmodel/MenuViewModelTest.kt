@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.viewmodel
 
+import io.github.saltmango.navbeam.core.map.DashStylePreference
 import android.content.Intent
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.MapProviderMode
@@ -122,6 +123,9 @@ class MenuViewModelTest {
             return verifyResult(mode, key)
         }
         override fun maskKey(key: String): String = if (key.isBlank()) "" else "AIza••"
+        private var storedDashStyle = DashStylePreference.Auto
+        override fun getDashStyle() = storedDashStyle
+        override fun setDashStyle(value: DashStylePreference) { storedDashStyle = value }
         override fun getRouteColor(): String = routeColorState
         override fun setRouteColor(value: String) { routeColorState = value }
         override fun getCustomRouteColorHex(): String = customColorState
@@ -146,6 +150,18 @@ class MenuViewModelTest {
             currentSummary = DiagLogStore.DiagSummary(0, 0, 0, 0L)
             return 3
         }
+    }
+
+    @Test
+    fun offlineMapStylePersistsThroughMenuRefresh() {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(settings, FakeDiagPort(), MutableStateFlow(DashProfile()),
+            testDispatchers(mainRule.dispatcher))
+        assertEquals(DashStylePreference.Auto, vm.uiState.value.dashStyle)
+        vm.setDashStyle(DashStylePreference.Night)
+        vm.refreshState()
+        assertEquals(DashStylePreference.Night, settings.getDashStyle())
+        assertEquals(DashStylePreference.Night, vm.uiState.value.dashStyle)
     }
 
     @Test

@@ -1,7 +1,9 @@
 package io.github.saltmango.navbeam.core
 
+import io.github.saltmango.navbeam.core.map.DashStylePreference
 import android.content.ClipData
 import android.content.Context
+import android.os.PowerManager
 import android.content.Intent
 import android.graphics.Color
 import android.location.Location
@@ -375,6 +377,8 @@ class AppContainer(context: Context) {
             override suspend fun verifyApiKey(mode: MapProviderMode, key: String): RouteOutcome =
                 mapSystems.systemFor(mode).capabilities.verifyConfig(key)
             override fun maskKey(key: String): String = MapsKeyManager.maskKey(key)
+            override fun getDashStyle() = SettingsStore.getDashStyle(appContext)
+            override fun setDashStyle(value: DashStylePreference) = SettingsStore.setDashStyle(appContext, value)
             override fun getRouteColor(): String = SettingsStore.getRouteColor(appContext)
             override fun setRouteColor(value: String) = SettingsStore.setRouteColor(appContext, value)
             override fun getCustomRouteColorHex(): String = SettingsStore.getCustomRouteColorHex(appContext)
@@ -451,6 +455,16 @@ class AppContainer(context: Context) {
             profileProvider = { DashProfileRepository.activeProfile.value },
             streamQualityProvider = { SettingsStore.getStreamQuality(appContext) },
             navModeProvider = { SettingsStore.getNavMode(appContext) },
+            mapStyleProvider = {
+                SettingsStore.getDashStyle(appContext).resolve(
+                    appContext.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                        android.content.res.Configuration.UI_MODE_NIGHT_YES,
+                )
+            },
+            osmThermalStatusProvider = {
+                val power = appContext.getSystemService(PowerManager::class.java)
+                power != null && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+            },
             routeColorProvider = ::resolveRouteColorInt,
             routeWidthProvider = { SettingsStore.getRouteLineWidth(appContext) },
             customFpsProvider = { profile -> SettingsStore.getCustomFps(appContext, profile) },

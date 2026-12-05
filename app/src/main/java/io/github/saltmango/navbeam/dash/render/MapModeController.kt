@@ -34,7 +34,7 @@ class MapModeController(
             display = initialDisp,
             quality = quality,
             isTurnNear = false,
-            thermalThrottled = false,
+            thermalThrottled = renderingContext.isThermalThrottled(),
             customBitrateKbps = renderingContext::getCustomBitrate,
         )
 

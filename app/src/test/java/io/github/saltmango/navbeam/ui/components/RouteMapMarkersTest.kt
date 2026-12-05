@@ -1,6 +1,5 @@
 package io.github.saltmango.navbeam.ui.components
 
-import io.github.saltmango.navbeam.system.osm.routeDestPinMapsforgeVerticalOffset
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import org.junit.Assert.assertEquals
@@ -74,7 +73,7 @@ class RouteMapMarkersTest {
     }
 
     @Test
-    fun mapsforgeDestPinOffsetAnchorsTipAtCoordinate() {
-        assertEquals(-40, routeDestPinMapsforgeVerticalOffset(bitmapHeightPx = 92))
+    fun destinationTipIsNearBottomOfPin() {
+        assertEquals(0.94f, ROUTE_DEST_PIN_TIP_Y_FRACTION, 0.001f)
     }
 }

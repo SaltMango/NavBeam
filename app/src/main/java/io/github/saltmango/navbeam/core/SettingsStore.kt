@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.core
 
+import io.github.saltmango.navbeam.core.map.DashStylePreference
 import android.content.Context
 
 /**
@@ -81,6 +82,14 @@ object SettingsStore {
 
     fun setTheme(context: Context, value: String) {
         prefs(context).edit().putString(KEY_THEME, value).apply()
+    }
+
+    fun getDashStyle(context: Context): DashStylePreference =
+        DashStylePreference.entries.find { it.name == prefs(context).getString("osm_dash_style", null) }
+            ?: DashStylePreference.Auto
+
+    fun setDashStyle(context: Context, value: DashStylePreference) {
+        prefs(context).edit().putString("osm_dash_style", value.name).apply()
     }
 
     fun getStreamQuality(context: Context): String =

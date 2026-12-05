@@ -11,7 +11,12 @@ import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.system.directions.DirectionsMapSystem
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapFeatures
+import android.graphics.Canvas
+import io.github.saltmango.navbeam.system.osm.MapLibreDashRenderer
+import io.github.saltmango.navbeam.system.osm.MarkerPositions
 import io.github.saltmango.navbeam.system.osm.OsmMapSystem
+import io.github.saltmango.navbeam.system.osm.VectorFrame
+import io.github.saltmango.navbeam.system.osm.VectorSession
 import io.github.saltmango.navbeam.system.routes.RoutesMapSystem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -26,6 +31,42 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MapSystemTest {
+    @Test
+    fun osmRendererReleasesSessionsAndRejectsLateCallbacks() {
+        val callbacks = mutableListOf<() -> Unit>()
+        var closed = 0
+        val renderer = MapLibreDashRenderer({ emptyList() }) { _, _, ready ->
+            callbacks += ready
+            object : VectorSession {
+                override fun request(frame: VectorFrame) = Unit
+                override fun present(canvas: Canvas): MarkerPositions? = null
+                override fun close() { closed++ }
+            }
+        }
+        assertNull(renderer.sessionFor(800, 480))
+        renderer.activate()
+        val first = renderer.sessionFor(800, 480)
+        assertNotNull(first)
+        assertSame(first, renderer.sessionFor(800, 480))
+        val initial = renderer.revision
+        callbacks.single().invoke()
+        assertEquals(initial + 1, renderer.revision)
+
+        renderer.onStreamStopped()
+        assertEquals(1, closed)
+        callbacks.single().invoke()
+        assertEquals(initial + 1, renderer.revision)
+        assertNotNull(renderer.sessionFor(480, 480))
+        renderer.release()
+        renderer.release()
+        assertEquals(2, closed)
+        assertNull(renderer.sessionFor(480, 480))
+        renderer.activate()
+        assertNotNull(renderer.sessionFor(480, 480))
+        renderer.release()
+        assertEquals(3, closed)
+    }
+
     @Test
     fun systemsUseTheirInjectedRouteSearchAndPrefetchServices() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)

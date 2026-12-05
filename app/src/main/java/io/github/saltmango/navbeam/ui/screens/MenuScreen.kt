@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.ui.screens
 
+import io.github.saltmango.navbeam.core.map.DashStylePreference
 import io.github.saltmango.navbeam.system.osm.OsmAttribution
 import android.Manifest
 import android.content.pm.PackageManager
@@ -371,6 +372,17 @@ fun MenuScreen(
                         }
                     },
                 )
+            }
+
+            if (uiState.mapProviderMode == MapProviderMode.OSM) {
+                NavBeamSection("Offline map style", contentPadding = 14.dp) {
+                    NavBeamSegmentedControl(
+                        options = DashStylePreference.entries.map { it.name },
+                        selected = uiState.dashStyle.name,
+                        onSelect = { menuViewModel.setDashStyle(DashStylePreference.valueOf(it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
             NavBeamSection("Audio Guidance", contentPadding = 14.dp) {

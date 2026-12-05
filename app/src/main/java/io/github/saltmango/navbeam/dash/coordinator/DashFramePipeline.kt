@@ -9,6 +9,9 @@ import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.core.map.DashMapStyle
+import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
@@ -66,6 +69,22 @@ data class RenderState(
     val destLat: Double? = null,
     val destLng: Double? = null,
     val renderer: DashMapRenderer,
+    val vectorState: VectorRenderState? = null,
+)
+
+data class VectorRenderState(
+    val style: DashMapStyle,
+    val shape: DisplayShape?,
+    val revision: Long,
+    val headingUp: Boolean,
+    val route: List<GeoPoint>,
+    val routeColor: Int,
+    val routeWidth: Float,
+    val gps: NavigationGpsStatus,
+    val eta: Int?,
+    val arrival: Long,
+    val recalculating: Boolean,
+    val caller: String?,
 )
 
 /**
@@ -103,6 +122,8 @@ class DashFramePipeline(
     private val onReconnectCounted: () -> Unit,
     private val onFatalStreamFailure: () -> Unit,
     private val debugBlackFrameMode: Boolean = false,
+    private val mapStyleProvider: () -> DashMapStyle = { DashMapStyle.Day },
+    private val osmThermalStatusProvider: () -> Boolean = { false },
 ) : NavigationModeContext, RenderingContext {
 
     companion object {
@@ -126,13 +147,14 @@ class DashFramePipeline(
     @Volatile private var activeModeController: NavigationModeController = mapModeController
 
     private var useSoftwareEncoder = false
-    private var thermalThrottled = false
+    @Volatile private var thermalThrottled = false
     private var stoppedTimeMs = 0L
     private var lastProfileTransitionTime = 0L
 
+    private val frameLock = Any()
+    private var mapStreamRunning = false
     private var frameBitmap: Bitmap? = null
     private var previousRenderState: RenderState? = null
-    private var previousRenderStateHash = 0
     private var lastRedrawAt = 0L
 
     @Volatile private var frameRiderLat: Double? = null
@@ -183,7 +205,6 @@ class DashFramePipeline(
 
     fun invalidateFrameSignature() {
         previousRenderState = null
-        previousRenderStateHash = 0
     }
 
     fun onLocationUpdated(lat: Double, lng: Double) {
@@ -246,12 +267,16 @@ class DashFramePipeline(
         updateMotionProfile(nextProfile)
     }
 
-    fun updateMotionProfile(newProfile: MotionProfile) {
+    fun updateMotionProfile(newProfile: MotionProfile) = applyMotionProfile(newProfile, force = false)
+
+    private fun applyMotionProfile(newProfile: MotionProfile, force: Boolean) {
         val turnNear = isTurnNear()
         val effectiveProfile = MotionProfileEvaluator.resolveEffectiveProfile(newProfile, turnNear)
         val current = _motionProfile.value
         val now = timeSource.wallTimeMs()
-        if (!MotionProfileEvaluator.shouldApplyTransition(current, effectiveProfile, lastProfileTransitionTime, now, thermalThrottled)) {
+        if (!force && !MotionProfileEvaluator.shouldApplyTransition(
+                current, effectiveProfile, lastProfileTransitionTime, now, thermalThrottled,
+            )) {
             return
         }
 
@@ -322,13 +347,18 @@ class DashFramePipeline(
             forceSoftware = forceSoftware,
         )
         frameStreamer.start(config)
+        synchronized(frameLock) { mapStreamRunning = true }
     }
 
     override fun stopStreamPipeline() {
         frameStreamer.stop()
-        frameBitmap?.recycle()
-        frameBitmap = null
-        _previewFrame.value = null
+        synchronized(frameLock) {
+            mapStreamRunning = false
+            activeMapSystem.value.dashRenderer.onStreamStopped()
+            frameBitmap?.recycle()
+            frameBitmap = null
+            _previewFrame.value = null
+        }
     }
 
     override fun updateBitrate(bitrate: Int) {
@@ -352,7 +382,7 @@ class DashFramePipeline(
         if (debugBlackFrameMode || navModeProvider() == "Arrow") {
             frameBitmap?.eraseColor(Color.BLACK)
         } else {
-            tick()
+            synchronized(frameLock) { if (mapStreamRunning) tick() }
         }
 
         frameBitmap?.let { bmp -> frameStreamer.submitFrame(bmp) }
@@ -383,7 +413,14 @@ class DashFramePipeline(
 
     override fun isStreamingActive(): Boolean = frameStreamer.isRunning()
 
-    override fun isThermalThrottled(): Boolean = thermalThrottled
+    override fun isThermalThrottled(): Boolean {
+        val throttled = activeMapSystem.value.mode == MapProviderMode.OSM && osmThermalStatusProvider()
+        if (throttled != thermalThrottled) {
+            thermalThrottled = throttled
+            if (frameStreamer.isRunning()) applyMotionProfile(_motionProfile.value, force = true)
+        }
+        return throttled
+    }
 
     override fun currentMotionProfile(): MotionProfile = _motionProfile.value
 
@@ -434,9 +471,26 @@ class DashFramePipeline(
         val camPos = cameraController.update(target)
         onFollowModeChanged(camPos.followMode)
 
-        frameRiderLat = if (loc != null) camPos.center.lat else null
-        frameRiderLng = if (loc != null) camPos.center.lng else null
+        val system = activeMapSystem.value
+        val offline = system.mode == MapProviderMode.OSM
+        frameRiderLat = if (loc != null) camPos.center.lat else bestLoc?.latitude?.takeIf { offline }
+        frameRiderLng = if (loc != null) camPos.center.lng else bestLoc?.longitude?.takeIf { offline }
 
+        val headingUp = cameraController.isHeadingUp() && loc != null
+        val vector = if (offline) VectorRenderState(
+            style = mapStyleProvider(),
+            shape = profileProvider().display.shape,
+            revision = system.dashRenderer.revision,
+            headingUp = headingUp,
+            route = r?.geometry.orEmpty(),
+            routeColor = routeColorProvider(),
+            routeWidth = routeWidthProvider(),
+            gps = navState.gps.gpsStatus,
+            eta = snap.etaMinutes,
+            arrival = navState.progress.etaArrivalMs,
+            recalculating = snap.recalculating,
+            caller = incomingCallCallerProvider(),
+        ) else null
         val newState = RenderState(
             centerLatBucket = (Mercator.latToTileY(camPos.center.lat, 19) * 25.6).toLong(),
             centerLngBucket = (Mercator.lngToTileX(camPos.center.lng, 19) * 25.6).toLong(),
@@ -445,18 +499,17 @@ class DashFramePipeline(
             routePointsSize = r?.geometry?.size ?: 0,
             panX = camPos.panX,
             panY = camPos.panY,
-            riderLat = if (loc != null) camPos.center.lat else null,
-            riderLng = if (loc != null) camPos.center.lng else null,
+            riderLat = frameRiderLat,
+            riderLng = frameRiderLng,
             destLat = dLat,
             destLng = dLng,
-            renderer = activeMapSystem.value.dashRenderer,
+            renderer = system.dashRenderer,
+            vectorState = vector,
         )
-        val newHash = newState.hashCode()
-        val contentChanged = newHash != previousRenderStateHash || newState != previousRenderState
+        val contentChanged = newState != previousRenderState
 
         val now = timeSource.wallTimeMs()
         if (contentChanged || now - lastRedrawAt > FORCE_REDRAW_MS) {
-            previousRenderStateHash = newHash
             previousRenderState = newState
             lastRedrawAt = now
             redrawFrame(
@@ -470,6 +523,7 @@ class DashFramePipeline(
                 route = r,
                 snap = snap,
                 renderer = newState.renderer,
+                vector = vector,
             )
         }
         return contentChanged
@@ -486,6 +540,7 @@ class DashFramePipeline(
         route: CompiledRoute?,
         snap: NavCoordinatorSnapshot,
         renderer: DashMapRenderer,
+        vector: VectorRenderState?,
     ) {
         val bmp = frameBitmap ?: return
         val mins = snap.etaMinutes
@@ -521,14 +576,16 @@ class DashFramePipeline(
             route = route?.geometry ?: emptyList(),
             maneuverText = null,
             remainingText = remainingM?.let { fmtDist(it) },
-            tilt3d = false,
+            tilt3d = vector?.headingUp ?: false,
             etaPrimary = etaPrimary,
             etaSecondary = etaSecondary,
             gpsWeak = navState.gps.gpsStatus == NavigationGpsStatus.WEAK,
             gpsLost = navState.gps.gpsStatus == NavigationGpsStatus.LOST,
-            routeColor = routeColorProvider(),
-            routeWidth = routeWidthProvider(),
-            incomingCallCaller = incomingCallCallerProvider(),
+            routeColor = vector?.routeColor ?: routeColorProvider(),
+            routeWidth = vector?.routeWidth ?: routeWidthProvider(),
+            incomingCallCaller = if (vector != null) vector.caller else incomingCallCallerProvider(),
+            displayShape = vector?.shape,
+            mapStyle = vector?.style ?: DashMapStyle.Day,
         )
         val canvas = Canvas(bmp)
         renderer.draw(canvas, frame)

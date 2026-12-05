@@ -49,7 +49,7 @@ This document describes the decoupled, platform-independent architecture introdu
 | --- | --- | --- |
 | Directions | Google Directions API and Google Places | Google Maps Compose preview and Google traffic raster tiles on the dash |
 | Routes | Google Routes API and Google Places | Google Maps Compose preview and Google traffic raster tiles on the dash |
-| OSM | BRouter, offline POIs, and Android Geocoder | Mapsforge preview and local Mapsforge rasterization on the dash |
+| OSM | BRouter, offline POIs, and Android Geocoder | MapLibre Native preview and off-screen PMTiles vector rendering on the dash |
 
 Directions and Routes share the adapters in `system/google_shared` and use separate encrypted keys. The OSM implementation lives in `system/osm`. Shared models, tile caching, and dash frame drawing provide the common dependencies for the provider packages.
 

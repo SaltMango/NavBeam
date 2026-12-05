@@ -2,6 +2,7 @@ package io.github.saltmango.navbeam.core.map
 
 import android.graphics.Canvas
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import kotlinx.coroutines.flow.StateFlow
 
 /** Renders the provider's map into the existing off-screen dash frame. */
@@ -12,6 +13,9 @@ interface DashMapRenderer {
     fun prefetchZoom(lat: Double, lng: Double, zoom: Int)
     fun prefetchRoute(route: List<GeoPoint>)
     fun draw(canvas: Canvas, frame: DashMapFrame)
+    /** Advances when asynchronous provider work makes another frame ready. */
+    val revision: Long get() = 0
+    fun onStreamStopped() = Unit
     fun activate() = Unit
     fun release()
 }
@@ -48,4 +52,15 @@ data class DashMapFrame(
     val routeColor: Int? = null,
     val routeWidth: Float? = null,
     val incomingCallCaller: String? = null,
+    val displayShape: DisplayShape? = null,
+    val mapStyle: DashMapStyle = DashMapStyle.Day,
 )
+
+enum class DashMapStyle { Day, Night }
+
+enum class DashStylePreference {
+    Day, Night, Auto;
+
+    fun resolve(systemNight: Boolean): DashMapStyle =
+        if (this == Night || this == Auto && systemNight) DashMapStyle.Night else DashMapStyle.Day
+}

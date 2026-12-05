@@ -8,6 +8,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.zip.GZIPInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -25,7 +27,7 @@ internal data class RemoteZoneAsset(
 )
 
 /**
- * Validates release manifests, SHA-256 digests, Mapsforge `.map`/`.poi` headers,
+ * Validates release manifests, SHA-256 digests, PMTiles v3 and offline `.poi` headers,
  * BRouter `.rd5` index/CRC structures, and `.zip` bundle extraction for offline India zones.
  */
 internal object OfflineMapValidator {
@@ -35,7 +37,6 @@ internal object OfflineMapValidator {
     private const val RD5_HEADER_BYTES = RD5_HEADER_LONGS * 8
     private const val RD5_TRAILER_MIN_BYTES = 112L
 
-    private val MAP_MAGIC = "mapsforge binary OSM".toByteArray(Charsets.US_ASCII)
     private val POI_MAGIC = "mapsforge binary POI".toByteArray(Charsets.US_ASCII)
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
     private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
@@ -105,12 +106,138 @@ internal object OfflineMapValidator {
         }
     }
 
+    /** Checks the fixed PMTiles v3 header before native code reads any directory or tile. */
     fun validateMapFile(file: File) {
-        val header = readHeaderBytes(file, MAP_MAGIC.size)
-        if (!header.contentEquals(MAP_MAGIC)) {
-            throw IOException("Invalid Mapsforge .map file header (${file.name}).")
+        val headerSize = 127
+        val bytes = readHeaderBytes(file, headerSize)
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        fun invalid(reason: String): Nothing = throw IOException("Invalid PMTiles archive ($reason).")
+        if (String(bytes, 0, 7, Charsets.US_ASCII) != "PMTiles" || bytes[7].toInt() != 3) {
+            invalid("expected PMTiles v3")
+        }
+        // Only uncompressed or gzip sections and Mapbox Vector Tile payloads are supported here.
+        if (bytes[97].toInt() !in 1..2 || bytes[98].toInt() !in 1..2 || bytes[99].toInt() != 1) {
+            invalid("unsupported compression or tile type")
+        }
+        if (bytes[100].toInt() !in 0..bytes[101].toInt() || bytes[101].toInt() > 31) {
+            invalid("zoom range")
+        }
+        val size = file.length()
+        val sections = mutableListOf<LongRange>()
+        // Root directory, metadata, optional leaf directories, then tile data in header order.
+        for (field in listOf(8, 24, 40, 56)) {
+            val offset = header.getLong(field)
+            val length = header.getLong(field + 8)
+            if (field == 40 && length == 0L && offset in 0L..size) continue
+            if (offset < headerSize || length <= 0 || length > size - offset) invalid("section bounds")
+            val end = offset + length
+            if (field == 8 && end > 16_384L) invalid("root directory exceeds first 16 KiB")
+            if (sections.any { offset <= it.last && end > it.first }) invalid("overlapping sections")
+            sections.add(offset until end)
+        }
+        val metadataLength = header.getLong(32)
+        if (metadataLength > 1_048_576) invalid("oversized metadata")
+        RandomAccessFile(file, "r").use { input ->
+            val metadata = ByteArray(metadataLength.toInt())
+            input.seek(header.getLong(24))
+            input.readFully(metadata)
+            val json = try {
+                val stream = metadata.inputStream()
+                val content = if (bytes[97].toInt() == 2) GZIPInputStream(stream) else stream
+                val output = content.use { readBounded(it, 1_048_576) }
+                JSONObject(output.toString(Charsets.UTF_8))
+            } catch (error: Exception) {
+                throw IOException("Invalid PMTiles metadata.", error)
+            }
+            // The SDK honors a supplied TileJSON tiles array, even for a local archive.
+            if (json.has("tiles") || json.optString("scheme", "xyz") != "xyz") {
+                invalid("external tile template or unsupported scheme")
+            }
+            val layers = json.optJSONArray("vector_layers") ?: invalid("missing vector layers")
+            val ids = (0 until layers.length()).mapNotNull { layers.optJSONObject(it)?.optString("id") }.toSet()
+            if (!ids.containsAll(setOf("water", "transportation", "transportation_name", "place"))) {
+                invalid("expected OpenMapTiles vector layers")
+            }
+            fun section(offset: Long, size: Long, gzip: Boolean, limit: Int): ByteArray {
+                if (size !in 1L..limit.toLong()) invalid("oversized directory or tile")
+                val encoded = ByteArray(size.toInt())
+                input.seek(offset)
+                input.readFully(encoded)
+                return if (gzip) GZIPInputStream(encoded.inputStream()).use { readBounded(it, limit) }
+                    else encoded
+            }
+            val gzipDirectory = bytes[97].toInt() == 2
+            val leafOffset = header.getLong(40)
+            val leafLength = header.getLong(48)
+            val tileOffset = header.getLong(56)
+            val tileLength = header.getLong(64)
+            var directory = section(header.getLong(8), header.getLong(16), gzipDirectory, 1_048_576)
+            repeat(4) {
+                val entry = validatePmtilesDirectory(directory, leafLength, tileLength)
+                if (entry.isLeaf) {
+                    directory = section(leafOffset + entry.offset, entry.length, gzipDirectory, 1_048_576)
+                } else {
+                    val tile = section(tileOffset + entry.offset, entry.length, bytes[98].toInt() == 2, 16_777_216)
+                    if (tile.size < 3 || tile[0].toInt() != 0x1a) invalid("vector tile payload")
+                    return
+                }
+            }
+            invalid("directory depth")
         }
     }
+
+    private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) return output.toByteArray()
+            if (count > maxBytes - output.size()) throw IOException("PMTiles section exceeds maximum size.")
+            output.write(buffer, 0, count)
+        }
+    }
+
+    private data class PmtilesEntry(val offset: Long, val length: Long, val isLeaf: Boolean)
+
+    private fun validatePmtilesDirectory(data: ByteArray, leafBytes: Long, tileBytes: Long): PmtilesEntry {
+        val input = data.inputStream()
+        fun invalid(): Nothing = throw IOException("Invalid PMTiles root directory.")
+        fun varint(): Long {
+            var value = 0L
+            for (shift in 0..56 step 7) {
+                val byte = input.read()
+                if (byte < 0) invalid()
+                value = value or ((byte and 0x7f).toLong() shl shift)
+                if (byte and 0x80 == 0) return value
+            }
+            invalid()
+        }
+        val count = varint().takeIf { it in 1L..(input.available() / 4).toLong() }?.toInt() ?: invalid()
+        var tileId = 0L
+        repeat(count) { index ->
+            val delta = varint()
+            if (delta > Long.MAX_VALUE - tileId || index > 0 && delta == 0L) invalid()
+            tileId += delta
+        }
+        val runs = LongArray(count) { varint() }
+        val lengths = LongArray(count) { varint() }
+        var previousEnd = 0L
+        var first: PmtilesEntry? = null
+        repeat(count) { index ->
+            val encoded = varint()
+            if (index == 0 && encoded == 0L) invalid()
+            val offset = if (encoded == 0L) previousEnd else encoded - 1
+            val isLeaf = runs[index] == 0L
+            val sectionSize = if (isLeaf) leafBytes else tileBytes
+            val length = lengths[index]
+            if (length <= 0 || length > sectionSize - offset) invalid()
+            if (index == 0) first = PmtilesEntry(offset, length, isLeaf)
+            previousEnd = offset + length
+        }
+        if (input.available() != 0) invalid()
+        return first ?: invalid()
+    }
+
 
     fun validatePoiFile(
         file: File,
@@ -178,7 +305,7 @@ internal object OfflineMapValidator {
         sqliteTableInspector: (File) -> Set<String>? = ::defaultAndroidSqliteTables,
     ) {
         when (extension.lowercase(Locale.US)) {
-            "map" -> validateMapFile(file)
+            "pmtiles" -> validateMapFile(file)
             "poi" -> validatePoiFile(file, sqliteTableInspector)
             "rd5" -> validateRd5File(file)
             "zip" -> validateZipHeader(file)
@@ -214,6 +341,9 @@ internal object OfflineMapValidator {
                     val entryName = sanitizeZipEntryPath(entry.name)
                     val target: File? = when {
                         entryName == zone.mapFileName -> File(stagingDir, zone.mapFileName)
+                        entryName == "${zone.id}.map" -> throw IOException(
+                            "This zone bundle needs a PMTiles update. Import ${zone.mapFileName} to use the map.",
+                        )
                         entryName == zone.poiFileName -> File(stagingDir, zone.poiFileName)
                         entryName == "NOTICE.txt" -> File(stagingDir, "NOTICE.txt")
                         entryName.startsWith("segments/") -> {

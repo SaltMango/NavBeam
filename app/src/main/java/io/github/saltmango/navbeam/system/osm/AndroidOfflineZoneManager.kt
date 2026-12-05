@@ -38,7 +38,7 @@ import org.json.JSONObject
  *
  * Fetches release metadata and `.zip` bundles from `SaltMango/navbeam-maps` GitHub Releases
  * with HTTP `Range` resumption, verifies SHA-256 checksums before unpacking, and validates
- * file headers on both downloaded bundles and manually imported `.zip`/`.map`/`.poi`/`.rd5` files.
+ * file headers on both downloaded bundles and manually imported `.zip`/`.pmtiles`/`.poi`/`.rd5` files.
  */
 class AndroidOfflineZoneManager private constructor(
     context: Context,
@@ -126,6 +126,9 @@ class AndroidOfflineZoneManager private constructor(
     private val _downloadedZones = MutableStateFlow<Set<IndiaZone>>(emptySet())
     override val downloadedZones: StateFlow<Set<IndiaZone>> = _downloadedZones.asStateFlow()
 
+    private val _archives = MutableStateFlow<List<File>>(emptyList())
+    val archives: StateFlow<List<File>> = _archives.asStateFlow()
+
     init {
         scope.launch(dispatchers.io) {
             refreshFromDisk()
@@ -136,13 +139,24 @@ class AndroidOfflineZoneManager private constructor(
         synchronized(diskStateLock) {
             val ready = LinkedHashSet<IndiaZone>()
             val diskStates = LinkedHashMap<IndiaZone, ZoneDownloadState>(IndiaZone.entries.size)
+            val maps = mutableListOf<File>()
             for (zone in IndiaZone.entries) {
                 val manifest = readManifest(zone)
                 val mapFile = File(zoneDir(zone), zone.mapFileName)
                 val poiFile = File(zoneDir(zone), zone.poiFileName)
+                if (mapFile.isFile && mapFile.length() > 0L) {
+                    try {
+                        OfflineMapValidator.validateMapFile(mapFile)
+                        val archive = resolveVersionedArchive(zone, mapFile)
+                        maps.add(archive)
+                        val legacyMap = File(zoneDir(zone), "${zone.id}.map")
+                        if (legacyMap.isFile) runCatching { legacyMap.delete() }
+                    } catch (error: Exception) {
+                        AppLog.w(TAG, "Cannot open offline map for ${zone.id}", error)
+                    }
+                }
                 val isReady = manifest != null &&
-                    mapFile.isFile &&
-                    mapFile.length() > 0L &&
+                    maps.lastOrNull()?.parentFile == mapFile.parentFile &&
                     poiFile.isFile &&
                     poiFile.length() > 0L
                 if (isReady) {
@@ -151,6 +165,9 @@ class AndroidOfflineZoneManager private constructor(
                         downloadedAtMs = manifest.optLong("downloadedAtMs", mapFile.lastModified()),
                     )
                     ready.add(zone)
+                } else if (manifest != null && poiFile.isFile) {
+                    ready.add(zone)
+                    diskStates[zone] = ZoneDownloadState.Failed("Import ${zone.mapFileName} to update this map. Saved routing and POI data are available.")
                 } else {
                     diskStates[zone] = ZoneDownloadState.NotDownloaded
                 }
@@ -167,6 +184,7 @@ class AndroidOfflineZoneManager private constructor(
                 }
                 merged
             }
+            _archives.value = maps
             _downloadedZones.value = ready
         }
     }
@@ -335,7 +353,7 @@ class AndroidOfflineZoneManager private constructor(
             val segDir = File(dir, "segments").apply { mkdirs() }
 
             val (targetFile, ext) = when {
-                lower.endsWith(".map") -> File(dir, zone.mapFileName) to "map"
+                lower.endsWith(".pmtiles") -> File(dir, zone.mapFileName) to "pmtiles"
                 lower.endsWith(".poi") -> File(dir, zone.poiFileName) to "poi"
                 lower.endsWith(".rd5") -> {
                     val safeName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -347,21 +365,18 @@ class AndroidOfflineZoneManager private constructor(
                     File(segDir, safeName) to "rd5"
                 }
                 else -> throw IllegalArgumentException(
-                    "Unsupported file. Choose a .zip bundle or a .map, .poi, or .rd5 file.",
+                    "Unsupported file. Choose a .zip bundle or a .pmtiles, .poi, or .rd5 file.",
                 )
             }
 
             OfflineMapValidator.ensureCanonicalWithin(dir, targetFile)
 
-            val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+            val tmpFile = File.createTempFile(targetFile.name, ".tmp", targetFile.parentFile)
             try {
                 copyUriToFile(uriString, tmpFile, OfflineMapValidator.MAX_BUNDLE_BYTES)
                 OfflineMapValidator.validateFileForExtension(tmpFile, ext, poiTableInspector)
 
                 synchronized(diskStateLock) {
-                    if (targetFile.exists() && !targetFile.delete()) {
-                        throw IOException("Could not replace existing ${targetFile.name}.")
-                    }
                     if (!tmpFile.renameTo(targetFile)) {
                         throw IOException("Could not finalize ${targetFile.name}.")
                     }
@@ -381,8 +396,8 @@ class AndroidOfflineZoneManager private constructor(
     }
 
     private suspend fun importZoneZipBundle(zone: IndiaZone, uriString: String): String {
-        val importZipTmp = File(rootDir, "${zone.id}.import.zip.tmp")
-        val stagingDir = stagingExtractDir(zone)
+        val importZipTmp = File.createTempFile(zone.id, ".zip.tmp", rootDir)
+        val stagingDir = java.nio.file.Files.createTempDirectory(rootDir.toPath(), "${zone.id}.extract.").toFile()
         try {
             copyUriToFile(uriString, importZipTmp, OfflineMapValidator.MAX_BUNDLE_BYTES)
             ensureFreeSpace(importZipTmp.length())
@@ -457,6 +472,24 @@ class AndroidOfflineZoneManager private constructor(
 
     private fun zoneDir(zone: IndiaZone): File = File(rootDir, zone.id)
 
+    private fun resolveVersionedArchive(zone: IndiaZone, mapFile: File): File {
+        // PMTiles directories are cached by URL. A new inode needs a new URL.
+        val versioned = runCatching {
+            val attributes = java.nio.file.Files.readAttributes(mapFile.toPath(), "unix:ino,lastModifiedTime")
+            val key = "${attributes.getValue("ino")}-${mapFile.lastModified()}"
+            val version = File(mapFile.parentFile, "${zone.id}-$key.pmtiles")
+            if (!version.exists()) java.nio.file.Files.createLink(version.toPath(), mapFile.toPath())
+            mapFile.parentFile?.listFiles()?.filter {
+                it != version && it.name.startsWith("${zone.id}-") && it.extension == "pmtiles"
+            }?.forEach { it.delete() }
+            version
+        }
+        return versioned.getOrElse { err ->
+            AppLog.w(TAG, "Falling back to direct PMTiles path for ${zone.id}: ${err.message}")
+            mapFile
+        }
+    }
+
     private fun bundleTempFile(zone: IndiaZone): File = File(rootDir, "${zone.id}.zip.tmp")
 
     private fun bundleMetaFile(zone: IndiaZone): File = File(rootDir, "${zone.id}.zip.tmp.meta")
@@ -489,12 +522,25 @@ class AndroidOfflineZoneManager private constructor(
 
     private fun replaceDirectoryFromStaging(stagingDir: File, targetDir: File) {
         OfflineMapValidator.ensureCanonicalWithin(rootDir, targetDir)
-        if (targetDir.exists() && !targetDir.deleteRecursively()) {
-            throw IOException("Could not replace existing ${targetDir.name} directory.")
+        val backup = File(rootDir, "${targetDir.name}.previous")
+        // Recover an interrupted replacement before accepting a newer bundle.
+        if (!targetDir.exists() && backup.exists() && !backup.renameTo(targetDir)) {
+            throw IOException("Could not restore ${targetDir.name}.")
+        }
+        if (backup.exists() && !backup.deleteRecursively()) {
+            throw IOException("Could not clear the previous bundle for ${targetDir.name}.")
+        }
+        val backedUp = targetDir.exists()
+        if (backedUp && !targetDir.renameTo(backup)) {
+            throw IOException("Could not stage replacement for ${targetDir.name}.")
         }
         if (!stagingDir.renameTo(targetDir)) {
-            stagingDir.copyRecursively(targetDir, overwrite = true)
-            stagingDir.deleteRecursively()
+            val restored = !backedUp || backup.renameTo(targetDir)
+            throw IOException(if (restored) "Could not install ${targetDir.name}." else
+                "Could not install ${targetDir.name}; its previous bundle is saved.")
+        }
+        if (backedUp && !backup.deleteRecursively()) {
+            AppLog.w(TAG, "Previous offline bundle could not be removed for ${targetDir.name}")
         }
     }
 

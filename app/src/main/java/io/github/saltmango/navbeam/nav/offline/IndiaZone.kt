@@ -1,9 +1,9 @@
 package io.github.saltmango.navbeam.nav.offline
 
 /**
- * Six regional India offline map zones matching Mapsforge & Geofabrik India extracts.
+ * Six regional India offline map zones matching Geofabrik India extracts.
  *
- * Each zone bundles a Mapsforge vector map (`.map`), offline POI search index (`.poi`),
+ * Each zone bundles a PMTiles v3 vector map (`.pmtiles`), offline POI search index (`.poi`),
  * and the 5°×5° BRouter routing segments (`.rd5`) covering that zone.
  */
 enum class IndiaZone(
@@ -76,7 +76,7 @@ enum class IndiaZone(
         ),
     );
 
-    val mapFileName: String get() = "$id.map"
+    val mapFileName: String get() = "$id.pmtiles"
     val poiFileName: String get() = "$id.poi"
     val bundleFileName: String get() = "$id.zip"
     val bundleDownloadUrl: String get() = "$MAPS_RELEASE_BASE_URL/$bundleFileName"

@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.json.JSONArray
@@ -36,9 +37,9 @@ import java.net.URL
 @OptIn(ExperimentalCoroutinesApi::class)
 class IndiaZoneAndOfflineManagerTest {
 
-    class MainDispatcherRule(
-        val dispatcher: TestDispatcher = StandardTestDispatcher(),
-    ) : TestWatcher() {
+    class MainDispatcherRule : TestWatcher() {
+        val dispatcher: TestDispatcher = StandardTestDispatcher()
+
         override fun starting(description: Description) {
             Dispatchers.setMain(dispatcher)
         }
@@ -54,7 +55,8 @@ class IndiaZoneAndOfflineManagerTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private class TestFileContext(private val rootFilesDir: File) : ContextWrapper(null) {
+    private class TestFileContext(root: File) : ContextWrapper(null) {
+        private val rootFilesDir = root
         override fun getApplicationContext(): Context = this
         override fun getFilesDir(): File = rootFilesDir
     }
@@ -135,6 +137,38 @@ class IndiaZoneAndOfflineManagerTest {
             )
         }
         assertNull(IndiaZone.fromId("unknown-zone"))
+    }
+
+    @Test
+    fun managerKeepsLegacyRoutingAndPoiWhenVectorMapNeedsReplacement() = runTest(mainRule.dispatcher) {
+        val zone = IndiaZone.SOUTHERN
+        val directory = File(tempFolder.root, "offline_maps/${zone.id}").apply { mkdirs() }
+        File(directory, "${zone.id}.map").writeText("legacy archive")
+        File(directory, "manifest.json").writeText("{}")
+        File(directory, zone.poiFileName).writeBytes(OfflineMapTestFixtures.buildSqlitePoiBytes())
+        File(directory, "segments").mkdir()
+        val manager = createManager(backgroundScope)
+        runCurrent()
+        assertTrue(manager.archives.value.isEmpty())
+        assertTrue(manager.zonesState.value[zone] is ZoneDownloadState.Failed)
+        assertNotNull(manager.poiFileFor(zone))
+        assertNotNull(manager.segmentsDirFor(zone))
+    }
+
+    @Test
+    fun managerDeletesObsoleteLegacyMapOnceValidPmtilesExists() = runTest(mainRule.dispatcher) {
+        val zone = IndiaZone.SOUTHERN
+        val directory = File(tempFolder.root, "offline_maps/${zone.id}").apply { mkdirs() }
+        val legacyMap = File(directory, "${zone.id}.map").apply { writeText("legacy archive") }
+        File(directory, zone.mapFileName).writeBytes(OfflineMapTestFixtures.buildValidMapBytes())
+        File(directory, zone.poiFileName).writeBytes(OfflineMapTestFixtures.buildSqlitePoiBytes())
+        File(directory, "segments").mkdir()
+        File(directory, "manifest.json").writeText("{}")
+        val manager = createManager(backgroundScope)
+        runCurrent()
+        assertFalse(legacyMap.exists())
+        assertTrue(manager.archives.value.isNotEmpty())
+        assertTrue(manager.zonesState.value[zone] is ZoneDownloadState.Downloaded)
     }
 
     @Test
@@ -433,12 +467,12 @@ class IndiaZoneAndOfflineManagerTest {
         }
 
         val uriPayloads = mutableMapOf<String, ByteArray>(
-            "content://picker/good.map" to validMap,
+            "content://picker/good.pmtiles" to validMap,
             "content://picker/good.poi" to validPoi,
             "content://picker/good.rd5" to validRd5,
             "content://picker/good.zip" to validZipFile.readBytes(),
             "content://picker/wrong-zone.zip" to wrongZoneZipFile.readBytes(),
-            "content://picker/fake.map" to "fake text claiming to be a map".toByteArray(),
+            "content://picker/fake.pmtiles" to "fake text claiming to be a map".toByteArray(),
             "content://picker/fake.poi" to ByteArray(256) { 0x10 },
             "content://picker/fake.rd5" to ByteArray(256) { 0x00 },
         )
@@ -451,7 +485,7 @@ class IndiaZoneAndOfflineManagerTest {
         advanceUntilIdle()
 
         // 1. Valid individual .map, .poi, .rd5 imports succeed and bring zone online.
-        assertTrue(manager.importZoneFile(zone, "content://picker/good.map", "${zone.id}.map").isSuccess)
+        assertTrue(manager.importZoneFile(zone, "content://picker/good.pmtiles", "${zone.id}.pmtiles").isSuccess)
         assertTrue(manager.importZoneFile(zone, "content://picker/good.poi", "${zone.id}.poi").isSuccess)
         assertTrue(
             manager.importZoneFile(zone, "content://picker/good.rd5", zone.rd5Segments.first()).isSuccess,
@@ -459,7 +493,7 @@ class IndiaZoneAndOfflineManagerTest {
         assertEquals(setOf(zone), manager.downloadedZones.value)
 
         // 2. Spoofed headers must fail AND leave existing valid files untouched.
-        assertTrue(manager.importZoneFile(zone, "content://picker/fake.map", "fake.map").isFailure)
+        assertTrue(manager.importZoneFile(zone, "content://picker/fake.pmtiles", "fake.pmtiles").isFailure)
         assertTrue(manager.importZoneFile(zone, "content://picker/fake.poi", "fake.poi").isFailure)
         assertTrue(
             manager.importZoneFile(zone, "content://picker/fake.rd5", zone.rd5Segments[1]).isFailure,

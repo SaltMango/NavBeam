@@ -54,6 +54,34 @@ class MotionProfileEvaluatorTest {
     }
 
     @Test
+    fun customStreamingUsesEachProfileAndCorneringWithoutOverridingThermalLimits() {
+        val rates = mapOf(
+            "STOPPED" to (1 to 100),
+            "SLOW" to (2 to 120),
+            "CITY" to (3 to 150),
+            "HIGHWAY" to (4 to 180),
+            "CORNERING" to (5 to 200),
+        )
+        for (profile in listOf(MotionProfile.STOPPED, MotionProfile.SLOW, MotionProfile.CITY, MotionProfile.HIGHWAY)) {
+            for (turn in listOf(false, true)) {
+                val (fps, kbps) = rates.getValue(if (turn) "CORNERING" else profile.name)
+                assertEquals(1000L / fps, MotionProfileEvaluator.resolveFrameDurationMs(
+                    profile, display, "Custom", turn, false,
+                ) { rates.getValue(it).first })
+                assertEquals(kbps * 1000, MotionProfileEvaluator.resolveBitrateBps(
+                    profile, display, "Custom", turn, false,
+                ) { rates.getValue(it).second })
+            }
+        }
+        assertEquals(2000L, MotionProfileEvaluator.resolveFrameDurationMs(
+            MotionProfile.CITY, display, "Custom", true, true,
+        ) { error("Thermal limit takes priority over custom FPS") })
+        assertEquals(display.idleBitrateBps, MotionProfileEvaluator.resolveBitrateBps(
+            MotionProfile.CITY, display, "Custom", true, true,
+        ) { error("Thermal limit takes priority over custom bitrate") })
+    }
+
+    @Test
     fun bitrateAndFrameDuration_presetsMatchSpec() {
         assertEquals(
             200_000,

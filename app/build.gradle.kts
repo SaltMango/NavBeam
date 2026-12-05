@@ -28,7 +28,22 @@ android {
         }
     }
 
+    ndkVersion = "27.1.12297006"
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "4.1.2"
+    }
+    packaging.jniLibs.excludes += "**/libmaplibre.so"
+
     defaultConfig {
+        externalNativeBuild.cmake {
+            targets += "maplibre"
+            arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_CXX_FLAGS_DEBUG=-O1 -g0",
+                "-DCMAKE_C_FLAGS_DEBUG=-O1 -g0")
+            providers.environmentVariable("NAVBEAM_MAPLIBRE_SOURCE").orNull?.let {
+                arguments += "-DNAVBEAM_MAPLIBRE_SOURCE=$it"
+            }
+        }
         applicationId = "io.github.saltmango.navbeam"
         // API 29 (Android 10) is the real floor: the dash link is built on WifiNetworkSpecifier
         // + ConnectivityManager.requestNetwork(specifier), both added in API 29, and that IS the
@@ -42,9 +57,7 @@ android {
         versionName = project.findProperty("versionName")?.toString() ?: "1.3.4"
 
         // Ship arm64-v8a only: every modern OEM phone (OnePlus/Samsung/Xiaomi/Nothing…) is
-        // 64-bit ARM; the other ABIs (armeabi-v7a/x86/x86_64) are old 32-bit or emulators. This
-        // cuts the universal APK from ~107 MB to well under GitHub's 100 MB file limit so the
-        // test build can live in the repo for direct download.
+        // 64-bit ARM. Exclude unused ABI variants of all native libraries.
         ndk { abiFilters += "arm64-v8a" }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -113,12 +126,9 @@ dependencies {
     implementation(libs.play.services.maps)
     implementation(libs.play.services.location)
     implementation(libs.places)
-    implementation(libs.mapsforge.map.android)
-    implementation(libs.mapsforge.themes)
     implementation(libs.brouter.core)
     implementation(libs.brouter.mapaccess)
-    // implementation(libs.maplibre)
-    // implementation(libs.maplibre.annotation)
+    implementation(libs.maplibre)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.viewmodel
 
+import io.github.saltmango.navbeam.core.map.DashStylePreference
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,6 +26,7 @@ data class MenuUiState(
     val screenOff: Boolean = true,
     val keepAwake: Boolean = true,
     val joystickCallAnswer: Boolean = false,
+    val dashStyle: DashStylePreference = DashStylePreference.Auto,
     val units: String = "Kilometres",
     val bikeName: String = "My Bike",
     val mapProviderMode: MapProviderMode = MapProviderMode.DIRECTIONS,
@@ -63,6 +65,8 @@ interface MenuSettingsPort {
     fun setKeepAwake(value: Boolean)
     fun getJoystickCallAnswerEnabled(): Boolean
     fun setJoystickCallAnswerEnabled(value: Boolean)
+    fun getDashStyle(): DashStylePreference
+    fun setDashStyle(value: DashStylePreference)
     fun getUnits(): String
     fun setUnits(value: String)
     fun getBikeName(): String
@@ -138,6 +142,7 @@ class MenuViewModel(
             screenOff = settings.getScreenOff(),
             keepAwake = settings.getKeepAwake(),
             joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
+            dashStyle = settings.getDashStyle(),
             units = settings.getUnits(),
             bikeName = settings.getBikeName().ifBlank { "My Bike" },
             mapProviderMode = settings.getMapProviderMode(),
@@ -162,6 +167,7 @@ class MenuViewModel(
                 screenOff = settings.getScreenOff(),
                 keepAwake = settings.getKeepAwake(),
                 joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
+                dashStyle = settings.getDashStyle(),
                 units = settings.getUnits(),
                 bikeName = settings.getBikeName().ifBlank { "My Bike" },
                 mapProviderMode = settings.getMapProviderMode(),
@@ -183,6 +189,11 @@ class MenuViewModel(
             val summary = withContext(dispatchers.io) { diagnostics.summary() }
             _uiState.update { it.copy(diagSummary = summary) }
         }
+    }
+
+    fun setDashStyle(value: DashStylePreference) {
+        settings.setDashStyle(value)
+        _uiState.update { it.copy(dashStyle = value) }
     }
 
     fun setAutoConnect(enabled: Boolean) {

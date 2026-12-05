@@ -10,15 +10,18 @@ import io.github.saltmango.navbeam.core.map.InAppMapRenderer
 import io.github.saltmango.navbeam.core.map.MapSystem
 import io.github.saltmango.navbeam.core.map.MapSystemCapabilities
 import io.github.saltmango.navbeam.core.map.validatedRouteProvider
-import io.github.saltmango.navbeam.dash.render.TileDashMapRenderer
 import io.github.saltmango.navbeam.nav.data.PlacesSearchService
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import kotlinx.coroutines.CoroutineScope
-import org.mapsforge.map.android.graphics.AndroidGraphicFactory
+import org.maplibre.android.LibraryLoader
+import org.maplibre.android.MapLibre
+import org.maplibre.android.ModuleProviderImpl
+import org.maplibre.android.http.HttpRequest
+import org.maplibre.android.http.HttpResponder
 
-/** Owns offline routing, POI search, and both Mapsforge rendering surfaces. */
+/** Owns offline routing, POI search, and both MapLibre rendering surfaces. */
 internal class OsmMapSystem(
     val zoneStore: OfflineZoneStore,
     override val search: PlacesSearchService,
@@ -52,20 +55,41 @@ internal class OsmMapSystem(
             appVersionCode: Int,
             biasLocationProvider: () -> GeoPoint?,
         ): OsmMapSystem {
-            AndroidGraphicFactory.createInstance(context.applicationContext)
+            initializeMapLibre(context)
+            val styles = OsmStyles(context.applicationContext)
             val zones = AndroidOfflineZoneManager(context, scope, dispatchers, timeSource, appVersion)
             val router = OsmBrouterRouter(context, zones, appVersionCode)
             val poiSearch = OfflinePoiSearchService(zones, dispatchers, biasLocationProvider)
             return OsmMapSystem(
                 zoneStore = zones,
                 search = OsmPlacesSearchService(context, dispatchers, poiSearch),
-                dashRenderer = TileDashMapRenderer(context, scope, dispatchers, timeSource, CAPABILITIES.osmAttribution) {
-                    OsmTileSource(OsmTileRenderer(zones))
+                dashRenderer = MapLibreDashRenderer({ zones.archives.value }) { width, height, invalidate ->
+                    NativeMapSession(width, height, styles, invalidate)
                 },
-                inAppMap = OsmInAppMapRenderer(zones),
+                inAppMap = OsmInAppMapRenderer(zones.archives, styles, dispatchers),
                 dispatchers = dispatchers,
                 fetch = router::route,
             )
         }
     }
+}
+
+/** MapLibre is exclusively used for local OSM. Google providers use their own SDKs. */
+private fun initializeMapLibre(context: Context) {
+    LibraryLoader.setLibraryLoader(object : LibraryLoader() {
+        override fun load(name: String) = System.loadLibrary("navbeam_maplibre")
+    })
+    MapLibre.setModuleProvider(object : ModuleProviderImpl() {
+        override fun createHttpRequest(): HttpRequest = object : HttpRequest {
+            override fun executeRequest(
+                httpRequest: HttpResponder, nativePtr: Long, resourceUrl: String,
+                dataRange: String?, etag: String?, modified: String?, offlineUsage: Boolean,
+            ) {
+                httpRequest.handleFailure(HttpRequest.PERMANENT_ERROR, "NavBeam OSM uses local resources.")
+            }
+
+            override fun cancelRequest() = Unit
+        }
+    })
+    MapLibre.getInstance(context.applicationContext)
 }

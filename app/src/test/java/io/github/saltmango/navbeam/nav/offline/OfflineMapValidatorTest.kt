@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +25,36 @@ class OfflineMapValidatorTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    @Test
+    fun vectorHeaderChecksFormatAndSectionBoundsBeforeReadingTiles() {
+        val archive = tempFolder.newFile("zone.pmtiles")
+        val header = OfflineMapTestFixtures.buildValidMapBytes()
+        fun validate(bytes: ByteArray) {
+            archive.writeBytes(bytes)
+            OfflineMapValidator.validateFileForExtension(archive, "PMTILES")
+        }
+        validate(header)
+        assertThrows(IOException::class.java) { validate(header.copyOf(126)) }
+        for ((field, value) in listOf(0 to 0, 7 to 2, 97 to 0, 98 to 9, 99 to 2, 100 to 15)) {
+            assertThrows(IOException::class.java) { validate(header.copyOf().also { it[field] = value.toByte() }) }
+        }
+        for ((field, value) in listOf(8 to -1L, 24 to 128L, 56 to Long.MAX_VALUE, 64 to 16L)) {
+            val corrupt = ByteBuffer.wrap(header.copyOf()).order(ByteOrder.LITTLE_ENDIAN).putLong(field, value)
+            assertThrows(IOException::class.java) { validate(corrupt.array()) }
+        }
+    }
+
+    @Test
+    fun rejectsRemoteTileJsonAndWrongVectorSchema() {
+        val archive = tempFolder.newFile("zone.pmtiles")
+        archive.writeBytes(OfflineMapTestFixtures.buildValidMapBytes(
+            """{"tiles":["https://example.test/{z}/{x}/{y}.pbf"],"vector_layers":[]}""",
+        ))
+        assertThrows(IOException::class.java) { OfflineMapValidator.validateMapFile(archive) }
+        archive.writeBytes(OfflineMapTestFixtures.buildValidMapBytes("""{"vector_layers":[{"id":"roads"}]}"""))
+        assertThrows(IOException::class.java) { OfflineMapValidator.validateMapFile(archive) }
+    }
 
     private val validPoiTables = setOf("metadata", "poi_categories", "poi_category_map", "poi_data")
 
@@ -85,12 +116,12 @@ class OfflineMapValidatorTest {
     }
 
     @Test
-    fun validateMapFile_checksMapsforgeHeader() {
-        val valid = tempFolder.newFile("valid.map")
+    fun validateMapFile_checksPmtilesHeader() {
+        val valid = tempFolder.newFile("valid.pmtiles")
         valid.writeBytes(OfflineMapTestFixtures.buildValidMapBytes())
         OfflineMapValidator.validateMapFile(valid)
 
-        val invalid = tempFolder.newFile("invalid.map")
+        val invalid = tempFolder.newFile("invalid.pmtiles")
         invalid.writeBytes("not a mapsforge map".toByteArray())
         val error = runCatching { OfflineMapValidator.validateMapFile(invalid) }.exceptionOrNull()
         assertTrue(error is IOException)
@@ -219,8 +250,27 @@ internal object OfflineMapTestFixtures {
             .digest(bytes)
             .joinToString("") { "%02x".format(it) }
 
-    fun buildValidMapBytes(extraPayloadSize: Int = 64): ByteArray =
-        "mapsforge binary OSM".toByteArray(Charsets.US_ASCII) + ByteArray(extraPayloadSize) { 0x11 }
+    fun buildValidMapBytes(
+        tileJson: String = """{"vector_layers":[{"id":"transportation"},{"id":"transportation_name"},{"id":"place"},{"id":"water"}]}""",
+    ): ByteArray {
+        val metadata = tileJson.toByteArray()
+        val layer = byteArrayOf(0x78, 2, 0x0a, 5) + "water".toByteArray() + byteArrayOf(0x28, 0x80.toByte(), 0x20)
+        val tile = byteArrayOf(0x1a, layer.size.toByte()) + layer
+        return ByteBuffer.allocate(132 + metadata.size + tile.size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("PMTiles".toByteArray(Charsets.US_ASCII))
+            put(3)
+            putLong(127).putLong(5)
+            putLong(132).putLong(metadata.size.toLong())
+            putLong(0).putLong(0)
+            putLong(132L + metadata.size).putLong(tile.size.toLong())
+            put(97, 1).put(98, 1).put(99, 1)
+            put(100, 0).put(101, 14)
+            position(127)
+            put(byteArrayOf(1, 0, 1, tile.size.toByte(), 1))
+            put(metadata)
+            put(tile)
+        }.array()
+    }
 
     fun buildLegacyPoiBytes(extraPayloadSize: Int = 64): ByteArray =
         "mapsforge binary POI".toByteArray(Charsets.US_ASCII) + ByteArray(extraPayloadSize) { 0x22 }

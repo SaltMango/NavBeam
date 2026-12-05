@@ -55,7 +55,7 @@ class OfflineZonesViewModelTest {
         private val _downloadedZones = MutableStateFlow<Set<IndiaZone>>(emptySet())
         override val downloadedZones: StateFlow<Set<IndiaZone>> = _downloadedZones.asStateFlow()
 
-        var importResult: Result<String> = Result.success("Imported southern-zone.map into Southern Zone.")
+        var importResult: Result<String> = Result.success("Imported southern-zone.pmtiles into Southern Zone.")
         val startedDownloads = mutableListOf<IndiaZone>()
         val cancelledDownloads = mutableListOf<IndiaZone>()
         val deletedZones = mutableListOf<IndiaZone>()
@@ -158,9 +158,9 @@ class OfflineZonesViewModelTest {
                 vm.uiState.collect {}
             }
 
-            vm.importZoneFile(IndiaZone.SOUTHERN, "content://downloads/southern-zone.map", "southern-zone.map")
+            vm.importZoneFile(IndiaZone.SOUTHERN, "content://downloads/southern-zone.pmtiles", "southern-zone.pmtiles")
             advanceUntilIdle()
-            assertEquals("Imported southern-zone.map into Southern Zone.", vm.uiState.value.statusMessage)
+            assertEquals("Imported southern-zone.pmtiles into Southern Zone.", vm.uiState.value.statusMessage)
 
             vm.clearStatusMessage()
             advanceUntilIdle()

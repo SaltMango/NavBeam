@@ -158,7 +158,7 @@ class OsmBrouterRouterTest {
         assertTrue(OsmAttribution.SHORT.contains("ODbL"))
         assertTrue(OsmAttribution.DASH_BADGE.contains("OpenStreetMap"))
         assertTrue(OsmAttribution.FULL.contains("ODbL 1.0"))
-        assertTrue(OsmAttribution.FULL.contains("Mapsforge"))
+        assertTrue(OsmAttribution.FULL.contains("MapLibre Native (BSD-2-Clause)"))
         assertTrue(OsmAttribution.FULL.contains("BRouter"))
         assertTrue(OsmAttribution.COPYRIGHT_URL.startsWith("https://www.openstreetmap.org/copyright"))
         assertTrue(OsmAttribution.ODBL_URL.startsWith("https://opendatacommons.org/licenses/odbl"))

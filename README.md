@@ -5,7 +5,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-green.svg)](https://developer.android.com)
 [![Language](https://img.shields.io/badge/Language-Kotlin%20%2F%20Compose-purple.svg)](https://kotlinlang.org)
-[![Maps](https://img.shields.io/badge/Maps-OpenStreetMap%20%2B%20Mapsforge%20%2B%20BRouter-orange.svg)](https://www.openstreetmap.org/copyright)
+[![Maps](https://img.shields.io/badge/Maps-OpenStreetMap%20%2B%20MapLibre%20%2B%20BRouter-orange.svg)](https://www.openstreetmap.org/copyright)
 
 NavBeam is an open-source, vendor-neutral Android navigation engine designed to project turn-by-turn routes, maps, and media onto vehicle digital displays (such as round TFT clusters) — **while keeping your phone screen completely OFF in your pocket or tank bag.**
 
@@ -29,7 +29,7 @@ NavBeam solves this at the architectural level:
 
 - **🧭 Full Turn-by-Turn Navigation** — Share any destination or pin directly from Google Maps into NavBeam. Previews the route, calculates live distance and ETA, and automatically calculates off-route reroutes on the fly.
 - **🔋 Zero Screen Heat (Endurance-Built)** — Hardware H.264 encode via Android `MediaCodec` at low bitrate (~200 kbps), motion-adaptive frame pacing (4 FPS), wake locks, and thermal back-off so your phone stays cool.
-- **🗺️ Offline India OSM Mode + Google Modes** — Switch between keyless offline India maps ([Mapsforge](https://github.com/mapsforge/mapsforge) vector `.map`, SQLite `.poi` search, and [BRouter](https://github.com/abrensch/brouter) `.rd5` turn-by-turn routing from OpenStreetMap) or bring-your-own Google Directions / Routes API keys.
+- **🗺️ Offline India OSM Mode + Google Modes** — Switch between keyless offline India maps ([MapLibre Native](https://maplibre.org/projects/native/) vector `.pmtiles`, SQLite `.poi` search, and [BRouter](https://github.com/abrensch/brouter) `.rd5` turn-by-turn routing from OpenStreetMap) or bring-your-own Google Directions / Routes API keys.
 - **🔌 Pluggable Hardware Profiles** — Vendor-neutral profile architecture. Hardware parameters (Wi-Fi SSIDs, socket ports, display resolutions, packet framing, and maneuver glyph IDs) are decoupled into extensible, community-driven profiles.
 - **🔊 On-Device Voice Guidance** — Off / Chime-before-turns / Spoken turn-by-turn audio cues powered by Android's native offline Text-to-Speech (TTS).
 - **🏍️ Automatic Ride Tracking** — Automatically logs every connected session: distance, duration, average/maximum speed, battery/thermal stats, and GPS track geometry saved to on-device SQLite.
@@ -55,7 +55,7 @@ Destination / Maps Share ──▶ Route Engine (BRouter / Google) ──▶ Off
                   └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-1. **Off-Screen Rendering:** The map and turn maneuvers are drawn to a virtual off-screen `Surface` using either offline Mapsforge `.map` vector tiles or cached Google tiles.
+1. **Off-Screen Rendering:** The map and turn maneuvers are drawn to a virtual off-screen `Surface` using either offline PMTiles vectors rendered by headless MapLibre or cached Google tiles.
 2. **Hardware Encoding:** Android's hardware `MediaCodec` encodes the surface into an H.264 video stream with Baseline Profile constraints.
 3. **Wireless Streaming:** Video slices are packaged into an RTP stream over the profile-configured UDP port.
 4. **Control Plane:** The background control loop handles discovery, mutual authentication, periodic keep-alives (1 Hz route card / 4 Hz projection frame), and handlebar input handling.
@@ -66,7 +66,7 @@ Destination / Maps Share ──▶ Route Engine (BRouter / Google) ──▶ Off
 
 - **Platform:** Native Android (Kotlin, Jetpack Compose, Coroutines/Flow)
 - **Video Pipeline:** `MediaCodec` H.264 hardware encoder → Custom zero-allocation RTP packetizer → UDP DatagramSocket
-- **Offline Mapping & Routing:** OpenStreetMap regional India zones via Mapsforge (`0.25.0`, vector `.map` + `.poi` SQLite index) and BRouter (`1.7.9`, `.rd5` offline road routing)
+- **Offline Mapping & Routing:** OpenStreetMap regional India zones via MapLibre Native (`11.8.0`, PMTiles v3 vectors + a separate `.poi` SQLite index) and BRouter (`1.7.9`, `.rd5` offline road routing)
 - **Online Mapping & Routing (Optional):** Google Maps SDK, Places API, Directions API, and Routes API v2 (user-supplied API key)
 - **Storage & Diagnostics:** Local SQLite database (100% on-device) + local crash/exit/ride `.zip` export via `FileProvider`
 - **Audio & Positioning:** Native `TextToSpeech` engine and raw Android `LocationManager` GPS
@@ -139,7 +139,7 @@ Contributions, bug reports, and profile extensions are welcome!
 ## Data Attribution & Third-Party Licenses
 
 - **OpenStreetMap:** Offline maps, POIs, and routing data are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [Open Database License 1.0 (ODbL 1.0)](https://opendatacommons.org/licenses/odbl/1-0/).
-- **Mapsforge (`0.25.0`):** Offline vector map rendering and POI database support, licensed under [LGPL-3.0](https://github.com/mapsforge/mapsforge/blob/master/COPYING.LESSER).
+- **MapLibre Native (`11.8.0`)** renders offline PMTiles and is licensed under [BSD-2-Clause](https://github.com/maplibre/maplibre-native/blob/android-v11.8.0/LICENSE.md).
 - **BRouter (`1.7.9`):** Offline routing engine and `car-vario.brf` / `lookups.dat` profiles, licensed under the [MIT License](https://github.com/abrensch/brouter/blob/master/LICENSE).
 
 ---

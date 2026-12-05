@@ -4,10 +4,8 @@
 # For more details, see
 #   https://d.android.com/r/tools/r8/keep-rules
 
-# BRouter & Mapsforge classes loaded via profile reflection or runtime XML theme parsing
+# BRouter classes loaded via profile reflection
 -keep class btools.router.** { *; }
 -keep class btools.expressions.** { *; }
 -keep class btools.mapaccess.** { *; }
--keep class org.mapsforge.map.rendertheme.** { *; }
 -dontwarn btools.**
--dontwarn org.mapsforge.**
