@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -20,22 +21,24 @@ fun NavBeamCard(
     modifier: Modifier = Modifier,
     glow: Boolean = false,
     padding: Dp = 18.dp,
+    containerColor: Color = NavBeamTheme.colors.surf1,
+    borderColor: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = NavBeamTheme.colors
     val shape = NavBeamTheme.shapes.card
-    val border = if (glow) {
-        Modifier.border(1.dp, colors.primaryTint2, shape)
-    } else {
-        Modifier.border(1.dp, colors.line, shape)
+    val resolvedBorderColor = when {
+        borderColor != null -> borderColor
+        glow -> colors.primaryTint2
+        else -> colors.line
     }
 
     Column(
         modifier = modifier
             .clip(shape)
-            .background(colors.surf1)
-            .then(border)
+            .background(containerColor)
+            .border(1.dp, resolvedBorderColor, shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(padding),
         content = content,

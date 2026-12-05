@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -409,9 +410,23 @@ private fun OfflineZoneCard(
         else -> 0L
     }
 
+    val isInstalled = state is ZoneDownloadState.Downloaded
+    val cardContainerColor = if (isInstalled) {
+        colors.success.copy(alpha = if (colors.isDark) 0.09f else 0.06f).compositeOver(colors.surf1)
+    } else {
+        colors.surf1
+    }
+    val cardBorderColor = when {
+        item.isHighlighted -> colors.primaryTint2
+        isInstalled -> colors.success.copy(alpha = if (colors.isDark) 0.42f else 0.35f)
+        else -> null
+    }
+
     NavBeamCard(
         glow = item.isHighlighted,
         padding = 14.dp,
+        containerColor = cardContainerColor,
+        borderColor = cardBorderColor,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
