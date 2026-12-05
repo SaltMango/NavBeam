@@ -11,12 +11,11 @@ import io.github.saltmango.navbeam.core.map.DashMapFrame
 import io.github.saltmango.navbeam.core.map.DashMapRenderer
 import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
-import kotlin.math.sqrt
 
 /** Owns a lazily created, view-free renderer for the active stream. */
 internal class MapLibreDashRenderer(
@@ -168,12 +167,4 @@ internal class MapLibreDashRenderer(
         paint.color = Color.WHITE
         canvas.drawText(text, x, (top + bottom - paint.ascent() - paint.descent()) / 2f, paint)
     }
-}
-
-/** Width available to a HUD rectangle after allowing for the bezel. */
-internal fun hudHalfWidth(width: Int, height: Int, top: Float, bottom: Float, circle: Boolean): Float {
-    if (!circle) return width / 2f - 8f
-    val radius = (minOf(width, height) / 2f - 8f).coerceAtLeast(0f)
-    val edge = maxOf(abs(top - height / 2f), abs(bottom - height / 2f))
-    return sqrt((radius * radius - edge * edge).coerceAtLeast(0f))
 }

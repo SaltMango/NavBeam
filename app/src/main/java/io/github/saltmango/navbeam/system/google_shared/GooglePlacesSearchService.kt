@@ -2,6 +2,7 @@ package io.github.saltmango.navbeam.system.google_shared
 
 import android.content.Context
 import com.google.android.libraries.places.api.Places
+import com.google.android.libraries.places.api.model.AutocompleteSessionToken
 import com.google.android.libraries.places.api.model.Place
 import com.google.android.libraries.places.api.net.FetchPlaceRequest
 import com.google.android.libraries.places.api.net.FindAutocompletePredictionsRequest
@@ -40,6 +41,7 @@ internal class GooglePlacesSearchService(
         active = false
         cachedKey = null
         cachedClient = null
+        sessionToken = null
         // The registry releases this client before activating another Google key.
         MapsKeyManager.releasePlaces()
     }
@@ -50,6 +52,15 @@ internal class GooglePlacesSearchService(
 
     private var cachedKey: String? = null
     private var cachedClient: PlacesClient? = null
+    private var sessionToken: AutocompleteSessionToken? = null
+
+    @Synchronized
+    private fun currentSessionToken(): AutocompleteSessionToken =
+        sessionToken ?: AutocompleteSessionToken.newInstance().also { sessionToken = it }
+
+    @Synchronized
+    private fun consumeSessionToken(): AutocompleteSessionToken? =
+        sessionToken.also { sessionToken = null }
 
     @Synchronized
     private fun clientAndModeError(): Pair<PlacesClient?, String?> {
@@ -65,19 +76,25 @@ internal class GooglePlacesSearchService(
             }
             cachedClient = Places.createClient(appContext)
             cachedKey = key
+            sessionToken = null
         }
         return cachedClient to null
     }
 
     override suspend fun searchPredictions(query: String): PlacesSearchResult {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return PlacesSearchResult.Success(emptyList())
+        if (trimmed.isEmpty()) {
+            synchronized(this) { sessionToken = null }
+            return PlacesSearchResult.Success(emptyList())
+        }
         val (client, err) = clientAndModeError()
         if (client == null) {
             return PlacesSearchResult.Error(err ?: "Search unavailable.")
         }
+        val token = currentSessionToken()
         val request = FindAutocompletePredictionsRequest.builder()
             .setQuery(trimmed)
+            .setSessionToken(token)
             .build()
         return suspendCancellableCoroutine { cont ->
             client.findAutocompletePredictions(request)
@@ -108,7 +125,10 @@ internal class GooglePlacesSearchService(
             Place.Field.DISPLAY_NAME,
             Place.Field.FORMATTED_ADDRESS,
         )
-        val request = FetchPlaceRequest.newInstance(placeId, fields)
+        val token = consumeSessionToken()
+        val request = FetchPlaceRequest.builder(placeId, fields)
+            .apply { if (token != null) setSessionToken(token) }
+            .build()
         return suspendCancellableCoroutine { cont ->
             client.fetchPlace(request)
                 .addOnSuccessListener { response ->

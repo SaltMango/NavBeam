@@ -91,8 +91,10 @@ internal class TileDashMapRenderer(
         currentSession()?.tiles?.prefetchZoom(lat, lng, zoom)
     }
 
-    override fun prefetchRoute(route: List<GeoPoint>) {
-        currentSession()?.tiles?.prefetchRoute(route)
+    override fun prefetchRoute(route: List<GeoPoint>) = prefetchRoute(route, persistent = false)
+
+    override fun prefetchRoute(route: List<GeoPoint>, persistent: Boolean) {
+        currentSession()?.tiles?.prefetchRoute(route, persistent)
     }
 
     override fun draw(canvas: Canvas, frame: DashMapFrame) {

@@ -35,7 +35,8 @@ internal class GoogleTileSource(context: Context, private val timeSource: TimeSo
     private var lastFetchAt = 0L
 
     override fun isStale(cache: TileCache, key: String) = cache.isStale(key)
-    override fun isRouteTileReady(cache: TileCache, key: String) = cache.hasFreshDisk(key)
+    override fun isRouteTileReady(cache: TileCache, key: String, persistent: Boolean) =
+        if (persistent) cache.pinTile(key) else cache.hasFreshDisk(key)
     override fun canPrefetchRoute() = internetNetwork() != null
 
     override suspend fun loadVisible(cache: TileCache, z: Int, x: Int, y: Int, key: String): Bitmap? {
@@ -47,7 +48,14 @@ internal class GoogleTileSource(context: Context, private val timeSource: TimeSo
         }
     }
 
-    override suspend fun load(cache: TileCache, z: Int, x: Int, y: Int, key: String): Bitmap? {
+    override suspend fun load(
+        cache: TileCache,
+        z: Int,
+        x: Int,
+        y: Int,
+        key: String,
+        persistent: Boolean,
+    ): Bitmap? {
         val max = 1 shl z
         if (y < 0 || y >= max) return null
 
@@ -85,7 +93,7 @@ internal class GoogleTileSource(context: Context, private val timeSource: TimeSo
                     AppLog.w(TAG, "Tile $key decoded null (${bytes.size}B) — not caching")
                     return null
                 }
-                cache.saveDiskAndMemory(key, bytes, bmp)
+                cache.saveDiskAndMemory(key, bytes, bmp, persistent = persistent)
                 bmp
             } finally {
                 conn.disconnect()

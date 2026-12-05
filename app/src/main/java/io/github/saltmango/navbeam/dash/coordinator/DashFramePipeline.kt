@@ -72,6 +72,14 @@ data class RenderState(
     val routeWidth: Float = 8f,
     val renderer: DashMapRenderer,
     val vectorState: VectorRenderState? = null,
+    val displayShape: DisplayShape? = null,
+    val headingUp: Boolean = false,
+    val maneuverText: String? = null,
+    val gpsStatus: NavigationGpsStatus = NavigationGpsStatus.LOST,
+    val etaMinutes: Int? = null,
+    val etaArrivalMs: Long = 0L,
+    val recalculating: Boolean = false,
+    val incomingCallCaller: String? = null,
 )
 
 data class VectorRenderState(
@@ -403,8 +411,10 @@ class DashFramePipeline(
         }
     }
 
-    override fun prefetchRoute(geometry: List<GeoPoint>) {
-        activeMapSystem.value.dashRenderer.prefetchRoute(geometry)
+    override fun prefetchRoute(geometry: List<GeoPoint>) = prefetchRoute(geometry, persistent = false)
+
+    fun prefetchRoute(geometry: List<GeoPoint>, persistent: Boolean) {
+        activeMapSystem.value.dashRenderer.prefetchRoute(geometry, persistent)
     }
 
     override fun getDisplayConfig(): DisplayConfig = profileProvider().display
@@ -475,15 +485,23 @@ class DashFramePipeline(
 
         val system = activeMapSystem.value
         val offline = system.mode == MapProviderMode.OSM
-        frameRiderLat = if (loc != null) camPos.center.lat else bestLoc?.latitude?.takeIf { offline }
-        frameRiderLng = if (loc != null) camPos.center.lng else bestLoc?.longitude?.takeIf { offline }
+        frameRiderLat = if (loc != null) camPos.center.lat else bestLoc?.latitude
+        frameRiderLng = if (loc != null) camPos.center.lng else bestLoc?.longitude
 
         val headingUp = cameraController.isHeadingUp() && loc != null
         val routeColor = routeColorProvider()
         val routeWidth = routeWidthProvider()
+        val style = mapStyleProvider()
+        val shape = profileProvider().display.shape
+        val caller = incomingCallCallerProvider()
+        val maneuverText = if (r != null && !snap.maneuver.isNullOrBlank() && !snap.recalculating) {
+            snap.nextTurnDistanceM?.let { "${fmtDist(it)} · ${snap.maneuver}" } ?: snap.maneuver
+        } else {
+            null
+        }
         val vector = if (offline) VectorRenderState(
-            style = mapStyleProvider(),
-            shape = profileProvider().display.shape,
+            style = style,
+            shape = shape,
             revision = system.dashRenderer.revision,
             headingUp = headingUp,
             route = r?.geometry.orEmpty(),
@@ -493,13 +511,15 @@ class DashFramePipeline(
             eta = snap.etaMinutes,
             arrival = navState.progress.etaArrivalMs,
             recalculating = snap.recalculating,
-            caller = incomingCallCallerProvider(),
+            caller = caller,
         ) else null
         val newState = RenderState(
             centerLatBucket = (Mercator.latToTileY(camPos.center.lat, 19) * 25.6).toLong(),
             centerLngBucket = (Mercator.lngToTileX(camPos.center.lng, 19) * 25.6).toLong(),
             zoom = camPos.zoom,
             bearingBucket = Math.round(camPos.heading * 2f),
+            trafficEnabled = system.capabilities.supportsLiveTraffic,
+            mapStyle = style.name,
             routePointsSize = r?.geometry?.size ?: 0,
             panX = camPos.panX,
             panY = camPos.panY,
@@ -511,6 +531,14 @@ class DashFramePipeline(
             routeWidth = routeWidth,
             renderer = system.dashRenderer,
             vectorState = vector,
+            displayShape = shape,
+            headingUp = headingUp,
+            maneuverText = maneuverText,
+            gpsStatus = navState.gps.gpsStatus,
+            etaMinutes = snap.etaMinutes,
+            etaArrivalMs = navState.progress.etaArrivalMs,
+            recalculating = snap.recalculating,
+            incomingCallCaller = caller,
         )
         val contentChanged = newState != previousRenderState
 
@@ -518,7 +546,7 @@ class DashFramePipeline(
         if (contentChanged || now - lastRedrawAt > FORCE_REDRAW_MS) {
             previousRenderState = newState
             lastRedrawAt = now
-            redrawFrame(
+            val frame = buildDashMapFrame(
                 centerLat = camPos.center.lat,
                 centerLng = camPos.center.lng,
                 heading = camPos.heading,
@@ -528,14 +556,20 @@ class DashFramePipeline(
                 navState = navState,
                 route = r,
                 snap = snap,
-                renderer = newState.renderer,
-                vector = vector,
+                headingUp = headingUp,
+                maneuverText = maneuverText,
+                routeColor = routeColor,
+                routeWidth = routeWidth,
+                caller = caller,
+                shape = shape,
+                style = style,
             )
+            redrawFrame(newState.renderer, frame)
         }
         return contentChanged
     }
 
-    private fun redrawFrame(
+    internal fun buildDashMapFrame(
         centerLat: Double,
         centerLng: Double,
         heading: Float,
@@ -545,10 +579,14 @@ class DashFramePipeline(
         navState: NavigationState,
         route: CompiledRoute?,
         snap: NavCoordinatorSnapshot,
-        renderer: DashMapRenderer,
-        vector: VectorRenderState?,
-    ) {
-        val bmp = frameBitmap ?: return
+        headingUp: Boolean = cameraController.isHeadingUp() && locPresent,
+        maneuverText: String? = null,
+        routeColor: Int = routeColorProvider(),
+        routeWidth: Float = routeWidthProvider(),
+        caller: String? = incomingCallCallerProvider(),
+        shape: DisplayShape? = profileProvider().display.shape,
+        style: DashMapStyle = mapStyleProvider(),
+    ): DashMapFrame {
         val mins = snap.etaMinutes
         val arriving = mins != null && mins <= 0
         val recalculating = snap.recalculating
@@ -566,13 +604,13 @@ class DashFramePipeline(
         } else {
             null
         }
-        val frame = DashMapFrame(
+        return DashMapFrame(
             centerLat = centerLat,
             centerLng = centerLng,
             zoom = camPos.zoom,
             panX = camPos.panX,
             panY = camPos.panY,
-            headingUp = cameraController.isHeadingUp() && locPresent,
+            headingUp = headingUp,
             heading = heading,
             riderLat = frameRiderLat,
             riderLng = frameRiderLng,
@@ -580,19 +618,26 @@ class DashFramePipeline(
             destLng = navState.destination.destination?.longitude,
             destName = snap.destinationName,
             route = route?.geometry ?: emptyList(),
-            maneuverText = null,
+            maneuverText = maneuverText,
             remainingText = remainingM?.let { fmtDist(it) },
-            tilt3d = vector?.headingUp ?: false,
+            tilt3d = headingUp,
             etaPrimary = etaPrimary,
             etaSecondary = etaSecondary,
             gpsWeak = navState.gps.gpsStatus == NavigationGpsStatus.WEAK,
             gpsLost = navState.gps.gpsStatus == NavigationGpsStatus.LOST,
-            routeColor = vector?.routeColor ?: routeColorProvider(),
-            routeWidth = vector?.routeWidth ?: routeWidthProvider(),
-            incomingCallCaller = if (vector != null) vector.caller else incomingCallCallerProvider(),
-            displayShape = vector?.shape,
-            mapStyle = vector?.style ?: DashMapStyle.Day,
+            routeColor = routeColor,
+            routeWidth = routeWidth,
+            incomingCallCaller = caller,
+            displayShape = shape,
+            mapStyle = style,
         )
+    }
+
+    private fun redrawFrame(
+        renderer: DashMapRenderer,
+        frame: DashMapFrame,
+    ) {
+        val bmp = frameBitmap ?: return
         val canvas = Canvas(bmp)
         renderer.draw(canvas, frame)
         if (_previewFrame.subscriptionCount.value > 0) {

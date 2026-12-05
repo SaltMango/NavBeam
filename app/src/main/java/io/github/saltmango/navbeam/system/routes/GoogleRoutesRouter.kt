@@ -10,6 +10,7 @@ import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouterSupport
+import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidAppIdentity
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONArray
@@ -29,8 +30,45 @@ object GoogleRoutesRouter {
             "routes.legs.steps.startLocation," +
             "routes.legs.steps.navigationInstruction"
 
-    fun fetch(apiKey: String, from: GeoPoint, stops: List<GeoPoint>): RouteOutcome {
-        val requestBody = buildBody(from, stops)
+    fun fetch(
+        apiKey: String,
+        from: GeoPoint,
+        stops: List<GeoPoint>,
+        androidIdentity: GoogleAndroidAppIdentity? = null,
+    ): RouteOutcome {
+        val primary = executeRequest(
+            apiKey = apiKey,
+            requestBody = buildBody(from, stops, travelMode = "TWO_WHEELER"),
+            androidIdentity = androidIdentity,
+        )
+        // `TWO_WHEELER` is only supported in select countries; fall back to `DRIVE`.
+        if (primary is RouteOutcome.Failure &&
+            (primary.error == RouteError.ZERO_RESULTS || primary.error == RouteError.INVALID_REQUEST)
+        ) {
+            AppLog.i(TAG) { "Routes TWO_WHEELER unavailable (${primary.error}); retrying with DRIVE" }
+            return executeRequest(
+                apiKey = apiKey,
+                requestBody = buildBody(from, stops, travelMode = "DRIVE"),
+                androidIdentity = androidIdentity,
+            )
+        }
+        return primary
+    }
+
+    internal fun applyAndroidHeaders(
+        conn: HttpURLConnection,
+        androidIdentity: GoogleAndroidAppIdentity?,
+    ) {
+        androidIdentity ?: return
+        conn.setRequestProperty("X-Android-Package", androidIdentity.packageName)
+        conn.setRequestProperty("X-Android-Cert", androidIdentity.sha1Hex)
+    }
+
+    private fun executeRequest(
+        apiKey: String,
+        requestBody: String,
+        androidIdentity: GoogleAndroidAppIdentity? = null,
+    ): RouteOutcome {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(ROUTES_ENDPOINT).openConnection() as HttpURLConnection).apply {
@@ -41,6 +79,7 @@ object GoogleRoutesRouter {
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("X-Goog-Api-Key", apiKey.trim())
                 setRequestProperty("X-Goog-FieldMask", ROUTES_FIELD_MASK)
+                applyAndroidHeaders(this, androidIdentity)
             }
             conn.outputStream.use { it.write(requestBody.toByteArray(Charsets.UTF_8)) }
 
@@ -75,7 +114,11 @@ object GoogleRoutesRouter {
         }
     }
 
-    internal fun buildBody(from: GeoPoint, stops: List<GeoPoint>): String =
+    internal fun buildBody(
+        from: GeoPoint,
+        stops: List<GeoPoint>,
+        travelMode: String = "TWO_WHEELER",
+    ): String =
         JSONObject().apply {
             put("origin", JSONObject().apply {
                 put("location", JSONObject().apply {
@@ -108,7 +151,7 @@ object GoogleRoutesRouter {
                 }
                 put("intermediates", intermediates)
             }
-            put("travelMode", "TWO_WHEELER")
+            put("travelMode", travelMode)
             put("routingPreference", "TRAFFIC_AWARE")
             put("polylineQuality", "HIGH_QUALITY")
             put("computeAlternativeRoutes", false)
@@ -168,8 +211,8 @@ object GoogleRoutesRouter {
         if (legs != null) {
             for (li in 0 until legs.length()) {
                 val leg = legs.getJSONObject(li)
-                val trafficSec = parseDurationSeconds(leg.optJSONObject("duration"))
-                val staticSec = parseDurationSeconds(leg.optJSONObject("staticDuration")).takeIf { it > 0.0 } ?: trafficSec
+                val trafficSec = parseDurationSeconds(leg.opt("duration"))
+                val staticSec = parseDurationSeconds(leg.opt("staticDuration")).takeIf { it > 0.0 } ?: trafficSec
                 val dist = leg.optDouble("distanceMeters", 0.0)
 
                 totalStaticSec += staticSec
@@ -216,14 +259,13 @@ object GoogleRoutesRouter {
         )
     }
 
-    /** Routes API duration fields serialize `seconds` as a JSON string. */
-    private fun parseDurationSeconds(obj: JSONObject?): Double {
-        obj ?: return 0.0
-        return try {
-            obj.optString("seconds", "0").toDouble()
-        } catch (e: NumberFormatException) {
-            AppLog.w(TAG, "parseDurationSeconds: ${e.message}")
-            0.0
+    /** Routes API v2 REST serializes protobuf Duration as `"123s"`, though object `{"seconds":"123"}` is also accepted. */
+    private fun parseDurationSeconds(raw: Any?): Double {
+        return when (raw) {
+            is String -> raw.trim().removeSuffix("s").toDoubleOrNull() ?: 0.0
+            is Number -> raw.toDouble()
+            is JSONObject -> raw.optString("seconds", "0").toDoubleOrNull() ?: 0.0
+            else -> 0.0
         }
     }
 }

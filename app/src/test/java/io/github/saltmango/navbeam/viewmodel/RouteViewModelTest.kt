@@ -362,6 +362,7 @@ class RouteViewModelTest {
             assertEquals(1, emitted.size)
             val prefetch = emitted[0] as RoutePrefetchCommand.PrefetchCorridors
             assertEquals(2, prefetch.geometries.size)
+            assertTrue(prefetch.persistent)
 
             vm.loadSavedRoute(routeStore.items.first(), isReturn = true)
             advanceUntilIdle()
@@ -371,6 +372,7 @@ class RouteViewModelTest {
             val loaded = emitted[1] as RoutePrefetchCommand.SetDestinationAndPrefetch
             assertEquals("Start Location", loaded.name)
             assertEquals(12.9716, loaded.lat, 1e-4)
+            assertTrue(loaded.persistent)
 
             collector.cancel()
         }

@@ -7,6 +7,8 @@ import io.github.saltmango.navbeam.core.map.MapKeyStore
 import io.github.saltmango.navbeam.core.map.RecordingDashRenderer
 import io.github.saltmango.navbeam.system.directions.DirectionsMapSystem
 import io.github.saltmango.navbeam.system.directions.GoogleDirectionsRouter
+import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidAppIdentity
+import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidHeaders
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapFeatures
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapSupport
 import io.github.saltmango.navbeam.system.osm.OsmMapSystem
@@ -14,6 +16,9 @@ import io.github.saltmango.navbeam.system.routes.GoogleRoutesRouter
 import io.github.saltmango.navbeam.system.routes.RoutesMapSystem
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -24,7 +29,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayInputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RouterTest {
@@ -331,5 +335,73 @@ class RouterTest {
         val routesRes = routes.capabilities.verifyConfig("AIzaRoutesKey")
         assertEquals(RouteError.REQUEST_DENIED, (routesRes as RouteOutcome.Failure).error)
         assertEquals("AIzaRoutesKey", routesCalledWithKey)
+    }
+
+    @Test
+    fun parseRoutesOutcome_parsesProtobufDurationStrings() {
+        val routesJson = """
+            {
+              "routes": [
+                {
+                  "polyline": { "encodedPolyline": "$overviewPolyline" },
+                  "legs": [
+                    {
+                      "distanceMeters": 950,
+                      "duration": "185s",
+                      "staticDuration": "150s",
+                      "steps": [
+                        {
+                          "startLocation": { "latLng": { "latitude": 12.9716, "longitude": 77.5946 } },
+                          "navigationInstruction": {
+                            "maneuver": "TURN_RIGHT",
+                            "instructions": "Turn right"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val outcome = GoogleRoutesRouter.parseOutcome(routesJson)
+        assertTrue(outcome is RouteOutcome.Success)
+        val route = (outcome as RouteOutcome.Success).route
+        assertEquals(950.0, route.totalMeters, 0.01)
+        assertEquals(185.0, route.totalSeconds, 0.01)
+        assertEquals(150.0, route.staticSeconds, 0.01)
+    }
+
+    @Test
+    fun androidRestrictedApiKeyHeadersAppliedIndependentlyToDirectionsAndRoutes() {
+        class RecordingHttpConn : HttpURLConnection(URL("https://example.com")) {
+            val headers = linkedMapOf<String, String>()
+            override fun setRequestProperty(key: String?, value: String?) {
+                if (key != null && value != null) headers[key] = value
+            }
+            override fun disconnect() = Unit
+            override fun usingProxy(): Boolean = false
+            override fun connect() = Unit
+        }
+
+        val identity = GoogleAndroidAppIdentity("io.github.saltmango.navbeam", "AB".repeat(20))
+        val dirConn = RecordingHttpConn()
+        GoogleDirectionsRouter.applyAndroidHeaders(dirConn, identity)
+        assertEquals("io.github.saltmango.navbeam", dirConn.headers["X-Android-Package"])
+        assertEquals("AB".repeat(20), dirConn.headers["X-Android-Cert"])
+
+        val routesConn = RecordingHttpConn()
+        GoogleRoutesRouter.applyAndroidHeaders(routesConn, identity)
+        assertEquals("io.github.saltmango.navbeam", routesConn.headers["X-Android-Package"])
+        assertEquals("AB".repeat(20), routesConn.headers["X-Android-Cert"])
+
+        val emptyConn = RecordingHttpConn()
+        GoogleRoutesRouter.applyAndroidHeaders(emptyConn, null)
+        assertTrue(emptyConn.headers.isEmpty())
+
+        val sha1 = GoogleAndroidHeaders.sha1HexUppercase(byteArrayOf(1, 2, 3, 4))
+        assertEquals(40, sha1.length)
+        assertEquals(sha1, sha1.uppercase())
     }
 }

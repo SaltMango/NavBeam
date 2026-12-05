@@ -18,18 +18,13 @@
 
 ## 🟢 P1 — Map & Routing Independence
 
-- [ ] **Keyless Open Vector Basemap (In-App & Streamed Dash):**
-  - Directions and Routes use Google Maps Compose and `mt1.google.com` raster tiles. OSM uses Mapsforge for the preview and local dash tiles.
-  - Migrate both in-app display and off-screen dash rendering to a keyless open vector basemap (e.g., MapLibre Native + OpenFreeMap / PMTiles) with change-detection caching to maintain low CPU/thermal overhead.
 - [ ] **Independent Routing & Search Backend:**
   - Directions and Routes each use their own saved Google key. OSM routes through BRouter and combines offline POIs with Android Geocoder.
   - Support an open, keyless/self-hostable routing & geocoding provider (e.g., Valhalla, GraphHopper, or self-hosted OSRM + Photon/Nominatim).
-- [ ] **Persistent Offline Regions & Long-Corridor Packs:**
-  - Basic route corridor prefetching (`DashMapRenderer.prefetchRoute` and `RouteViewModel.saveActiveRouteOffline`) is already implemented, but tiles are stored in `cacheDir`, capped at `600` tiles, and Google tiles are marked stale after 5 minutes.
-  - Move saved offline route/region packs to persistent app storage without TTL eviction, support long-distance corridors (>600 tiles), and/or package offline `.pmtiles`/`.mbtiles` regions.
-- [ ] **Dash & Map Night / High-Contrast Style:**
-  - App UI now supports Light/Dark/System themes, but `MapRenderer` and `NavBeamMap` still render a fixed daytime map style.
-  - Add a toggle between high-contrast daylight and low-glare dark/OLED styling for both the streamed dash map and in-app map.
+- [x] **Persistent Offline Regions & Long-Corridor Packs:**
+  - OSM uses persistent `.pmtiles` region packs without TTL eviction. Google route corridor tiles persist in `filesDir` with a `2,400`-tile cap (`TileProvider.MAX_ROUTE_PREFETCH_TILES`); explicitly saved/loaded offline routes (`persistent = true`) are pinned in `filesDir/tiles_gmaps_traffic_v1/saved`, bypass the 5-minute `TILE_MAX_AGE_MS` TTL, and enforce independent LRU byte quotas (`128 MB` ephemeral / `512 MB` pinned) via `TileCache.prune()`.
+- [x] **Dash & Map Night / High-Contrast Style:**
+  - `Day / Night / Auto` styling is now wired across `MenuScreen`, `GoogleInAppMapRenderer`, `OsmInAppMapRenderer`, `MapLibreDashRenderer`, and `MapRenderer` (luminance-inverting night tile `ColorMatrix` + dark canvas/casing).
 
 ---
 

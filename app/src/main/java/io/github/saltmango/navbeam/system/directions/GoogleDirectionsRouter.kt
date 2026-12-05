@@ -10,6 +10,7 @@ import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouterSupport
+import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidAppIdentity
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -20,12 +21,17 @@ object GoogleDirectionsRouter {
     private const val TAG = "GoogleDirectionsRouter"
     private const val DIRECTIONS_BASE = "https://maps.googleapis.com/maps/api/directions/json"
 
-    fun fetch(apiKey: String, from: GeoPoint, stops: List<GeoPoint>): RouteOutcome {
-        val primary = executeRequest(buildUrl(apiKey, from, stops, travelMode = "two_wheeler"))
+    fun fetch(
+        apiKey: String,
+        from: GeoPoint,
+        stops: List<GeoPoint>,
+        androidIdentity: GoogleAndroidAppIdentity? = null,
+    ): RouteOutcome {
+        val primary = executeRequest(buildUrl(apiKey, from, stops, travelMode = "two_wheeler"), androidIdentity)
         // `two_wheeler` is only supported in select countries; fall back to `driving` on ZERO_RESULTS.
         if (primary is RouteOutcome.Failure && primary.error == RouteError.ZERO_RESULTS) {
             AppLog.i(TAG) { "Directions two_wheeler returned ZERO_RESULTS; retrying with driving" }
-            return executeRequest(buildUrl(apiKey, from, stops, travelMode = "driving"))
+            return executeRequest(buildUrl(apiKey, from, stops, travelMode = "driving"), androidIdentity)
         }
         return primary
     }
@@ -61,13 +67,26 @@ object GoogleDirectionsRouter {
         return sb.toString()
     }
 
-    private fun executeRequest(url: String): RouteOutcome {
+    internal fun applyAndroidHeaders(
+        conn: HttpURLConnection,
+        androidIdentity: GoogleAndroidAppIdentity?,
+    ) {
+        androidIdentity ?: return
+        conn.setRequestProperty("X-Android-Package", androidIdentity.packageName)
+        conn.setRequestProperty("X-Android-Cert", androidIdentity.sha1Hex)
+    }
+
+    private fun executeRequest(
+        url: String,
+        androidIdentity: GoogleAndroidAppIdentity? = null,
+    ): RouteOutcome {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 10_000
+                applyAndroidHeaders(this, androidIdentity)
             }
             val code = conn.responseCode
             if (code in 200..299) {

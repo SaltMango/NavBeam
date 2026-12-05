@@ -8,6 +8,7 @@ import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.core.map.MapKeyStore
 import io.github.saltmango.navbeam.core.map.MapSystem
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidHeaders
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapFeatures
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapSupport
 import kotlinx.coroutines.CoroutineScope
@@ -29,5 +30,8 @@ internal class RoutesMapSystem(
         keys,
         dispatchers,
         GoogleMapFeatures(context, MapProviderMode.ROUTES, keys, scope, dispatchers, timeSource),
+        { key, from, stops ->
+            GoogleRoutesRouter.fetch(key, from, stops, GoogleAndroidHeaders.resolve(context))
+        },
     )
 }

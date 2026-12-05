@@ -374,15 +374,13 @@ fun MenuScreen(
                 )
             }
 
-            if (uiState.mapProviderMode == MapProviderMode.OSM) {
-                NavBeamSection("Offline map style", contentPadding = 14.dp) {
-                    NavBeamSegmentedControl(
-                        options = DashStylePreference.entries.map { it.name },
-                        selected = uiState.dashStyle.name,
-                        onSelect = { menuViewModel.setDashStyle(DashStylePreference.valueOf(it)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            NavBeamSection("Map & dash style", contentPadding = 14.dp) {
+                NavBeamSegmentedControl(
+                    options = DashStylePreference.entries.map { it.name },
+                    selected = uiState.dashStyle.name,
+                    onSelect = { menuViewModel.setDashStyle(DashStylePreference.valueOf(it)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             NavBeamSection("Audio Guidance", contentPadding = 14.dp) {

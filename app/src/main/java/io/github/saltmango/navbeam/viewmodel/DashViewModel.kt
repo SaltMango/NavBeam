@@ -257,8 +257,8 @@ class DashViewModel(
         framePipeline.onLocationUpdated(lat, lng)
     }
 
-    fun prefetchRoute(geometry: List<GeoPoint>) {
-        framePipeline.prefetchRoute(geometry)
+    fun prefetchRoute(geometry: List<GeoPoint>, persistent: Boolean = false) {
+        framePipeline.prefetchRoute(geometry, persistent)
     }
 
     fun setDestination(

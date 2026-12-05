@@ -21,11 +21,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.DashStylePreference
+import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
+import io.github.saltmango.navbeam.dash.render.CameraPosition
 import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -129,6 +133,97 @@ class DashFramePipelineTest {
         directions.prefetchProgress.value = PrefetchProgress(true, 2, 3)
         runCurrent()
         assertEquals(25, pipeline.prefetchProgress.value.percentage)
+        registry.release()
+    }
+
+    @Test
+    fun googleDashFrameReceivesNightStyleCircleBezelTilt3dAndManeuver() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs() = 1_700_000_000_000L
+            override fun monotonicNanos() = 1_000_000_000L
+        }
+        val registry = testMapRegistry(MapProviderMode.ROUTES)
+        val baseProfile = DashTestProfiles.testProfile()
+        val profile = baseProfile.copy(display = baseProfile.display.copy(shape = DisplayShape.CIRCLE))
+        val pipeline = DashFramePipeline(
+            session = DashSession(backgroundScope, { profile }, dispatchers, clock),
+            activeMapSystem = registry.activeSystem,
+            cameraController = DefaultCameraController(clock),
+            frameStreamer = NoFrames,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            timeSource = clock,
+            profileProvider = { profile },
+            mapStyleProvider = { DashMapStyle.Night },
+            streamQualityProvider = { "Balanced" },
+            navModeProvider = { "Map" },
+            routeColorProvider = { 0xFF38BDF8.toInt() },
+            routeWidthProvider = { 10f },
+            customFpsProvider = { 4 },
+            customBitrateProvider = { 200 },
+            navigationStateProvider = { NavigationState() },
+            navigationRouteProvider = { null },
+            navSnapshotProvider = { NavCoordinatorSnapshot(etaMinutes = 12, maneuver = "Turn right") },
+            locationProvider = { null },
+            lastKnownLocationProvider = { null },
+            incomingCallCallerProvider = { "Rider" },
+            userWantsProjectionProvider = { false },
+            onStartMediaForwarding = {},
+            onStopMediaForwarding = {},
+            onLocationProfileChanged = {},
+            onFollowModeChanged = {},
+            onZoomChanged = {},
+            onHeadingUpChanged = {},
+            onReconnectCounted = {},
+            onFatalStreamFailure = {},
+        )
+
+        val frame = pipeline.buildDashMapFrame(
+            centerLat = 12.97,
+            centerLng = 77.59,
+            heading = 90f,
+            remainingM = 1250.0,
+            camPos = CameraPosition(GeoPoint(12.97, 77.59), 90f, 16, 0f, 0f, true),
+            locPresent = true,
+            navState = NavigationState(),
+            route = null,
+            snap = NavCoordinatorSnapshot(etaMinutes = 12, maneuver = "Turn right"),
+            headingUp = true,
+            maneuverText = "250 m · Turn right",
+        )
+        assertEquals(DashMapStyle.Night, frame.mapStyle)
+        assertEquals(DisplayShape.CIRCLE, frame.displayShape)
+        assertTrue(frame.tilt3d)
+        assertEquals("250 m · Turn right", frame.maneuverText)
+        assertEquals("Rider", frame.incomingCallCaller)
+
+        val baseState = RenderState(
+            centerLatBucket = 0,
+            centerLngBucket = 0,
+            zoom = 16,
+            bearingBucket = 0,
+            mapStyle = DashMapStyle.Day.name,
+            routePointsSize = 2,
+            panX = 0f,
+            panY = 0f,
+            renderer = registry.activeSystem.value.dashRenderer,
+            displayShape = DisplayShape.RECTANGLE,
+            maneuverText = "100 m · Left",
+        )
+        assertNotEquals(baseState, baseState.copy(mapStyle = DashMapStyle.Night.name))
+        assertNotEquals(baseState, baseState.copy(displayShape = DisplayShape.CIRCLE))
+        assertNotEquals(baseState, baseState.copy(maneuverText = "50 m · Right"))
+
+        val edgeHalf = hudHalfWidth(480, 480, 40f, 70f, circle = true)
+        val centerHalf = hudHalfWidth(480, 480, 220f, 260f, circle = true)
+        assertTrue(edgeHalf < centerHalf)
+        assertEquals(232f, hudHalfWidth(480, 480, 40f, 70f, circle = false), 0.01f)
         registry.release()
     }
 

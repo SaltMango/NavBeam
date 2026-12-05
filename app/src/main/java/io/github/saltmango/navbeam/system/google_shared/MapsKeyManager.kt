@@ -65,7 +65,11 @@ object MapsKeyManager {
         }
 
         try {
-            MapsInitializer.initialize(wrapContextWithMapsApiKey(appContext) { key })
+            MapsInitializer.initialize(
+                wrapContextWithMapsApiKey(appContext) { key },
+                MapsInitializer.Renderer.LATEST,
+                null,
+            )
         } catch (e: Exception) {
             AppLog.e(TAG, "Failed to initialize Maps SDK", e)
         }

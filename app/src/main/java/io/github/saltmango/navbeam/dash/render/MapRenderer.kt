@@ -10,30 +10,53 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapFrame
+import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.RouteWidthScale
+import io.github.saltmango.navbeam.core.map.hudHalfWidth
+import io.github.saltmango.navbeam.dash.profile.DisplayShape
 
 /**
  * Draws the navigation frame for the dash display.
  *
- * Layers: map tiles → road route polyline → destination pin → rider marker
- * → ETA pill → GPS-health pill. Optional heading-up rotation. Paint/Path/Rect
- * objects are reused across frames to avoid per-frame allocation churn.
+ * Layers: map tiles -> road route polyline -> destination pin -> rider marker
+ * -> turn/GPS pills -> ETA pill -> circular bezel mask. Supports Day/Night contrast,
+ * optional 3D heading-up perspective, and round TFT bezel insets with reused Paint/Path objects.
  */
 internal class MapRenderer(private val tiles: TileProvider, private val attribution: String?) {
 
-    private val bgColor = Color.rgb(229, 227, 223)
+    private val bgDayColor = Color.rgb(229, 227, 223)
+    private val bgNightColor = 0xFF0E1117.toInt()
     private val routeBlue = Color.rgb(66, 133, 244)
     private val googleRed = Color.rgb(234, 67, 53)
 
-    private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+    private val dayTilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.2f) })
     }
+    // Invert luminance while preserving hue so light basemap ground becomes low-glare dark slate
+    // without distorting green/amber/red live traffic colors.
+    private val nightTilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        val s = 0.88f
+        val off = 238f
+        val rw = 0.299f * 2f * s
+        val gw = 0.587f * 2f * s
+        val bw = 0.114f * 2f * s
+        colorFilter = ColorMatrixColorFilter(
+            ColorMatrix(
+                floatArrayOf(
+                    s - rw, -gw, -bw, 0f, off,
+                    -rw, s - gw, -bw, 0f, off,
+                    -rw, -gw, s - bw, 0f, off,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+    }
+
     private val routeCasing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
-        alpha = 60
+        alpha = 150
         strokeWidth = 14f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
@@ -41,33 +64,44 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
     private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = routeBlue
         style = Paint.Style.STROKE
-        alpha = 130
+        alpha = 185
         strokeWidth = 8f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val standbyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(60, 64, 67)
-        textSize = 22f
+        textSize = 20f
         isFakeBoldText = true
     }
 
     private val etaBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(232, 20, 22, 26) }
     private val etaBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(46, 255, 255, 255)
+        color = Color.argb(56, 255, 255, 255)
         style = Paint.Style.STROKE
         strokeWidth = 1.5f
     }
     private val etaBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(126, 217, 87)
-        textSize = 20f
+        textSize = 19f
         isFakeBoldText = true
         textAlign = Paint.Align.CENTER
     }
     private val etaSmallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(196, 201, 208)
         textSize = 12f
+        textAlign = Paint.Align.CENTER
+    }
+    private val turnBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEB10151C.toInt() }
+    private val turnBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x8038BDF8.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.75f
+    }
+    private val turnTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
     private val gpsPillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -104,9 +138,15 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
         textSize = 10f
         textAlign = Paint.Align.CENTER
     }
+    private val maskPaint = Paint().apply {
+        color = Color.BLACK
+        isAntiAlias = false
+    }
 
     private val routePath = Path()
     private val riderPath = Path()
+    private val maskPath = Path()
+    private var maskSize = 0L
     private val tmpRect = RectF()
     private val pillRect = RectF()
     private val tileSrc = Rect()
@@ -119,7 +159,11 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
     fun draw(canvas: Canvas, f: DashMapFrame) {
         val w = canvas.width
         val h = canvas.height
-        canvas.drawColor(bgColor)
+        val isNight = f.mapStyle == DashMapStyle.Night
+        val isCircle = f.displayShape == DisplayShape.CIRCLE
+        val tilePaint = if (isNight) nightTilePaint else dayTilePaint
+
+        canvas.drawColor(if (isNight) bgNightColor else bgDayColor)
 
         val rotate = f.headingUp
         val tilt = rotate && f.tilt3d
@@ -161,12 +205,15 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             val dstL = (tx * ts - left).toFloat()
             val dstT = (ty * ts - top).toFloat()
             tmpRect.set(dstL, dstT, dstL + ts, dstT + ts)
-            drawTileBestEffort(canvas, f.zoom, tx, ty, tmpRect)
+            drawTileBestEffort(canvas, f.zoom, tx, ty, tmpRect, tilePaint)
         }
 
         if (f.route.size >= 2) {
             val mapZoom = (f.zoom - 1).coerceAtLeast(0).toFloat()
+            routeCasing.color = if (isNight) 0xFF0A0D12.toInt() else Color.WHITE
+            routeCasing.alpha = if (isNight) 220 else 150
             routePaint.color = f.routeColor ?: routeBlue
+            routePaint.alpha = if (isNight) 230 else 185
             routePaint.strokeWidth = RouteWidthScale.scaledWidth(f.routeWidth, mapZoom)
             routeCasing.strokeWidth = RouteWidthScale.scaledCasingWidth(
                 f.routeWidth,
@@ -216,74 +263,153 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
 
         if (rotate) canvas.restore()
 
-        f.etaPrimary?.let { primary ->
-            val secondary = f.etaSecondary
-            val padH = 18f; val padV = 8f; val gap = 1f
-            val bigFm = etaBigPaint.fontMetrics
-            val smallFm = etaSmallPaint.fontMetrics
-            val bigH = bigFm.descent - bigFm.ascent
-            val smallH = if (secondary != null) smallFm.descent - smallFm.ascent else 0f
-            val contentW = maxOf(etaBigPaint.measureText(primary), secondary?.let { etaSmallPaint.measureText(it) } ?: 0f)
-            val pillW = (contentW + padH * 2).coerceAtMost(w * 0.6f)
-            val pillH = padV * 2 + bigH + (if (secondary != null) gap + smallH else 0f)
-            val cxp = w / 2f
-            val bottom = h - 26f
-            val top = bottom - pillH
-            pillRect.set(cxp - pillW / 2f, top, cxp + pillW / 2f, bottom)
-            val r = pillH / 2f
-            canvas.drawRoundRect(pillRect, r, r, etaBgPaint)
-            canvas.drawRoundRect(pillRect, r, r, etaBorderPaint)
-            var baseline = top + padV - bigFm.ascent
-            canvas.drawText(primary, cxp, baseline, etaBigPaint)
-            if (secondary != null) {
-                baseline += bigFm.descent + gap - smallFm.ascent
-                canvas.drawText(secondary, cxp, baseline, etaSmallPaint)
+        val bezelInset = if (isCircle) (h - minOf(w, h)) / 2f + minOf(w, h) * 0.11f else 10f
+        var topCursor = bezelInset
+
+        f.maneuverText?.takeIf { it.isNotBlank() }?.let { rawTurn ->
+            val padH = 14f
+            val padV = 7f
+            val fm = turnTextPaint.fontMetrics
+            val textH = fm.descent - fm.ascent
+            val pillTop = topCursor
+            val pillBottom = pillTop + padV * 2 + textH
+            val maxHalf = hudHalfWidth(w, h, pillTop, pillBottom, isCircle)
+            if (maxHalf > 16f) {
+                val maxTextW = (maxHalf - padH) * 2f
+                val count = turnTextPaint.breakText(rawTurn, true, maxTextW, null)
+                val label = if (count < rawTurn.length) {
+                    rawTurn.take((count - 1).coerceAtLeast(0)) + "…"
+                } else {
+                    rawTurn
+                }
+                val half = (turnTextPaint.measureText(label) / 2f + padH).coerceAtMost(maxHalf)
+                val cxp = w / 2f
+                pillRect.set(cxp - half, pillTop, cxp + half, pillBottom)
+                val r = (pillBottom - pillTop) / 2f
+                canvas.drawRoundRect(pillRect, r, r, turnBgPaint)
+                canvas.drawRoundRect(pillRect, r, r, turnBorderPaint)
+                canvas.drawText(label, cxp, pillTop + padV - fm.ascent, turnTextPaint)
+                topCursor = pillBottom + 6f
             }
         }
 
         if (f.gpsLost || f.gpsWeak) {
             val label = if (f.gpsLost) "GPS lost" else "GPS weak"
             gpsPillText.color = if (f.gpsLost) googleRed else Color.rgb(251, 188, 5)
-            val padH = 14f; val padV = 6f
+            val padH = 14f
+            val padV = 6f
             val fm = gpsPillText.fontMetrics
             val textH = fm.descent - fm.ascent
-            val pillW = gpsPillText.measureText(label) + padH * 2
-            val cxp = w / 2f
-            val top = 22f
-            val bottom = top + padV * 2 + textH
-            pillRect.set(cxp - pillW / 2f, top, cxp + pillW / 2f, bottom)
-            val r = (bottom - top) / 2f
-            canvas.drawRoundRect(pillRect, r, r, etaBgPaint)
-            canvas.drawRoundRect(pillRect, r, r, etaBorderPaint)
-            canvas.drawText(label, cxp, top + padV - fm.ascent, gpsPillText)
+            val pillTop = topCursor
+            val pillBottom = pillTop + padV * 2 + textH
+            val maxHalf = hudHalfWidth(w, h, pillTop, pillBottom, isCircle)
+            if (maxHalf > 14f) {
+                val half = (gpsPillText.measureText(label) / 2f + padH).coerceAtMost(maxHalf)
+                val cxp = w / 2f
+                pillRect.set(cxp - half, pillTop, cxp + half, pillBottom)
+                val r = (pillBottom - pillTop) / 2f
+                canvas.drawRoundRect(pillRect, r, r, etaBgPaint)
+                canvas.drawRoundRect(pillRect, r, r, etaBorderPaint)
+                canvas.drawText(label, cxp, pillTop + padV - fm.ascent, gpsPillText)
+            }
+        }
+
+        f.etaPrimary?.let { rawPrimary ->
+            val rawSecondary = f.etaSecondary
+            val padH = 16f
+            val padV = 7f
+            val gap = 1f
+            val bigFm = etaBigPaint.fontMetrics
+            val smallFm = etaSmallPaint.fontMetrics
+            val bigH = bigFm.descent - bigFm.ascent
+            val smallH = if (rawSecondary != null) smallFm.descent - smallFm.ascent else 0f
+            val pillH = padV * 2 + bigH + (if (rawSecondary != null) gap + smallH else 0f)
+            val bottom = if (isCircle) {
+                if (attribution != null) h - bezelInset - 20f else h - bezelInset
+            } else {
+                if (attribution != null) h - 22f else h - 12f
+            }
+            val pillTop = bottom - pillH
+            val maxHalf = hudHalfWidth(w, h, pillTop, bottom, isCircle)
+            if (maxHalf > 18f) {
+                val maxTextW = (maxHalf - padH) * 2f
+                val pCount = etaBigPaint.breakText(rawPrimary, true, maxTextW, null)
+                val primary = if (pCount < rawPrimary.length) {
+                    rawPrimary.take((pCount - 1).coerceAtLeast(0)) + "…"
+                } else {
+                    rawPrimary
+                }
+                val secondary = rawSecondary?.let { sec ->
+                    val sCount = etaSmallPaint.breakText(sec, true, maxTextW, null)
+                    if (sCount < sec.length) sec.take((sCount - 1).coerceAtLeast(0)) + "…" else sec
+                }
+                val contentW = maxOf(
+                    etaBigPaint.measureText(primary),
+                    secondary?.let { etaSmallPaint.measureText(it) } ?: 0f,
+                )
+                val half = (contentW / 2f + padH).coerceAtMost(maxHalf)
+                val cxp = w / 2f
+                pillRect.set(cxp - half, pillTop, cxp + half, bottom)
+                val r = pillH / 2f
+                canvas.drawRoundRect(pillRect, r, r, etaBgPaint)
+                canvas.drawRoundRect(pillRect, r, r, etaBorderPaint)
+                var baseline = pillTop + padV - bigFm.ascent
+                canvas.drawText(primary, cxp, baseline, etaBigPaint)
+                if (secondary != null) {
+                    baseline += bigFm.descent + gap - smallFm.ascent
+                    canvas.drawText(secondary, cxp, baseline, etaSmallPaint)
+                }
+            }
         }
 
         if (f.riderLat == null && f.destLat == null) {
             val msg = "NAVBEAM · waiting for GPS"
+            standbyPaint.color = if (isNight) 0xFFD0D7DE.toInt() else Color.rgb(60, 64, 67)
             standbyPaint.getTextBounds(msg, 0, msg.length, textBounds)
             canvas.drawText(msg, (w - textBounds.width()) / 2f, h / 2f, standbyPaint)
         }
 
         f.incomingCallCaller?.let { caller ->
-            val cx = w / 2f
-            val cy = h / 2f
-            val half = h * 0.28f
-            pillRect.set(cx - half, cy - 26f, cx + half, cy + 26f)
+            val cxp = w / 2f
+            val cyp = h / 2f
+            val maxHalf = hudHalfWidth(w, h, cyp - 26f, cyp + 26f, isCircle)
+            val half = minOf(h * 0.28f, maxHalf).coerceAtLeast(24f)
+            pillRect.set(cxp - half, cyp - 26f, cxp + half, cyp + 26f)
             canvas.drawRoundRect(pillRect, 10f, 10f, callOverlayBg)
-            canvas.drawText("Incoming call", cx, cy - 11f, callOverlaySub)
-            val label = if (caller.length > 16) caller.take(15) + "…" else caller
-            canvas.drawText(label, cx, cy + 5f, callOverlayTitle)
-            canvas.drawText("UP answer · DOWN reject", cx, cy + 19f, callOverlayAccent)
+            canvas.drawText("Incoming call", cxp, cyp - 11f, callOverlaySub)
+            val maxTitleW = (half - 8f) * 2f
+            val count = callOverlayTitle.breakText(caller, true, maxTitleW, null)
+            val label = if (count < caller.length) caller.take((count - 1).coerceAtLeast(0)) + "…" else caller
+            canvas.drawText(label, cxp, cyp + 5f, callOverlayTitle)
+            canvas.drawText("UP answer · DOWN reject", cxp, cyp + 19f, callOverlayAccent)
         }
 
         attribution?.let { badge ->
-            val baseline = h - 7f
+            val baseline = if (isCircle) h - bezelInset - 4f else h - 7f
             canvas.drawText(badge, w / 2f, baseline, attributionStrokePaint)
             canvas.drawText(badge, w / 2f, baseline, attributionTextPaint)
         }
+
+        if (isCircle) {
+            val size = (w.toLong() shl 32) or (h.toLong() and 0xffffffffL)
+            if (maskSize != size) {
+                maskSize = size
+                maskPath.reset()
+                maskPath.fillType = Path.FillType.INVERSE_WINDING
+                maskPath.addCircle(w / 2f, h / 2f, minOf(w, h) / 2f, Path.Direction.CW)
+            }
+            canvas.drawPath(maskPath, maskPaint)
+        }
     }
 
-    private fun drawTileBestEffort(canvas: Canvas, z: Int, tx: Int, ty: Int, dst: RectF) {
+    private fun drawTileBestEffort(
+        canvas: Canvas,
+        z: Int,
+        tx: Int,
+        ty: Int,
+        dst: RectF,
+        tilePaint: Paint,
+    ) {
         tiles.get(z, tx, ty)?.let { canvas.drawBitmap(it, null, dst, tilePaint); return }
 
         var up = 1

@@ -16,9 +16,16 @@ import java.util.concurrent.ConcurrentHashMap
 internal interface TileSource : AutoCloseable {
     val keyPrefix: String
     fun isStale(cache: TileCache, key: String): Boolean
-    fun isRouteTileReady(cache: TileCache, key: String): Boolean
+    fun isRouteTileReady(cache: TileCache, key: String, persistent: Boolean = false): Boolean
     fun canPrefetchRoute(): Boolean
-    suspend fun load(cache: TileCache, z: Int, x: Int, y: Int, key: String): Bitmap?
+    suspend fun load(
+        cache: TileCache,
+        z: Int,
+        x: Int,
+        y: Int,
+        key: String,
+        persistent: Boolean = false,
+    ): Bitmap?
     suspend fun loadVisible(cache: TileCache, z: Int, x: Int, y: Int, key: String): Bitmap?
     override fun close() = Unit
 }
@@ -33,7 +40,8 @@ internal class TileProvider(
 ) {
     companion object {
         private const val TAG = "TileProvider"
-        private const val MAX_PREFETCH_TILES = 600
+        private const val MAX_POINT_PREFETCH_TILES = 600
+        internal const val MAX_ROUTE_PREFETCH_TILES = 2400
 
         internal fun buildTileKey(prefix: String, z: Int, x: Int, y: Int): String {
             val max = 1 shl z
@@ -88,93 +96,109 @@ internal class TileProvider(
                         count += prefetchAround(fromLat + (lat - fromLat) * f, fromLng + (lng - fromLng) * f, z, 1)
                     }
                 }
-                if (count > MAX_PREFETCH_TILES) break
+                if (count > MAX_POINT_PREFETCH_TILES) break
             }
+            cache.prune()
             AppLog.i(TAG) { "Prefetch (point) done — ~$count tiles ensured" }
         }
     }
 
     /** Prefetch tiles along the actual route polyline so offline riding has coverage. */
-    fun prefetchRoute(route: List<GeoPoint>) {
+    fun prefetchRoute(route: List<GeoPoint>, persistent: Boolean = false) {
         if (route.size < 2) return
         scope.launch(dispatchers.io) {
-            if (!source.canPrefetchRoute()) {
-                publishProgress(PrefetchProgress())
-                return@launch
-            }
-
-            val requiredTiles = LinkedHashSet<Triple<Int, Int, Int>>()
-            for (z in 12..16) {
-                val step = if (z >= 15) 1 else 3
-                var i = 0
-                while (i < route.size) {
-                    val p = route[i]
-                    val cx = Mercator.lngToTileX(p.lng, z).toInt()
-                    val cy = Mercator.latToTileY(p.lat, z).toInt()
-                    val r = if (z >= 15) 1 else 0
-                    for (dx in -r..r) for (dy in -r..r) {
-                        val x = cx + dx
-                        val y = cy + dy
-                        val max = 1 shl z
-                        if (y in 0 until max) {
-                            val xw = ((x % max) + max) % max
-                            requiredTiles.add(Triple(z, xw, y))
-                        }
-                    }
-                    i += step
-                    if (requiredTiles.size >= MAX_PREFETCH_TILES) break
-                }
-                if (requiredTiles.size >= MAX_PREFETCH_TILES) break
-            }
-
+            val requiredTiles = collectRouteTiles(route)
             val total = requiredTiles.size
             if (total == 0) {
                 publishProgress(PrefetchProgress())
                 return@launch
             }
 
-            var completed = 0
-            val toFetch = ArrayList<Triple<Int, Int, Int>>()
-            for (tile in requiredTiles) {
-                val (z, x, y) = tile
-                val key = buildTileKey(source.keyPrefix, z, x, y)
-                val readyOnDisk = source.isRouteTileReady(cache, key)
-                if (readyOnDisk) {
-                    completed++
-                } else {
-                    toFetch.add(tile)
+            if (!source.canPrefetchRoute()) {
+                if (persistent) {
+                    for ((z, x, y) in requiredTiles) {
+                        ensureActive()
+                        source.isRouteTileReady(cache, buildTileKey(source.keyPrefix, z, x, y), persistent = true)
+                    }
+                    cache.prune()
                 }
+                publishProgress(PrefetchProgress())
+                return@launch
             }
 
-            publishProgress(PrefetchProgress(
-                isDownloading = toFetch.isNotEmpty(),
-                completed = completed,
-                total = total
-            ))
+            try {
+                var completed = 0
+                val toFetch = ArrayList<Triple<Int, Int, Int>>()
+                for (tile in requiredTiles) {
+                    val (z, x, y) = tile
+                    val key = buildTileKey(source.keyPrefix, z, x, y)
+                    val readyOnDisk = source.isRouteTileReady(cache, key, persistent)
+                    if (readyOnDisk) {
+                        completed++
+                    } else {
+                        toFetch.add(tile)
+                    }
+                }
 
-            var fetchedCount = 0
-            for (tile in toFetch) {
-                val (z, x, y) = tile
-                val key = buildTileKey(source.keyPrefix, z, x, y)
-                ensureActive()
-                source.load(cache, z, x, y, key)
-                ensureActive()
-                completed++
-                fetchedCount++
                 publishProgress(PrefetchProgress(
-                    isDownloading = true,
+                    isDownloading = toFetch.isNotEmpty(),
                     completed = completed,
-                    total = total
+                    total = total,
                 ))
-            }
 
-            publishProgress(PrefetchProgress(
-                isDownloading = false,
-                completed = total,
-                total = total
-            ))
-            AppLog.i(TAG) { "Prefetch (route) done — $total tiles ensured ($fetchedCount newly generated)" }
+                var fetchedCount = 0
+                for (tile in toFetch) {
+                    val (z, x, y) = tile
+                    val key = buildTileKey(source.keyPrefix, z, x, y)
+                    ensureActive()
+                    source.load(cache, z, x, y, key, persistent = persistent)
+                    ensureActive()
+                    completed++
+                    fetchedCount++
+                    publishProgress(PrefetchProgress(
+                        isDownloading = true,
+                        completed = completed,
+                        total = total,
+                    ))
+                }
+
+                publishProgress(PrefetchProgress(
+                    isDownloading = false,
+                    completed = total,
+                    total = total,
+                ))
+                AppLog.i(TAG) { "Prefetch (route, persistent=$persistent) done — $total tiles ensured ($fetchedCount fetched)" }
+            } finally {
+                cache.prune()
+            }
         }
+    }
+
+    private fun collectRouteTiles(route: List<GeoPoint>): LinkedHashSet<Triple<Int, Int, Int>> {
+        val requiredTiles = LinkedHashSet<Triple<Int, Int, Int>>()
+        for (z in 12..16) {
+            val step = if (z >= 15) 1 else 3
+            var i = 0
+            while (i < route.size) {
+                val p = route[i]
+                val cx = Mercator.lngToTileX(p.lng, z).toInt()
+                val cy = Mercator.latToTileY(p.lat, z).toInt()
+                val r = if (z >= 15) 1 else 0
+                for (dx in -r..r) for (dy in -r..r) {
+                    val x = cx + dx
+                    val y = cy + dy
+                    val max = 1 shl z
+                    if (y in 0 until max) {
+                        val xw = ((x % max) + max) % max
+                        requiredTiles.add(Triple(z, xw, y))
+                    }
+                }
+                i += step
+                if (requiredTiles.size >= MAX_ROUTE_PREFETCH_TILES) break
+            }
+            if (requiredTiles.size >= MAX_ROUTE_PREFETCH_TILES) break
+        }
+        return requiredTiles
     }
 
     private suspend fun prefetchAround(lat: Double, lng: Double, z: Int, radius: Int): Int {

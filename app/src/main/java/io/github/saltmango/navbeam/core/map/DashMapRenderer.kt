@@ -4,6 +4,8 @@ import android.graphics.Canvas
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** Renders the provider's map into the existing off-screen dash frame. */
 interface DashMapRenderer {
@@ -12,6 +14,9 @@ interface DashMapRenderer {
     fun prefetch(lat: Double, lng: Double, fromLat: Double? = null, fromLng: Double? = null)
     fun prefetchZoom(lat: Double, lng: Double, zoom: Int)
     fun prefetchRoute(route: List<GeoPoint>)
+    fun prefetchRoute(route: List<GeoPoint>, persistent: Boolean) {
+        prefetchRoute(route)
+    }
     fun draw(canvas: Canvas, frame: DashMapFrame)
     /** Advances when asynchronous provider work makes another frame ready. */
     val revision: Long get() = 0
@@ -63,4 +68,12 @@ enum class DashStylePreference {
 
     fun resolve(systemNight: Boolean): DashMapStyle =
         if (this == Night || this == Auto && systemNight) DashMapStyle.Night else DashMapStyle.Day
+}
+
+/** Width available to a HUD rectangle at vertical span `[top, bottom]` after allowing for a circular bezel. */
+internal fun hudHalfWidth(width: Int, height: Int, top: Float, bottom: Float, circle: Boolean): Float {
+    if (!circle) return width / 2f - 8f
+    val radius = (minOf(width, height) / 2f - 8f).coerceAtLeast(0f)
+    val edge = maxOf(abs(top - height / 2f), abs(bottom - height / 2f))
+    return sqrt((radius * radius - edge * edge).coerceAtLeast(0f))
 }

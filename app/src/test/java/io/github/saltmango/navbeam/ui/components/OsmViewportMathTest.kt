@@ -1,6 +1,6 @@
 package io.github.saltmango.navbeam.ui.components
 
-import io.github.saltmango.navbeam.system.osm.hudHalfWidth
+import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

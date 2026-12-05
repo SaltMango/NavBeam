@@ -4,23 +4,39 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.*
 import com.google.maps.android.compose.*
+import io.github.saltmango.navbeam.core.SettingsStore
+import io.github.saltmango.navbeam.core.map.DashStylePreference
 import io.github.saltmango.navbeam.core.map.InAppMapRenderer
 import io.github.saltmango.navbeam.core.map.MapKeyStore
 import io.github.saltmango.navbeam.core.map.MapPreview
@@ -33,6 +49,7 @@ import io.github.saltmango.navbeam.ui.components.buildRouteMapMarkers
 import io.github.saltmango.navbeam.ui.components.routeDestPinBitmap
 import io.github.saltmango.navbeam.ui.components.routeStartDotBitmap
 import io.github.saltmango.navbeam.ui.components.routeStopBadgeBitmap
+import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import kotlinx.coroutines.launch
 import kotlin.math.round
@@ -66,8 +83,55 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     val bottomOverlayOffsetPx = preview.bottomOverlayOffsetPx
     val viewportPadding = preview.viewportPadding
     val context = LocalContext.current
-    val mapsContext = remember(context) { wrapContextWithMapsApiKey(context, keys::getKey) }
+    val colors = NavBeamTheme.colors
+    val playServicesStatus = remember(context) {
+        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+    }
+    if (playServicesStatus != ConnectionResult.SUCCESS) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = modifier.fillMaxSize().background(colors.surf1).padding(24.dp),
+        ) {
+            Icon(
+                imageVector = NavBeamIcons.ErrorOutline,
+                contentDescription = null,
+                tint = colors.alert,
+                modifier = Modifier.size(34.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Google Play Services unavailable",
+                color = colors.textHi,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = GeistFamily,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Update Google Play Services or switch to OpenStreetMap offline mode in Menu.",
+                color = colors.textLo,
+                fontSize = 12.5.sp,
+                textAlign = TextAlign.Center,
+                fontFamily = GeistFamily,
+            )
+        }
+        return
+    }
+
+    val currentKey = keys.getKey()
+    val mapsContext = remember(context, currentKey) { wrapContextWithMapsApiKey(context, keys::getKey) }
     val cameraPositionState = rememberCameraPositionState()
+    val systemDark = isSystemInDarkTheme()
+    val dashStylePref = SettingsStore.getDashStyle(context)
+    val mapColorScheme = remember(dashStylePref, systemDark) {
+        when (dashStylePref) {
+            DashStylePreference.Day -> ComposeMapColorScheme.LIGHT
+            DashStylePreference.Night -> ComposeMapColorScheme.DARK
+            DashStylePreference.Auto -> ComposeMapColorScheme.FOLLOW_SYSTEM
+        }
+    }
 
     val uiSettings = remember {
         MapUiSettings(
@@ -94,19 +158,24 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
         )
     }
 
+    var mapsReady by remember(mapsContext) { mutableStateOf(false) }
+    var isMapLoaded by remember(mapsContext) { mutableStateOf(false) }
     var riderIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
     var startIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
     var destIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
 
     LaunchedEffect(mapsContext) {
-        MapsInitializer.initialize(mapsContext)
+        MapsKeyManager.applyKey(mapsContext, currentKey)
+        MapsInitializer.initialize(mapsContext, MapsInitializer.Renderer.LATEST) {
+            mapsReady = true
+        }
+        mapsReady = true
         riderIcon = BitmapDescriptorFactory.fromBitmap(chevronBitmap())
         startIcon = BitmapDescriptorFactory.fromBitmap(routeStartDotBitmap())
         destIcon = BitmapDescriptorFactory.fromBitmap(routeDestPinBitmap())
     }
 
     val coroutineScope = rememberCoroutineScope()
-    val colors = NavBeamTheme.colors
 
     fun recenterCameraToCurrentLocation() {
         onRequestCurrentLocation?.invoke { lat, lng ->
@@ -123,16 +192,19 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
         }
     }
 
-    Box(modifier = modifier) {
-        CompositionLocalProvider(LocalContext provides mapsContext) {
-            GoogleMap(
-                modifier = Modifier.fillMaxSize(),
-                cameraPositionState = cameraPositionState,
-                contentPadding = viewportPadding,
-                uiSettings = uiSettings,
-                properties = properties,
-                onMapClick = { onMapClick?.invoke(it.latitude, it.longitude) },
-            ) {
+    Box(modifier = modifier.background(colors.surf1)) {
+        if (mapsReady) {
+            CompositionLocalProvider(LocalContext provides mapsContext) {
+                GoogleMap(
+                    modifier = Modifier.fillMaxSize(),
+                    cameraPositionState = cameraPositionState,
+                    contentPadding = viewportPadding,
+                    uiSettings = uiSettings,
+                    properties = properties,
+                    mapColorScheme = mapColorScheme,
+                    onMapLoaded = { isMapLoaded = true },
+                    onMapClick = { onMapClick?.invoke(it.latitude, it.longitude) },
+                ) {
             if (routePoints.size >= 2) {
                 val dynamicRouteWidth by remember(routeWidth) {
                     derivedStateOf {
@@ -211,6 +283,7 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
                     )
                 }
             }
+                }
             }
         }
 
@@ -240,9 +313,14 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     }
 
     val density = LocalDensity.current.density
-    LaunchedEffect(riderLat, riderLng, riderBearing, navMode, fitRoute, routePoints, dest, hasLocationPermission, viewportPadding) {
+    LaunchedEffect(
+        mapsReady, isMapLoaded, riderLat, riderLng, riderBearing, navMode, fitRoute, routePoints,
+        dest, hasLocationPermission, viewportPadding,
+    ) {
+        if (!mapsReady) return@LaunchedEffect
         when {
             fitRoute && routePoints.size >= 2 -> {
+                if (!isMapLoaded) return@LaunchedEffect
                 val bounds = LatLngBounds.builder().apply {
                     routePoints.forEach { include(LatLng(it.lat, it.lng)) }
                 }.build()

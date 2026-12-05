@@ -192,11 +192,11 @@ fun AppNavigation(
         routeViewModel.prefetchCommands.collect { cmd ->
             when (cmd) {
                 is RoutePrefetchCommand.PrefetchCorridors -> {
-                    cmd.geometries.forEach { dashViewModel.prefetchRoute(it) }
+                    cmd.geometries.forEach { dashViewModel.prefetchRoute(it, persistent = cmd.persistent) }
                 }
                 is RoutePrefetchCommand.SetDestinationAndPrefetch -> {
                     dashViewModel.setDestination(name = cmd.name, lat = cmd.lat, lng = cmd.lng)
-                    dashViewModel.prefetchRoute(cmd.geometry)
+                    dashViewModel.prefetchRoute(cmd.geometry, persistent = cmd.persistent)
                 }
             }
         }

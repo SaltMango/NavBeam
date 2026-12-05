@@ -68,12 +68,16 @@ data class RouteState(
 
 /** One-shot prefetch/destination handoffs observed by navigation UI to notify DashViewModel without coupling VMs. */
 sealed interface RoutePrefetchCommand {
-    data class PrefetchCorridors(val geometries: List<List<GeoPoint>>) : RoutePrefetchCommand
+    data class PrefetchCorridors(
+        val geometries: List<List<GeoPoint>>,
+        val persistent: Boolean = false,
+    ) : RoutePrefetchCommand
     data class SetDestinationAndPrefetch(
         val name: String,
         val lat: Double,
         val lng: Double,
         val geometry: List<GeoPoint>,
+        val persistent: Boolean = false,
     ) : RoutePrefetchCommand
 }
 
@@ -722,7 +726,10 @@ class RouteViewModel(
             repo.addSavedRoute(savedItem)
             onEvent("offline_route_saved", arrayOf("distance_km" to (savedItem.distanceMeters / 1000.0)))
             _prefetchCommands.tryEmit(
-                RoutePrefetchCommand.PrefetchCorridors(listOf(currentRoute.geometry, returnRoute.geometry))
+                RoutePrefetchCommand.PrefetchCorridors(
+                    geometries = listOf(currentRoute.geometry, returnRoute.geometry),
+                    persistent = true,
+                )
             )
         }
     }
@@ -794,6 +801,7 @@ class RouteViewModel(
                 lat = destLat,
                 lng = destLng,
                 geometry = r.geometry,
+                persistent = true,
             )
         )
         onEvent(
