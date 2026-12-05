@@ -3,11 +3,13 @@ package io.github.saltmango.navbeam.system.osm
 import android.content.Context
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapStyle
+import io.github.saltmango.navbeam.core.map.RouteWidthScale
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal data class MapContent(
     val style: DashMapStyle,
@@ -58,7 +60,13 @@ internal class OsmStyles(private val template: (DashMapStyle) -> String) {
     fun routeLineColor(color: Int?): String =
         String.format(Locale.ROOT, "#%06x", (color ?: 0x7755ff) and 0xffffff)
 
-    fun routeLineWidth(width: Float?): Float = (width ?: 8f).coerceIn(1f, 40f)
+    fun routeLineWidth(width: Float?): Float = RouteWidthScale.clampBaseWidth(width)
+
+    fun routeLineWidthExpressionJson(width: Float?): String =
+        widthExpression(RouteWidthScale.widthStops(width)).toString()
+
+    fun routeCasingWidthExpressionJson(width: Float?): String =
+        widthExpression(RouteWidthScale.casingWidthStops(width)).toString()
 
     private fun routeDataObject(route: List<GeoPoint>): JSONObject {
         if (route.size < 2) {
@@ -71,14 +79,27 @@ internal class OsmStyles(private val template: (DashMapStyle) -> String) {
         return JSONObject().put("type", "LineString").put("coordinates", line)
     }
 
+    private fun widthExpression(stops: List<Pair<Float, Float>>): JSONArray {
+        val expr = JSONArray()
+            .put("interpolate")
+            .put(JSONArray().put("linear"))
+            .put(JSONArray().put("zoom"))
+        for ((zoom, width) in stops) {
+            expr.put(zoom.toDouble())
+            expr.put((width * 100f).roundToInt() / 100.0)
+        }
+        return expr
+    }
+
     private fun addRoute(content: MapContent, sources: JSONObject, layers: JSONArray) {
         sources.put("route", JSONObject().put("type", "geojson").put("data", routeDataObject(content.route)))
-        val width = routeLineWidth(content.width)
         val color = routeLineColor(content.color)
-        for ((id, paint) in listOf("route-casing" to ("#252433" to width + 3), "route-line" to (color to width))) {
+        val casingExpr = widthExpression(RouteWidthScale.casingWidthStops(content.width))
+        val lineExpr = widthExpression(RouteWidthScale.widthStops(content.width))
+        for ((id, paint) in listOf("route-casing" to ("#252433" to casingExpr), "route-line" to (color to lineExpr))) {
             layers.put(JSONObject().put("id", id).put("type", "line").put("source", "route")
                 .put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
-                .put("paint", JSONObject().put("line-color", paint.first).put("line-width", paint.second.toDouble())))
+                .put("paint", JSONObject().put("line-color", paint.first).put("line-width", paint.second)))
         }
     }
 }

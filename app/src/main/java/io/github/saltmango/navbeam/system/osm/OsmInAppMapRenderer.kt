@@ -49,6 +49,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -284,16 +285,20 @@ internal class OsmInAppMapRenderer(
             }
         }
         val activeStyle = loadedStyle?.takeIf { it.isFullyLoaded }
-        LaunchedEffect(ready, activeStyle, content.route, content.color, content.width) {
+        LaunchedEffect(ready, activeStyle, content.route) {
             val styleObj = activeStyle ?: return@LaunchedEffect
             val routeGeoJson = withContext(dispatchers.io) { styles.routeGeoJson(content.route) }
             styleObj.getSourceAs<GeoJsonSource>("route")?.setGeoJson(routeGeoJson)
-            val width = styles.routeLineWidth(content.width)
+        }
+        LaunchedEffect(ready, activeStyle, content.color, content.width) {
+            val styleObj = activeStyle ?: return@LaunchedEffect
             val color = styles.routeLineColor(content.color)
-            styleObj.getLayerAs<LineLayer>("route-casing")?.setProperties(PropertyFactory.lineWidth(width + 3f))
+            styleObj.getLayerAs<LineLayer>("route-casing")?.setProperties(
+                PropertyFactory.lineWidth(Expression.raw(styles.routeCasingWidthExpressionJson(content.width))),
+            )
             styleObj.getLayerAs<LineLayer>("route-line")?.setProperties(
                 PropertyFactory.lineColor(color),
-                PropertyFactory.lineWidth(width),
+                PropertyFactory.lineWidth(Expression.raw(styles.routeLineWidthExpressionJson(content.width))),
             )
         }
         LaunchedEffect(ready, activeStyle, preview.routePoints, preview.stops, preview.dest) {

@@ -24,6 +24,7 @@ import com.google.maps.android.compose.*
 import io.github.saltmango.navbeam.core.map.InAppMapRenderer
 import io.github.saltmango.navbeam.core.map.MapKeyStore
 import io.github.saltmango.navbeam.core.map.MapPreview
+import io.github.saltmango.navbeam.core.map.RouteWidthScale
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.NavBeamIconButton
 import io.github.saltmango.navbeam.ui.components.ROUTE_DEST_PIN_TIP_Y_FRACTION
@@ -34,6 +35,7 @@ import io.github.saltmango.navbeam.ui.components.routeStartDotBitmap
 import io.github.saltmango.navbeam.ui.components.routeStopBadgeBitmap
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import kotlinx.coroutines.launch
+import kotlin.math.round
 
 private const val FOLLOW_ZOOM = 15.5f
 private const val NAV_ZOOM = 17.5f
@@ -132,10 +134,16 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
                 onMapClick = { onMapClick?.invoke(it.latitude, it.longitude) },
             ) {
             if (routePoints.size >= 2) {
+                val dynamicRouteWidth by remember(routeWidth) {
+                    derivedStateOf {
+                        val quantizedZoom = round(cameraPositionState.position.zoom * 4f) / 4f
+                        RouteWidthScale.scaledWidth(routeWidth, quantizedZoom)
+                    }
+                }
                 Polyline(
                     points = routePoints.map { LatLng(it.lat, it.lng) },
                     color = routeColor.copy(alpha = 0.65f),
-                    width = routeWidth,
+                    width = dynamicRouteWidth,
                     jointType = JointType.ROUND,
                     startCap = RoundCap(),
                     endCap = RoundCap(),

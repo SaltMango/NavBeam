@@ -41,6 +41,9 @@ class DashFramePipelineTest {
         val stationary = RenderState(0, 0, 15, 0, routePointsSize = 1, panX = 0f, panY = 0f,
             renderer = RecordingDashRenderer(), vectorState = vector)
         assertEquals(stationary, stationary.copy(vectorState = vector.copy()))
+        assertNotEquals(stationary, stationary.copy(routeWidth = 14f))
+        assertNotEquals(stationary, stationary.copy(routeColor = 0x112233))
+        assertNotEquals(stationary, stationary.copy(vectorState = vector.copy(routeWidth = 14f)))
         assertNotEquals(stationary, stationary.copy(vectorState = vector.copy(revision = 1)))
         assertNotEquals(stationary, stationary.copy(vectorState = vector.copy(
             style = DashStylePreference.Auto.resolve(true),

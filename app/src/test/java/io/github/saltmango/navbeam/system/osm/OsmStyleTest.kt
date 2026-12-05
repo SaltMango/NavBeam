@@ -2,6 +2,7 @@ package io.github.saltmango.navbeam.system.osm
 
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapStyle
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -45,9 +46,24 @@ class OsmStyleTest {
             layerIds,
         )
 
-        val routeLine = root.getJSONArray("layers").getJSONObject(4).getJSONObject("paint")
-        assertEquals("#112233", routeLine.getString("line-color"))
-        assertEquals(40.0, routeLine.getDouble("line-width"), 0.001)
+        val routeCasingWidth = root.getJSONArray("layers").getJSONObject(3).getJSONObject("paint").getJSONArray("line-width")
+        val routeLinePaint = root.getJSONArray("layers").getJSONObject(4).getJSONObject("paint")
+        assertEquals("#112233", routeLinePaint.getString("line-color"))
+        val lineExpr = routeLinePaint.getJSONArray("line-width")
+        assertEquals("interpolate", lineExpr.getString(0))
+        assertEquals("linear", lineExpr.getJSONArray(1).getString(0))
+        assertEquals("zoom", lineExpr.getJSONArray(2).getString(0))
+        // Clamped max base width 40f at reference zoom 15; overview < nav < detail; casing > line at all stops
+        assertEquals(6.0, lineExpr.getDouble(3), 0.001)
+        assertEquals(11.0, lineExpr.getDouble(5), 0.001)
+        assertEquals(15.0, lineExpr.getDouble(7), 0.001)
+        assertEquals(40.0, lineExpr.getDouble(8), 0.001)
+        assertEquals(19.0, lineExpr.getDouble(9), 0.001)
+        for (valueIndex in listOf(4, 6, 8, 10)) {
+            assertTrue(routeCasingWidth.getDouble(valueIndex) > lineExpr.getDouble(valueIndex))
+        }
+        assertEquals(lineExpr.toString(), styles.routeLineWidthExpressionJson(60f))
+        assertEquals(routeCasingWidth.toString(), styles.routeCasingWidthExpressionJson(60f))
     }
 
     @Test
@@ -69,6 +85,11 @@ class OsmStyleTest {
         assertEquals(2, routeData.getJSONArray("coordinates").length())
         assertEquals("#7755ff", styles.routeLineColor(null))
         assertEquals(1f, styles.routeLineWidth(0f), 0.001f)
+        val parsedExpr = JSONArray(styles.routeLineWidthExpressionJson(8f))
+        assertEquals(2.0, parsedExpr.getDouble(4), 0.001)
+        assertEquals(4.4, parsedExpr.getDouble(6), 0.001)
+        assertEquals(8.0, parsedExpr.getDouble(8), 0.001)
+        assertEquals(14.8, parsedExpr.getDouble(10), 0.001)
         assertTrue(styles.routeGeoJson(emptyList()).contains("FeatureCollection"))
     }
 }

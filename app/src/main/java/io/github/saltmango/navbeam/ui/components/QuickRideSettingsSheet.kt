@@ -30,6 +30,7 @@ import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
+import kotlin.math.roundToInt
 
 private val RouteColorPresets = listOf(
     "Laser Purple" to "#BF00FF",
@@ -231,7 +232,7 @@ fun QuickRideSettingsSheet(
                     ) {
                         NavBeamEyebrow("Route Line Thickness")
                         Text(
-                            text = "${routeLineWidth.toInt()} dp",
+                            text = "${routeLineWidth.roundToInt()} dp",
                             color = colors.textHi,
                             fontSize = 13.sp,
                             fontFamily = GeistMonoFamily,

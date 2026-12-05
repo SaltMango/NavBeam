@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapFrame
+import io.github.saltmango.navbeam.core.map.RouteWidthScale
 
 /**
  * Draws the navigation frame for the dash display.
@@ -164,10 +165,14 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
         }
 
         if (f.route.size >= 2) {
-            val width = f.routeWidth ?: 8f
+            val mapZoom = (f.zoom - 1).coerceAtLeast(0).toFloat()
             routePaint.color = f.routeColor ?: routeBlue
-            routePaint.strokeWidth = width
-            routeCasing.strokeWidth = width + 6f
+            routePaint.strokeWidth = RouteWidthScale.scaledWidth(f.routeWidth, mapZoom)
+            routeCasing.strokeWidth = RouteWidthScale.scaledCasingWidth(
+                f.routeWidth,
+                mapZoom,
+                baseCasingDelta = 6f,
+            )
             routePath.reset()
             routePath.moveTo(sx(f.route[0].lng), sy(f.route[0].lat))
             for (i in 1 until f.route.size) routePath.lineTo(sx(f.route[i].lng), sy(f.route[i].lat))

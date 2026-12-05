@@ -68,6 +68,8 @@ data class RenderState(
     val riderLng: Double? = null,
     val destLat: Double? = null,
     val destLng: Double? = null,
+    val routeColor: Int = 0,
+    val routeWidth: Float = 8f,
     val renderer: DashMapRenderer,
     val vectorState: VectorRenderState? = null,
 )
@@ -477,14 +479,16 @@ class DashFramePipeline(
         frameRiderLng = if (loc != null) camPos.center.lng else bestLoc?.longitude?.takeIf { offline }
 
         val headingUp = cameraController.isHeadingUp() && loc != null
+        val routeColor = routeColorProvider()
+        val routeWidth = routeWidthProvider()
         val vector = if (offline) VectorRenderState(
             style = mapStyleProvider(),
             shape = profileProvider().display.shape,
             revision = system.dashRenderer.revision,
             headingUp = headingUp,
             route = r?.geometry.orEmpty(),
-            routeColor = routeColorProvider(),
-            routeWidth = routeWidthProvider(),
+            routeColor = routeColor,
+            routeWidth = routeWidth,
             gps = navState.gps.gpsStatus,
             eta = snap.etaMinutes,
             arrival = navState.progress.etaArrivalMs,
@@ -503,6 +507,8 @@ class DashFramePipeline(
             riderLng = frameRiderLng,
             destLat = dLat,
             destLng = dLng,
+            routeColor = routeColor,
+            routeWidth = routeWidth,
             renderer = system.dashRenderer,
             vectorState = vector,
         )
