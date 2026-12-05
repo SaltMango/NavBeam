@@ -10,6 +10,7 @@ app/release/
 *.aab
 *.aar
 *.jar
+!gradle/wrapper/gradle-wrapper.jar
 *.dm
 
 # --- IDE (IntelliJ/Android Studio) ---
