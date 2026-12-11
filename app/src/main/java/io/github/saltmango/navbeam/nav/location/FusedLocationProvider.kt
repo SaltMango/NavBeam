@@ -34,44 +34,29 @@ class FusedLocationProvider(context: Context) : LocationProvider {
 
     private val requests: Map<MotionProfile, LocationRequest> = mapOf(
         MotionProfile.HIGHWAY to buildRequest(
-            intervalMs      = 500L,
-            minIntervalMs   = 250L,
-            priority        = Priority.PRIORITY_HIGH_ACCURACY,
-            maxDelayMs      = 0L,
-            minDistanceM    = 0f,
-            waitForAccurate = true,
+            intervalMs    = 250L,
+            minIntervalMs = 200L,
+            priority      = Priority.PRIORITY_HIGH_ACCURACY,
         ),
         MotionProfile.CITY to buildRequest(
-            intervalMs      = 1_000L,
-            minIntervalMs   = 500L,
-            priority        = Priority.PRIORITY_HIGH_ACCURACY,
-            maxDelayMs      = 0L,
-            minDistanceM    = 0f,
-            waitForAccurate = true,
+            intervalMs    = 500L,
+            minIntervalMs = 200L,
+            priority      = Priority.PRIORITY_HIGH_ACCURACY,
         ),
         MotionProfile.SLOW to buildRequest(
-            intervalMs      = 1_000L,
-            minIntervalMs   = 500L,
-            priority        = Priority.PRIORITY_HIGH_ACCURACY,
-            maxDelayMs      = 0L,
-            minDistanceM    = 0f,
-            waitForAccurate = false,
+            intervalMs    = 500L,
+            minIntervalMs = 250L,
+            priority      = Priority.PRIORITY_HIGH_ACCURACY,
         ),
         MotionProfile.STOPPED to buildRequest(
-            intervalMs      = 2_000L,
-            minIntervalMs   = 1_000L,
-            priority        = Priority.PRIORITY_HIGH_ACCURACY,
-            maxDelayMs      = 500L,
-            minDistanceM    = 0f,
-            waitForAccurate = false,
+            intervalMs    = 1_000L,
+            minIntervalMs = 500L,
+            priority      = Priority.PRIORITY_HIGH_ACCURACY,
         ),
         MotionProfile.DISCONNECTED to buildRequest(
-            intervalMs      = Long.MAX_VALUE,
-            minIntervalMs   = Long.MAX_VALUE,
-            priority        = Priority.PRIORITY_PASSIVE,
-            maxDelayMs      = 0L,
-            minDistanceM    = 0f,
-            waitForAccurate = false,
+            intervalMs    = Long.MAX_VALUE,
+            minIntervalMs = Long.MAX_VALUE,
+            priority      = Priority.PRIORITY_PASSIVE,
         ),
     )
 
@@ -111,9 +96,16 @@ class FusedLocationProvider(context: Context) : LocationProvider {
     override fun setProfile(profile: MotionProfile) {
         if (profile == currentProfile) return
         val cb = activeCallback ?: return
+        val prev = currentProfile
         currentProfile = profile
-        client.removeLocationUpdates(cb)
-        if (profile != MotionProfile.DISCONNECTED) {
+        if (profile == MotionProfile.DISCONNECTED) {
+            client.removeLocationUpdates(cb)
+        } else {
+            // Re-registering with the same LocationCallback updates the request in-place
+            // without tearing down the active GNSS stream during speed transitions.
+            if (prev == MotionProfile.DISCONNECTED) {
+                client.removeLocationUpdates(cb)
+            }
             registerCallback(cb, profile)
         }
         AppLog.d(TAG) { "Profile -> $profile" }
@@ -133,13 +125,10 @@ class FusedLocationProvider(context: Context) : LocationProvider {
         intervalMs: Long,
         minIntervalMs: Long,
         priority: Int,
-        maxDelayMs: Long,
-        minDistanceM: Float,
-        waitForAccurate: Boolean,
     ): LocationRequest = LocationRequest.Builder(priority, intervalMs)
         .setMinUpdateIntervalMillis(minIntervalMs)
-        .setMaxUpdateDelayMillis(maxDelayMs)
-        .setMinUpdateDistanceMeters(minDistanceM)
-        .setWaitForAccurateLocation(waitForAccurate)
+        .setMaxUpdateDelayMillis(0L)
+        .setMinUpdateDistanceMeters(0f)
+        .setWaitForAccurateLocation(false)
         .build()
 }

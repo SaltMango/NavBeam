@@ -39,9 +39,9 @@ class DefaultCameraController(
 ) : CameraController {
 
     companion object {
-        private const val SMOOTH_TAU = 0.20
+        internal const val SMOOTH_TAU = 0.12
         private const val MANUAL_IDLE_MS = 8000L
-        private const val DISPLAY_LEAD_S = 0.4
+        internal const val DISPLAY_LEAD_S = 0.35
         private const val MAX_PREDICT_S = 3.0
         private const val BEARING_MIN_SPEED = 2.0f
     }
@@ -116,12 +116,25 @@ class DefaultCameraController(
             fixWallNanos = nowMonoNanos
         }
 
+        val acc = loc?.accuracy ?: 12f
+        val tau = when {
+            acc > 30f -> SMOOTH_TAU * 2.0
+            acc > 15f -> SMOOTH_TAU * 1.5
+            else      -> SMOOTH_TAU
+        }
+
         val rider: GeoPoint? = when {
             loc == null -> null
             fixSpeed > 0.5f -> {
-                val elapsed = (nowMonoNanos - loc.elapsedRealtimeNanos) / 1_000_000_000.0
-                val conf = ((50f - loc.accuracy) / 25f).toDouble().coerceIn(0.0, 1.0)
-                val dist = predictedDistance(fixSpeed, elapsed + DISPLAY_LEAD_S) * conf
+                val elapsed = if (loc.elapsedRealtimeNanos > 0L) {
+                    ((nowMonoNanos - loc.elapsedRealtimeNanos) / 1_000_000_000.0).coerceAtLeast(0.0)
+                } else {
+                    0.0
+                }
+                // Keep a 0.25 prediction floor under moderate accuracy degradation and add tau
+                // so the EMA filter's steady-state ramp lag does not cancel out display lead.
+                val conf = ((60f - loc.accuracy) / 30f).toDouble().coerceIn(0.25, 1.0)
+                val dist = predictedDistance(fixSpeed, elapsed + tau + DISPLAY_LEAD_S) * conf
                 heldRider = GeoPoint(fixLat, fixLng)
                 val proj = project(fixLat, fixLng, fixBearing.toDouble(), dist)
                 GeoPoint(proj.first, proj.second)
@@ -147,12 +160,6 @@ class DefaultCameraController(
         val targetLat = rider?.lat ?: camLat
         val targetLng = rider?.lng ?: camLng
 
-        val acc = loc?.accuracy ?: 12f
-        val tau = when {
-            acc > 25f -> SMOOTH_TAU * 2.0
-            acc > 12f -> SMOOTH_TAU * 1.5
-            else      -> SMOOTH_TAU
-        }
         val a = if (camInit) (1.0 - Math.exp(-dt / tau)) else 1.0
 
         if (haveTarget) {

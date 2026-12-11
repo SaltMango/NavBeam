@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.NavigationLocation
 import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
@@ -269,6 +270,7 @@ class DashFramePipelineTest {
         val profile = DashTestProfiles.testProfile()
         var submitDrawCalls = 0
         var submitFrameCalls = 0
+        val locationProfiles = mutableListOf<MotionProfile>()
         val recordingStreamer = object : FrameStreamer {
             private var running = false
             override suspend fun start(config: StreamerConfig) { running = true }
@@ -306,7 +308,7 @@ class DashFramePipelineTest {
             userWantsProjectionProvider = { true },
             onStartMediaForwarding = {},
             onStopMediaForwarding = {},
-            onLocationProfileChanged = {},
+            onLocationProfileChanged = { locationProfiles += it },
             onFollowModeChanged = {},
             onZoomChanged = {},
             onHeadingUpChanged = {},
@@ -318,6 +320,7 @@ class DashFramePipelineTest {
         pipeline.renderAndSubmitFrame()
         pipeline.renderAndSubmitFrame()
 
+        assertEquals(listOf(MotionProfile.HIGHWAY), locationProfiles)
         assertEquals(2, submitDrawCalls)
         assertEquals(0, submitFrameCalls)
         pipeline.stopStreamPipeline()

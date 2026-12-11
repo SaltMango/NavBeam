@@ -61,8 +61,9 @@ class AndroidLocationProvider(context: Context) : LocationProvider {
         if (profile == currentProfile) return
         val listener = activeListener ?: return
         currentProfile = profile
-        lm.removeUpdates(listener)
-        if (profile != MotionProfile.DISCONNECTED) {
+        if (profile == MotionProfile.DISCONNECTED) {
+            lm.removeUpdates(listener)
+        } else {
             registerListener(listener, profile)
         }
         AppLog.d(TAG) { "Profile -> $profile (platform fallback)" }
@@ -86,10 +87,10 @@ class AndroidLocationProvider(context: Context) : LocationProvider {
 
     /** Map [MotionProfile] -> (provider, minTimeMs, minDistM). */
     private fun profileParams(profile: MotionProfile): Triple<String, Long, Float> = when (profile) {
-        MotionProfile.HIGHWAY      -> Triple(LocationManager.GPS_PROVIDER,     500L,   0f)
-        MotionProfile.CITY         -> Triple(LocationManager.GPS_PROVIDER,     1_000L, 0f)
-        MotionProfile.SLOW         -> Triple(LocationManager.GPS_PROVIDER,     1_000L, 0f)
-        MotionProfile.STOPPED      -> Triple(LocationManager.GPS_PROVIDER,     2_000L, 0f)
+        MotionProfile.HIGHWAY      -> Triple(LocationManager.GPS_PROVIDER,     250L,   0f)
+        MotionProfile.CITY         -> Triple(LocationManager.GPS_PROVIDER,     500L,   0f)
+        MotionProfile.SLOW         -> Triple(LocationManager.GPS_PROVIDER,     500L,   0f)
+        MotionProfile.STOPPED      -> Triple(LocationManager.GPS_PROVIDER,     1_000L, 0f)
         MotionProfile.DISCONNECTED -> Triple(LocationManager.PASSIVE_PROVIDER, 0L,     0f)
     }
 }

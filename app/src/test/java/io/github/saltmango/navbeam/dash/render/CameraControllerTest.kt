@@ -85,9 +85,9 @@ class CameraControllerTest {
         fun oldUpdate(targetLat: Double, targetLng: Double, rawHeading: Float, speed: Float, dt: Double, acc: Float) {
             val heading = if (speed >= 2.0f) rawHeading else if (oldCamInit) oldCamHdg else 0f
             val tau = when {
-                acc > 25f -> 0.20 * 2.0
-                acc > 12f -> 0.20 * 1.5
-                else      -> 0.20
+                acc > 30f -> DefaultCameraController.SMOOTH_TAU * 2.0
+                acc > 15f -> DefaultCameraController.SMOOTH_TAU * 1.5
+                else      -> DefaultCameraController.SMOOTH_TAU
             }
             val a = if (oldCamInit) (1.0 - Math.exp(-dt / tau)) else 1.0
             if (!oldCamInit) {
@@ -120,8 +120,8 @@ class CameraControllerTest {
             val targetLat: Double
             val targetLng: Double
             if (speed > 0.5f) {
-                val conf = ((50f - acc) / 25f).toDouble().coerceIn(0.0, 1.0)
-                val dist = speed.toDouble() * 0.4 * conf
+                val conf = ((60f - acc) / 30f).toDouble().coerceIn(0.25, 1.0)
+                val dist = speed.toDouble() * (DefaultCameraController.SMOOTH_TAU + DefaultCameraController.DISPLAY_LEAD_S) * conf
                 val proj = testProject(rawLat, rawLng, heading.toDouble(), dist)
                 targetLat = proj.first
                 targetLng = proj.second
@@ -152,6 +152,48 @@ class CameraControllerTest {
 
             timeMs += dtMs
             timeSource.advance(dtMs)
+        }
+    }
+
+    @Test
+    fun highSpeedCamera_compensatesSmoothingLagWithoutTrailingRawGps() {
+        val timeSource = FakeTimeSource()
+        val controller = DefaultCameraController(timeSource)
+
+        val speedMps = 22.2f // ~80 km/h moving due North
+        var fixLat = 12.9716
+        val fixLng = 77.5946
+        var fixTimeMs = 1_000L
+        var fixMonoNanos = 1_000_000_000L
+
+        // Simulate 250 ms render ticks with 500 ms GPS fixes (moderate 20 m accuracy).
+        for (tick in 0 until 20) {
+            if (tick % 2 == 0 && tick > 0) {
+                // Vehicle advanced 22.2 * 0.5 = 11.1 m North since last fix.
+                fixLat = testProject(fixLat, fixLng, 0.0, speedMps * 0.5).first
+                fixTimeMs = timeSource.wallTimeMs()
+                fixMonoNanos = timeSource.monotonicNanos()
+            }
+            val elapsedSinceFixSec = (timeSource.monotonicNanos() - fixMonoNanos) / 1_000_000_000.0
+            val trueLat = testProject(fixLat, fixLng, 0.0, speedMps * elapsedSinceFixSec).first
+            val loc = NavigationLocation(
+                latitude = fixLat,
+                longitude = fixLng,
+                speedMps = speedMps,
+                bearing = 0f,
+                accuracy = 20f,
+                timeMs = fixTimeMs,
+                elapsedRealtimeNanos = fixMonoNanos,
+            )
+            val pos = controller.update(CameraTarget(loc, null, null))
+            if (tick >= 8) {
+                // Smoothed camera must never trail behind the true real-time bike position.
+                assertTrue(
+                    "Tick $tick trailed true position: camLat=${pos.center.lat} trueLat=$trueLat",
+                    pos.center.lat >= trueLat,
+                )
+            }
+            timeSource.advance(250L)
         }
     }
 }

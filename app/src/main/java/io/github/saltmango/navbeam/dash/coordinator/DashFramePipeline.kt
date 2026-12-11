@@ -141,6 +141,7 @@ class DashFramePipeline(
         private const val TAG = "DashFramePipeline"
         private val FORCE_REDRAW_MS = if (BuildConfig.DEBUG) 3_000L else 10_000L
         private const val PREVIEW_POOL_SIZE = 3
+        private const val GPS_WAKE_MIN_INTERVAL_MS = 100L
     }
 
     private data class TickResult(
@@ -168,6 +169,7 @@ class DashFramePipeline(
     @Volatile private var thermalThrottled = false
     private var stoppedTimeMs = 0L
     private var lastProfileTransitionTime = 0L
+    private var lastGpsWakeAtMs = 0L
 
     private val frameLock = Any()
     private var mapStreamRunning = false
@@ -289,14 +291,19 @@ class DashFramePipeline(
             updateMotionProfile(MotionProfile.STOPPED)
             return
         }
+        val now = timeSource.wallTimeMs()
         val (nextProfile, updatedStoppedSince) = MotionProfileEvaluator.stepHysteresis(
             current = current,
             speedMps = loc.speedMps,
             stoppedSinceMs = stoppedTimeMs,
-            nowMs = timeSource.wallTimeMs(),
+            nowMs = now,
         )
         stoppedTimeMs = updatedStoppedSince
         updateMotionProfile(nextProfile)
+        if (loc.speedMps >= 1.5f && frameStreamer.isRunning() && now - lastGpsWakeAtMs >= GPS_WAKE_MIN_INTERVAL_MS) {
+            lastGpsWakeAtMs = now
+            mapModeController.requestImmediateFrame()
+        }
     }
 
     fun updateMotionProfile(newProfile: MotionProfile) = applyMotionProfile(newProfile, force = false)
@@ -381,6 +388,7 @@ class DashFramePipeline(
         val initialProfile = _motionProfile.value.let {
             if (it == MotionProfile.DISCONNECTED) MotionProfile.HIGHWAY else it
         }
+        onLocationProfileChanged(MotionProfileEvaluator.resolveLocationProfile(initialProfile, thermalThrottled))
         val initialFrameDurationMs = MotionProfileEvaluator.resolveFrameDurationMs(
             profile = initialProfile,
             display = disp,
