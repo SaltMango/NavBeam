@@ -12,6 +12,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Two-tier (RAM LruCache + disk PNG) map tile cache separated from network tile fetching.
@@ -54,6 +55,8 @@ class TileCache internal constructor(
         private const val PINNED_DIR_NAME = "saved"
         private const val DEFAULT_MEMORY_CACHE_BYTES = 48 * 1024 * 1024
         private const val PRUNE_EVERY_WRITES = 64
+        private const val PINNED_SENTINEL = Long.MAX_VALUE
+        private const val MISSING_SENTINEL = -1L
         const val TILE_MAX_AGE_MS = 5 * 60 * 1000L
         const val EPHEMERAL_MAX_BYTES = 128L * 1024L * 1024L
         const val PINNED_MAX_BYTES = 512L * 1024L * 1024L
@@ -69,6 +72,8 @@ class TileCache internal constructor(
     private val pinnedDir = File(diskDir, PINNED_DIR_NAME)
     private val pruneLock = Any()
     private var writesSincePrune = 0
+    // Keyed by safeFileName(key): PINNED_SENTINEL = saved, MISSING_SENTINEL = absent, >=0 = lastModified ms.
+    private val diskMeta = ConcurrentHashMap<String, Long>()
 
     private val memory = object : LruCache<String, Bitmap>(maxMemoryBytes) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
@@ -88,26 +93,50 @@ class TileCache internal constructor(
 
     fun pinnedFile(key: String): File = File(pinnedDir, safeFileName(key))
 
-    fun isPinned(key: String): Boolean = pinnedFile(key).exists()
+    private fun resolveDiskState(key: String, fileName: String = safeFileName(key)): Long {
+        diskMeta[fileName]?.let { return it }
+        val state = when {
+            pinnedFile(key).exists() -> PINNED_SENTINEL
+            else -> {
+                val file = diskFile(key)
+                if (file.exists()) file.lastModified() else MISSING_SENTINEL
+            }
+        }
+        diskMeta[fileName] = state
+        return state
+    }
+
+    fun isPinned(key: String): Boolean = resolveDiskState(key) == PINNED_SENTINEL
 
     fun isStale(key: String): Boolean {
-        if (pinnedFile(key).exists()) return false
-        val file = diskFile(key)
-        return file.exists() && (timeSource.wallTimeMs() - file.lastModified() > TILE_MAX_AGE_MS)
+        val state = resolveDiskState(key)
+        if (state == PINNED_SENTINEL || state == MISSING_SENTINEL) return false
+        return timeSource.wallTimeMs() - state > TILE_MAX_AGE_MS
     }
 
     fun hasFreshDisk(key: String): Boolean {
-        if (pinnedFile(key).exists()) return true
-        val file = diskFile(key)
-        return file.exists() && (timeSource.wallTimeMs() - file.lastModified() <= TILE_MAX_AGE_MS)
+        val state = resolveDiskState(key)
+        if (state == PINNED_SENTINEL) return true
+        if (state == MISSING_SENTINEL) return false
+        return timeSource.wallTimeMs() - state <= TILE_MAX_AGE_MS
     }
 
-    fun existsOnDisk(key: String): Boolean = pinnedFile(key).exists() || diskFile(key).exists()
+    fun existsOnDisk(key: String): Boolean = resolveDiskState(key) != MISSING_SENTINEL
 
     fun loadDisk(key: String): Bitmap? {
         memory.get(key)?.let { return it }
-        val f = pinnedFile(key).takeIf { it.exists() } ?: diskFile(key).takeIf { it.exists() } ?: return null
-        return BitmapFactory.decodeFile(f.absolutePath)?.also { memory.put(key, it) }
+        val fileName = safeFileName(key)
+        val f = when (resolveDiskState(key, fileName)) {
+            PINNED_SENTINEL -> pinnedFile(key)
+            MISSING_SENTINEL -> return null
+            else -> diskFile(key)
+        }
+        if (!f.exists()) {
+            diskMeta[fileName] = MISSING_SENTINEL
+            return null
+        }
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+        return BitmapFactory.decodeFile(f.absolutePath, opts)?.also { memory.put(key, it) }
     }
 
     fun saveDiskAndMemory(key: String, bytes: ByteArray, bitmap: Bitmap, persistent: Boolean = false) {
@@ -116,7 +145,8 @@ class TileCache internal constructor(
     }
 
     internal fun saveDiskBytes(key: String, bytes: ByteArray, persistent: Boolean = false) {
-        val pin = persistent || pinnedFile(key).exists()
+        val fileName = safeFileName(key)
+        val pin = persistent || resolveDiskState(key, fileName) == PINNED_SENTINEL
         val target = if (pin) pinnedFile(key) else diskFile(key)
         val parent = target.parentFile ?: diskDir
         try {
@@ -136,6 +166,9 @@ class TileCache internal constructor(
             }
             if (pin) {
                 diskFile(key).delete()
+                diskMeta[fileName] = PINNED_SENTINEL
+            } else {
+                diskMeta[fileName] = target.lastModified()
             }
             val shouldPrune = synchronized(pruneLock) {
                 writesSincePrune++
@@ -155,9 +188,11 @@ class TileCache internal constructor(
     /** Promotes an existing disk tile into persistent corridor storage without re-downloading. */
     fun pinTile(key: String): Boolean {
         val pinned = pinnedFile(key)
+        val fileName = safeFileName(key)
         val now = timeSource.wallTimeMs()
         if (pinned.exists()) {
             pinned.setLastModified(now)
+            diskMeta[fileName] = PINNED_SENTINEL
             return true
         }
         val ephemeral = diskFile(key)
@@ -171,6 +206,7 @@ class TileCache internal constructor(
                 StandardCopyOption.REPLACE_EXISTING,
             )
             pinned.setLastModified(now)
+            diskMeta[fileName] = PINNED_SENTINEL
             true
         } catch (e: IOException) {
             AppLog.w("TileCache", "Tile could not be pinned for offline use: ${e.javaClass.simpleName}")
@@ -214,6 +250,14 @@ class TileCache internal constructor(
             val len = file.length()
             if (file.delete()) {
                 total -= len
+                if (dir == pinnedDir) {
+                    diskMeta.remove(file.name, PINNED_SENTINEL)
+                } else {
+                    val existing = diskMeta[file.name]
+                    if (existing != null && existing != PINNED_SENTINEL) {
+                        diskMeta.remove(file.name, existing)
+                    }
+                }
             }
         }
     }

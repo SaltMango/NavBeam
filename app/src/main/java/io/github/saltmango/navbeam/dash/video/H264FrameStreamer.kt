@@ -198,9 +198,11 @@ class H264FrameStreamer(
                 forceSpsBaseline = cfg.forceSpsBaseline,
                 dropSeiAndAud = cfg.dropSeiAndAud,
                 h264LevelIdc = NalProcessor.levelIdcFromString(cfg.h264Level),
-            ) { nal, _ ->
-                packetizer.packetize(nal, endOfAU = true, wallClockMs = currentPacketPtsMs)
-            }
+                onNalSlice = { buf, off, len, _ ->
+                    packetizer.packetize(buf, off, len, endOfAU = true, wallClockMs = currentPacketPtsMs)
+                },
+                onNal = { _, _ -> },
+            )
 
             val emitFrame: (ByteArray, Boolean, Long) -> Unit = { annexB, isKey, ptsMs ->
                 if (gen == encoderGeneration) {

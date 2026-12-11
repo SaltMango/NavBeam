@@ -8,6 +8,9 @@ import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -52,6 +55,13 @@ internal class TileProvider(
     }
 
     private val inflight = ConcurrentHashMap.newKeySet<String>()
+    private val visibleInflight = MutableStateFlow(0)
+
+    private suspend fun awaitVisibleTiles() {
+        if (visibleInflight.value > 0) {
+            visibleInflight.first { it == 0 }
+        }
+    }
 
     /** Called from the render dispatcher so disk fallback stays off the UI thread. */
     fun get(z: Int, x: Int, y: Int): Bitmap? {
@@ -64,12 +74,16 @@ internal class TileProvider(
         if (memBmp != null && !source.isStale(cache, key)) return memBmp
 
         if (inflight.add(key)) {
+            visibleInflight.update { it + 1 }
             scope.launch(dispatchers.io) {
                 source.loadVisible(cache, z, xw, y, key)?.let {
                     cache.putMemory(key, it)
                     onTileLoaded()
                 }
-            }.invokeOnCompletion { inflight.remove(key) }
+            }.invokeOnCompletion {
+                inflight.remove(key)
+                visibleInflight.update { (it - 1).coerceAtLeast(0) }
+            }
         }
         return memBmp ?: cache.loadDisk(key)
     }
@@ -154,6 +168,7 @@ internal class TileProvider(
                 for (tile in toFetch) {
                     val (z, x, y) = tile
                     val key = buildTileKey(source.keyPrefix, z, x, y)
+                    awaitVisibleTiles()
                     ensureActive()
                     source.load(cache, z, x, y, key, persistent = persistent)
                     ensureActive()
@@ -216,6 +231,7 @@ internal class TileProvider(
             val key = buildTileKey(source.keyPrefix, z, x, y)
             if (!cache.existsOnDisk(key)) {
                 val xw = ((x % (1 shl z)) + (1 shl z)) % (1 shl z)
+                awaitVisibleTiles()
                 currentCoroutineContext().ensureActive()
                 source.load(cache, z, xw, y, key)
                 n++

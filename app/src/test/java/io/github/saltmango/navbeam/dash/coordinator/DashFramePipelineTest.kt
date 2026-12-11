@@ -327,6 +327,105 @@ class DashFramePipelineTest {
         registry.release()
     }
 
+    @Test
+    fun renderAndSubmitFrame_callsPrepareFrameBeforeLockingHardwareCanvas() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs() = 1_000L
+            override fun monotonicNanos() = 1_000_000_000L
+        }
+        val events = mutableListOf<String>()
+        val probeRenderer = object : io.github.saltmango.navbeam.core.map.DashMapRenderer {
+            override val prefetchProgress = kotlinx.coroutines.flow.MutableStateFlow(PrefetchProgress())
+            override fun prefetch(lat: Double, lng: Double, fromLat: Double?, fromLng: Double?) = Unit
+            override fun prefetchZoom(lat: Double, lng: Double, zoom: Int) = Unit
+            override fun prefetchRoute(route: List<GeoPoint>) = Unit
+            override fun prepareFrame(frame: io.github.saltmango.navbeam.core.map.DashMapFrame) {
+                events += "prepareFrame"
+            }
+            override fun draw(canvas: android.graphics.Canvas, frame: io.github.saltmango.navbeam.core.map.DashMapFrame) {
+                events += "draw"
+            }
+            override fun release() = Unit
+        }
+        val delegateRegistry = testMapRegistry(MapProviderMode.OSM)
+        val baseOsm = delegateRegistry.activeSystem.value
+        val mapSystem = object : io.github.saltmango.navbeam.core.map.MapSystem {
+            override val mode = MapProviderMode.OSM
+            override val capabilities = baseOsm.capabilities
+            override val search = baseOsm.search
+            override val router = baseOsm.router
+            override val dashRenderer = probeRenderer
+            override val inAppMap = baseOsm.inAppMap
+            override fun release() = Unit
+        }
+        val systemFlow = kotlinx.coroutines.flow.MutableStateFlow<io.github.saltmango.navbeam.core.map.MapSystem>(mapSystem)
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val dummyCanvas = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, android.graphics.Canvas::class.java) as android.graphics.Canvas
+        val streamer = object : FrameStreamer {
+            private var running = false
+            override suspend fun start(config: StreamerConfig) { running = true }
+            override suspend fun submitFrame(bitmap: Bitmap) = Unit
+            override suspend fun submitDraw(drawBlock: (android.graphics.Canvas) -> Unit) {
+                events += "lockCanvas"
+                drawBlock(dummyCanvas)
+                events += "unlockCanvas"
+            }
+            override fun setFrameDuration(durationMs: Long) = Unit
+            override fun stop() { running = false }
+            override fun updateBitrate(bitrate: Int) = Unit
+            override fun setFailureListener(listener: StreamFailureListener) = Unit
+            override fun getMetrics() = StreamerMetrics(0, 0, 0, 0, 0, 0, "Hardware")
+            override fun isRunning() = running
+        }
+        val profile = DashTestProfiles.testProfile()
+        val pipeline = DashFramePipeline(
+            session = DashSession(backgroundScope, { profile }, dispatchers, clock),
+            activeMapSystem = systemFlow,
+            cameraController = DefaultCameraController(clock),
+            frameStreamer = streamer,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            timeSource = clock,
+            profileProvider = { profile },
+            streamQualityProvider = { "Max" },
+            navModeProvider = { "Map" },
+            routeColorProvider = { 0 },
+            routeWidthProvider = { 8f },
+            customFpsProvider = { 4 },
+            customBitrateProvider = { 200 },
+            navigationStateProvider = { NavigationState() },
+            navigationRouteProvider = { null },
+            navSnapshotProvider = { NavCoordinatorSnapshot() },
+            locationProvider = { null },
+            lastKnownLocationProvider = { null },
+            incomingCallCallerProvider = { null },
+            userWantsProjectionProvider = { true },
+            onStartMediaForwarding = {},
+            onStopMediaForwarding = {},
+            onLocationProfileChanged = {},
+            onFollowModeChanged = {},
+            onZoomChanged = {},
+            onHeadingUpChanged = {},
+            onReconnectCounted = {},
+            onFatalStreamFailure = {},
+        )
+
+        pipeline.startStreamPipeline(initialBitrate = 450_000, forceSoftware = false)
+        pipeline.renderAndSubmitFrame()
+
+        assertEquals(listOf("prepareFrame", "lockCanvas", "draw", "unlockCanvas"), events)
+        pipeline.stopStreamPipeline()
+        delegateRegistry.release()
+    }
+
     private object NoFrames : FrameStreamer {
         override suspend fun start(config: StreamerConfig) = error("Streaming should not start")
         override suspend fun submitFrame(bitmap: Bitmap) = error("No frames should be submitted")

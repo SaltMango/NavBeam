@@ -221,4 +221,40 @@ class NavigationEngineTest {
         val arriveRes2 = engine.onLocation(NavigationLocation(0.0, 0.0001, 2f, 90f, 5f, timeSource.timeMs, 2L))
         assertTrue(arriveRes2.event is NavigationEvent.Arrived)
     }
+
+    @Test
+    fun longRouteBinarySearchAndManeuverSelection_tracksExactWindowAndNextTwoTurns() {
+        val timeSource = FakeTimeSource()
+        val engine = DefaultNavigationEngine(timeSource)
+
+        val count = 500
+        val geom = List(count + 1) { i -> GeoPoint(0.0, i * 0.0001) }
+        val cumulative = DoubleArray(count + 1)
+        for (i in 1..count) {
+            cumulative[i] = cumulative[i - 1] + GeoPoint.distMeters(geom[i - 1], geom[i])
+        }
+        val totalM = cumulative.last()
+        val mDepart = Maneuver(ManeuverType.DEPART, "Start", geom[0], 0.0)
+        val m1 = Maneuver(ManeuverType.TURN_LEFT, "Left at 100", geom[100], cumulative[100])
+        val m2 = Maneuver(ManeuverType.TURN_RIGHT, "Right at 250", geom[250], cumulative[250])
+        val m3 = Maneuver(ManeuverType.ARRIVE, "Arrive", geom[count], totalM)
+
+        val route = CompiledRoute(
+            geometry = geom,
+            maneuvers = listOf(mDepart, m1, m2, m3),
+            totalMeters = totalM,
+            totalSeconds = 300.0,
+            cumulative = cumulative,
+        )
+        engine.setDestination(Destination("End", geom.last().lat, geom.last().lng))
+        engine.setRoute(route)
+
+        // Jump ahead to segment 200 (past m1, approaching m2 then m3).
+        val res = engine.onLocation(
+            NavigationLocation(0.0, 200 * 0.0001, 15f, 90f, 5f, timeSource.timeMs, 1L),
+        )
+        assertEquals(totalM - cumulative[200], res.state.progress.remainingDistance ?: 0.0, 2.0)
+        assertEquals(m2, res.state.maneuver.nextManeuver)
+        assertEquals(m3, res.state.maneuver.secondaryManeuver)
+    }
 }

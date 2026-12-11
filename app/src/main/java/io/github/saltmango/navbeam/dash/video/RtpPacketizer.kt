@@ -35,21 +35,30 @@ class RtpPacketizer(
      * @param wallClockMs monotonic wall clock in milliseconds
      */
     fun packetize(nal: ByteArray, endOfAU: Boolean, wallClockMs: Long) {
+        packetize(nal, 0, nal.size, endOfAU, wallClockMs)
+    }
+
+    /**
+     * Packetize a NAL slice `[offset, offset + length)` directly without copying into a separate array.
+     */
+    fun packetize(nal: ByteArray, offset: Int, length: Int, endOfAU: Boolean, wallClockMs: Long) {
+        if (length <= 0) return
         val ts = (tsBase + wallClockMs * 90L) and 0xFFFFFFFFL
-        if (nal.size <= maxPayload) {
-            emit(nal, offset = 0, length = nal.size, marker = endOfAU, ts = ts)
+        if (length <= maxPayload) {
+            emit(nal, offset = offset, length = length, marker = endOfAU, ts = ts)
         } else {
-            fuA(nal, endOfAU, ts)
+            fuA(nal, offset, length, endOfAU, ts)
         }
     }
 
-    private fun fuA(nal: ByteArray, endOfAU: Boolean, ts: Long) {
-        val nalType = nal[0].toInt() and 0x1F
-        val fuInd   = ((nal[0].toInt() and 0xE0) or 28).toByte()
-        var offset  = 1
+    private fun fuA(nal: ByteArray, nalOffset: Int, nalLength: Int, endOfAU: Boolean, ts: Long) {
+        val headerByte = nal[nalOffset].toInt()
+        val nalType = headerByte and 0x1F
+        val fuInd   = ((headerByte and 0xE0) or 28).toByte()
+        var pos     = 1
         var isFirst = true
-        while (offset < nal.size) {
-            val remaining = nal.size - offset
+        while (pos < nalLength) {
+            val remaining = nalLength - pos
             val chunkLen  = minOf(maxPayload - 2, remaining)
             val isLast    = chunkLen >= remaining
 
@@ -58,7 +67,12 @@ class RtpPacketizer(
 
             sendBuffer[12] = fuInd
             sendBuffer[13] = fuHeader
-            nal.copyInto(sendBuffer, destinationOffset = 14, startIndex = offset, endIndex = offset + chunkLen)
+            nal.copyInto(
+                destination = sendBuffer,
+                destinationOffset = 14,
+                startIndex = nalOffset + pos,
+                endIndex = nalOffset + pos + chunkLen,
+            )
 
             emitFromBuffer(
                 payloadOffset = 12,
@@ -66,7 +80,7 @@ class RtpPacketizer(
                 marker        = isLast && endOfAU,
                 ts            = ts,
             )
-            offset += chunkLen
+            pos += chunkLen
             isFirst = false
         }
     }

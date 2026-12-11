@@ -101,8 +101,19 @@ internal class NativeMapSession(
         try {
             ensureNativeLoaded()
             if (peer == 0L) peer = open(width, height)
-            val json = if (next.content != loaded) styles.build(next.content) else null
-            render(peer, json, doubleArrayOf(next.lat, next.lng, max(0, next.zoom - 1).toDouble(),
+            val prevLoaded = loaded
+            val fullStyleNeeded = prevLoaded == null ||
+                prevLoaded.style != next.content.style ||
+                prevLoaded.archives != next.content.archives ||
+                prevLoaded.color != next.content.color ||
+                prevLoaded.width != next.content.width
+            val json = if (fullStyleNeeded) styles.build(next.content) else null
+            val routeJson = if (!fullStyleNeeded && prevLoaded.route != next.content.route) {
+                styles.routeGeoJson(next.content.route)
+            } else {
+                null
+            }
+            render(peer, json, routeJson, doubleArrayOf(next.lat, next.lng, max(0, next.zoom - 1).toDouble(),
                 next.bearing.toDouble(), next.pitch.toDouble(), next.panX.toDouble(), next.panY.toDouble()))
         } catch (error: RuntimeException) {
             AppLog.e("MapLibreDash", "Could not start offline frame", error)
@@ -207,7 +218,7 @@ internal class NativeMapSession(
     }
 
     private external fun open(width: Int, height: Int): Long
-    private external fun render(peer: Long, style: String?, camera: DoubleArray)
+    private external fun render(peer: Long, style: String?, routeGeoJson: String?, camera: DoubleArray)
     private external fun readPixels(peer: Long, bitmap: Bitmap)
     private external fun project(peer: Long, lat: Double, lng: Double, xy: FloatArray)
     private external fun closeNative(peer: Long)

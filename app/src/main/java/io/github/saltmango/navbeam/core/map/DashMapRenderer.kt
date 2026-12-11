@@ -17,6 +17,8 @@ interface DashMapRenderer {
     fun prefetchRoute(route: List<GeoPoint>, persistent: Boolean) {
         prefetchRoute(route)
     }
+    /** Allows async renderers to settle before locking the hardware Surface canvas. */
+    fun prepareFrame(frame: DashMapFrame) = Unit
     fun draw(canvas: Canvas, frame: DashMapFrame)
     /** Advances when asynchronous provider work makes another frame ready. */
     val revision: Long get() = 0

@@ -57,7 +57,13 @@ internal class OsmStyles(private val template: (DashMapStyle) -> String) {
                 layers.put(layer)
             } else {
                 content.archives.indices.forEach { i ->
-                    layers.put(JSONObject(layer.toString()).put("id", "${layer.getString("id")}-$i").put("source", "zone$i"))
+                    val copy = JSONObject()
+                    val keys = layer.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        copy.put(k, layer.get(k))
+                    }
+                    layers.put(copy.put("id", "${layer.getString("id")}-$i").put("source", "zone$i"))
                 }
             }
         }

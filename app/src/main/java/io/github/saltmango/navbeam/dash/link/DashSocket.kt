@@ -69,8 +69,10 @@ class DashSocket(
 
     private val seq = AtomicInteger(0)
 
-    // Reused on every RTP packet and control RX read to keep hot paths allocation-free.
+    // Reused on every RTP packet, control TX send, and control RX read to keep hot paths allocation-free.
     private val rtpSendPacket = DatagramPacket(ByteArray(0), 0, dashAddr, rtpPort)
+    private val txSendPacket = DatagramPacket(ByteArray(0), 0, broadcastAddr, ctrlPort)
+    private val txLock = Any()
     private val rxBuf = DatagramPacket(ByteArray(BUF), BUF)
 
     init {
@@ -99,6 +101,7 @@ class DashSocket(
             rtp = DatagramSocket().also {
                 runCatching { it.sendBufferSize = 256 * 1024 }
                 network?.bindSocket(it)
+                runCatching { it.connect(dashAddr, rtpPort) }
             }
             AppLog.i(TAG) {
                 "Sockets open — TX :$ctrlPort->$broadcastIp:$ctrlPort (broadcast), RX :$rxPort, RTP->$dashIp:$rtpPort"
@@ -119,7 +122,10 @@ class DashSocket(
         val pkt = DashPacket.patchSeq(data, seq.getAndIncrement(), protocolConfig)
         AppLog.i(TAG) { "TX ->$broadcastIp:$ctrlPort  ${pkt.size}B  ${pkt.hex()}" }
         try {
-            txSocket.send(DatagramPacket(pkt, pkt.size, broadcastAddr, ctrlPort))
+            synchronized(txLock) {
+                txSendPacket.setData(pkt, 0, pkt.size)
+                txSocket.send(txSendPacket)
+            }
         } catch (e: Exception) {
             AppLog.w(TAG, "TX send failed (link down?): ${e.message}")
         }

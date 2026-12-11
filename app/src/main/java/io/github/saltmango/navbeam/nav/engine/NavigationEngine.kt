@@ -416,17 +416,31 @@ class DefaultNavigationEngine(
         val cum = r.cumulative
 
         fun search(lo: Double, hi: Double): Match {
+            val segCount = geom.size - 1
+            if (segCount <= 0) return Match(progressM, Double.MAX_VALUE, 0f, pos)
+            var low = 0
+            var high = segCount - 1
+            var startIdx = segCount
+            while (low <= high) {
+                val mid = (low + high) ushr 1
+                if (cum[mid + 1] >= lo) {
+                    startIdx = mid
+                    high = mid - 1
+                } else {
+                    low = mid + 1
+                }
+            }
             var bestDist = Double.MAX_VALUE
             var bestCum = progressM
             var bestBearing = 0f
             var bestProj = pos
-            for (i in 0 until geom.size - 1) {
-                if (cum[i + 1] < lo || cum[i] > hi) continue
+            for (i in startIdx until segCount) {
+                if (cum[i] > hi) break
                 val (proj, t) = GeoPoint.projectOnSegment(pos, geom[i], geom[i + 1])
                 val d = GeoPoint.distMeters(pos, proj)
                 if (d < bestDist) {
                     bestDist = d
-                    bestCum = cum[i] + GeoPoint.distMeters(geom[i], geom[i + 1]) * t
+                    bestCum = cum[i] + (cum[i + 1] - cum[i]) * t
                     bestBearing = GeoPoint.bearing(geom[i], geom[i + 1]).toFloat()
                     bestProj = proj
                 }
@@ -442,11 +456,19 @@ class DefaultNavigationEngine(
         progressM = maxOf(progressM - 25.0, m.cum)
 
         val remaining = (r.totalMeters - progressM).coerceAtLeast(0.0)
-        val upcoming = r.maneuvers.filter {
-            it.cumulativeMeters > progressM + 1.0 && it.type != ManeuverType.DEPART
+        var nextMan: Maneuver? = null
+        var secondaryMan: Maneuver? = null
+        val threshold = progressM + 1.0
+        for (maneuver in r.maneuvers) {
+            if (maneuver.cumulativeMeters > threshold && maneuver.type != ManeuverType.DEPART) {
+                if (nextMan == null) {
+                    nextMan = maneuver
+                } else {
+                    secondaryMan = maneuver
+                    break
+                }
+            }
         }
-        val nextMan = upcoming.firstOrNull()
-        val secondaryMan = upcoming.drop(1).firstOrNull()
         val nextTurn = nextMan?.let { (it.cumulativeMeters - progressM).coerceAtLeast(0.0) } ?: remaining
         return EngineNavState(remaining, nextTurn, m.bearing, m.dist > 70.0, m.proj, m.dist, nextMan, secondaryMan)
     }

@@ -7,6 +7,8 @@
 #include <mbgl/map/map_observer.hpp>
 #include <mbgl/map/map_options.hpp>
 #include <mbgl/storage/resource_options.hpp>
+#include <mbgl/style/conversion/geojson.hpp>
+#include <mbgl/style/sources/geojson_source.hpp>
 #include <mbgl/style/style.hpp>
 #include <mbgl/util/run_loop.hpp>
 
@@ -99,7 +101,7 @@ struct Session {
         callback.closing.store(true, std::memory_order_release);
     }
 
-    void render(JNIEnv* env, jstring json, const jdouble* c) {
+    void render(JNIEnv* env, jstring json, jstring routeJson, const jdouble* c) {
         if (json) {
             const char* text = env->GetStringUTFChars(json, nullptr);
             if (!text) {
@@ -108,6 +110,19 @@ struct Session {
             std::string style(text);
             env->ReleaseStringUTFChars(json, text);
             map.getStyle().loadJSON(style);
+        } else if (routeJson) {
+            const char* text = env->GetStringUTFChars(routeJson, nullptr);
+            if (!text) {
+                throw std::runtime_error("Out of memory reading route GeoJSON");
+            }
+            std::string geojson(text);
+            env->ReleaseStringUTFChars(routeJson, text);
+            if (auto* src = map.getStyle().getSource("route"); src && src->is<style::GeoJSONSource>()) {
+                style::conversion::Error error;
+                if (auto parsed = style::conversion::parseGeoJSON(geojson, error)) {
+                    src->as<style::GeoJSONSource>()->setGeoJSON(*parsed);
+                }
+            }
         }
         CameraOptions camera;
         camera.withCenter(LatLng(c[0], c[1])).withZoom(c[2]).withBearing(c[3]).withPitch(c[4]);
@@ -147,7 +162,7 @@ extern "C" JNIEXPORT jlong JNICALL ENTRY(open)(JNIEnv* env, jobject owner, jint 
     } catch (const std::exception& e) { fail(env, e); return 0; }
 }
 
-extern "C" JNIEXPORT void JNICALL ENTRY(render)(JNIEnv* env, jobject, jlong ptr, jstring style, jdoubleArray params) {
+extern "C" JNIEXPORT void JNICALL ENTRY(render)(JNIEnv* env, jobject, jlong ptr, jstring style, jstring routeGeoJson, jdoubleArray params) {
     if (ptr == 0 || !params) {
         throwJava(env, "java/lang/IllegalArgumentException", "Invalid dash render arguments");
         return;
@@ -159,7 +174,7 @@ extern "C" JNIEXPORT void JNICALL ENTRY(render)(JNIEnv* env, jobject, jlong ptr,
     try {
         jdouble camera[7];
         env->GetDoubleArrayRegion(params, 0, 7, camera);
-        if (!env->ExceptionCheck()) reinterpret_cast<Session*>(ptr)->render(env, style, camera);
+        if (!env->ExceptionCheck()) reinterpret_cast<Session*>(ptr)->render(env, style, routeGeoJson, camera);
     } catch (const std::exception& e) { fail(env, e); }
 }
 
@@ -182,9 +197,14 @@ extern "C" JNIEXPORT void JNICALL ENTRY(readPixels)(JNIEnv* env, jobject, jlong 
         throwJava(env, "java/lang/IllegalStateException", "Invalid dash pixel buffer");
         return;
     }
-    for (size_t y = 0; y < info.height; ++y) {
-        std::memcpy(static_cast<uint8_t*>(dst) + y * info.stride,
-                    image.data.get() + y * info.width * 4, info.width * 4);
+    const size_t rowBytes = static_cast<size_t>(info.width) * 4;
+    if (info.stride == rowBytes) {
+        std::memcpy(dst, image.data.get(), static_cast<size_t>(info.height) * rowBytes);
+    } else {
+        for (size_t y = 0; y < info.height; ++y) {
+            std::memcpy(static_cast<uint8_t*>(dst) + y * info.stride,
+                        image.data.get() + y * rowBytes, rowBytes);
+        }
     }
     AndroidBitmap_unlockPixels(env, bitmap);
     image = {};

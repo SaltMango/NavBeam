@@ -81,13 +81,14 @@ internal class GoogleTileSource(context: Context, private val timeSource: TimeSo
                     AppLog.w(TAG, "Tile $key oversized (${conn.contentLengthLong}B) — skipping")
                     return null
                 }
-                val bytes = conn.inputStream.use { readBoundedTileBytes(it) }
+                val bytes = conn.inputStream.use { readBoundedTileBytes(it, conn.contentLengthLong) }
                 if (bytes == null) {
                     AppLog.w(TAG, "Tile $key exceeded ${MAX_TILE_BYTES}B limit — skipping")
                     return null
                 }
                 // Only cache a tile that actually decodes so truncated/error payloads never poison offline storage.
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val decodeOpts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
                 if (bmp == null) {
                     AppLog.w(TAG, "Tile $key decoded null (${bytes.size}B) — not caching")
                     return null
@@ -103,8 +104,9 @@ internal class GoogleTileSource(context: Context, private val timeSource: TimeSo
         }
     }
 
-    private fun readBoundedTileBytes(stream: InputStream): ByteArray? {
-        val out = ByteArrayOutputStream()
+    private fun readBoundedTileBytes(stream: InputStream, expectedBytes: Long): ByteArray? {
+        val initialSize = if (expectedBytes > 0L) expectedBytes.coerceIn(4096L, 65_536L).toInt() else 16_384
+        val out = ByteArrayOutputStream(initialSize)
         val buf = ByteArray(8192)
         var total = 0
         while (true) {

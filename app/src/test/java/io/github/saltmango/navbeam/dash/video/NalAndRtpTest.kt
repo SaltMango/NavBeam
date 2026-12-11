@@ -68,4 +68,49 @@ class NalAndRtpTest {
         assertEquals(0x80 or 102, packets[2][1].toInt() and 0xFF)
         assertTrue(packets.all { it.size <= 312 })
     }
+
+    @Test
+    fun nalProcessor_zeroCopySliceMatchesByteArrayPacketizationWithThreeByteStartCodes() {
+        val payloadA = ByteArray(600) { idx -> (idx and 0xFF).toByte() }.apply { this[0] = 0x41 }
+        val annexB = byteArrayOf(0, 0, 1, 0x06, 0x01, 0, 0, 1) + payloadA
+
+        val directPackets = mutableListOf<ByteArray>()
+        val slicePackets = mutableListOf<ByteArray>()
+        val directRtp = RtpPacketizer(maxPayload = 260, payloadType = 96) { buf, len ->
+            directPackets += buf.copyOf(len)
+        }
+        val sliceRtp = RtpPacketizer(maxPayload = 260, payloadType = 96) { buf, len ->
+            slicePackets += buf.copyOf(len)
+        }
+
+        NalProcessor(
+            prependSpsPpsToIdr = false,
+            forceSpsBaseline = false,
+            dropSeiAndAud = true,
+            h264LevelIdc = 41,
+            onNal = { nal, _ -> directRtp.packetize(nal, endOfAU = true, wallClockMs = 250L) },
+        ).process(annexB)
+
+        NalProcessor(
+            prependSpsPpsToIdr = false,
+            forceSpsBaseline = false,
+            dropSeiAndAud = true,
+            h264LevelIdc = 41,
+            onNalSlice = { buf, off, len, _ ->
+                sliceRtp.packetize(buf, off, len, endOfAU = true, wallClockMs = 250L)
+            },
+            onNal = { _, _ -> },
+        ).process(annexB)
+
+        assertEquals(directPackets.size, slicePackets.size)
+        assertEquals(3, slicePackets.size)
+        for (i in directPackets.indices) {
+            // Skip RTP header seq/ssrc/ts (bytes 0..11) and verify marker + FU-A payload bytes match.
+            assertEquals(directPackets[i][1], slicePackets[i][1])
+            assertTrue(
+                directPackets[i].copyOfRange(12, directPackets[i].size)
+                    .contentEquals(slicePackets[i].copyOfRange(12, slicePackets[i].size)),
+            )
+        }
+    }
 }

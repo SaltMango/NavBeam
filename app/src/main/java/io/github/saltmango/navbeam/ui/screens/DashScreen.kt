@@ -34,6 +34,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -56,7 +57,7 @@ fun DashScreen(
     onStopNavigation: (() -> Unit)? = null,
 ) {
     val ui by vm.ui.collectAsState()
-    val previewFrame by vm.previewFrame.collectAsState()
+    val previewFrame by vm.previewFrame.collectAsStateWithLifecycle()
     val activeProfile by appViewModel.activeProfile.collectAsState()
     val menuUi by menuViewModel.uiState.collectAsState()
     val mapSystem by routeViewModel.activeMapSystem.collectAsState()
@@ -380,8 +381,10 @@ fun DashScreen(
                                     }
                                 }
                             } else if (streaming && previewFrame != null) {
+                                val previewBitmap = previewFrame!!
+                                val imageBitmap = remember(previewBitmap) { previewBitmap.asImageBitmap() }
                                 Image(
-                                    bitmap = previewFrame!!.asImageBitmap(),
+                                    bitmap = imageBitmap,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),

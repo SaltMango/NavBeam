@@ -6,9 +6,11 @@ import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.system.google_shared.GoogleTileSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -202,5 +204,49 @@ class TileProviderTest {
         advanceUntilIdle()
         assertEquals(2, visibleLoads)
         assertEquals(1, tileLoadedCalls)
+    }
+
+    @Test
+    fun prefetchRoute_yieldsUntilInflightVisibleTileFinishes() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val cache = TileCache(timeSource = FakeTimeSource(), diskDir = tempFolder.newFolder("tiles"))
+        val visibleGate = CompletableDeferred<Unit>()
+        var prefetchLoads = 0
+        val source = object : TileSource {
+            override val keyPrefix = GoogleTileSource.KEY_PREFIX
+            override fun isStale(cache: TileCache, key: String) = false
+            override fun isRouteTileReady(cache: TileCache, key: String, persistent: Boolean) = false
+            override fun canPrefetchRoute() = true
+            override suspend fun load(
+                cache: TileCache,
+                z: Int,
+                x: Int,
+                y: Int,
+                key: String,
+                persistent: Boolean,
+            ): Bitmap? {
+                prefetchLoads++
+                return null
+            }
+
+            override suspend fun loadVisible(cache: TileCache, z: Int, x: Int, y: Int, key: String): Bitmap? {
+                visibleGate.await()
+                return null
+            }
+        }
+        val provider = TileProvider(this, dispatchers, cache, source) {}
+        val route = listOf(GeoPoint(12.9716, 77.5946), GeoPoint(12.9720, 77.5950))
+
+        provider.get(15, 23456, 15123)
+        runCurrent()
+
+        provider.prefetchRoute(route, persistent = false)
+        runCurrent()
+        assertEquals(0, prefetchLoads)
+
+        visibleGate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(prefetchLoads > 0)
     }
 }

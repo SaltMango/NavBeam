@@ -106,4 +106,21 @@ class TileCacheTest {
         assertTrue(cache.existsOnDisk("15/1/3"))
         assertTrue(cache.existsOnDisk("15/1/4"))
     }
+
+    @Test
+    fun isStale_servesFromInMemoryMetadataWithoutRestattingDisk() {
+        val time = FakeTimeSource()
+        val cache = TileCache(timeSource = time, diskDir = tempFolder.newFolder("tiles"))
+        val key = "15/55/66"
+        cache.saveDiskBytes(key, byteArrayOf(1, 2, 3), persistent = false)
+
+        // Delete the underlying file directly to verify isStale/hasFreshDisk use in-memory metadata.
+        assertTrue(cache.diskFile(key).delete())
+        assertFalse(cache.isStale(key))
+        assertTrue(cache.hasFreshDisk(key))
+
+        time.nowMs += TileCache.TILE_MAX_AGE_MS + 1_000L
+        assertTrue(cache.isStale(key))
+        assertFalse(cache.hasFreshDisk(key))
+    }
 }

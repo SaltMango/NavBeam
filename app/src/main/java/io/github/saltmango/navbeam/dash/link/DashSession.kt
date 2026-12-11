@@ -619,8 +619,20 @@ class DashSession(
         projHbJob?.cancel()
         if (!videoProjectionEnabled) return
         projHbJob = scope.launch(dispatchers.networking) {
+            var cachedProfile: DashProfile? = null
+            var cachedPkt: ByteArray? = null
             while (isActive && _state.value == DashState.STREAMING && videoProjectionEnabled) {
-                socket?.send(DashCommands.projectionFrame(activeProfile))
+                val profile = activeProfile
+                val existing = cachedPkt
+                val pkt = if (existing != null && profile === cachedProfile) {
+                    existing
+                } else {
+                    DashCommands.projectionFrame(profile).also {
+                        cachedProfile = profile
+                        cachedPkt = it
+                    }
+                }
+                socket?.send(pkt)
                 delay(projHbMs)
             }
         }
@@ -629,8 +641,40 @@ class DashSession(
     private fun launchRouteCardKeepAlive() {
         routeCardJob?.cancel()
         routeCardJob = scope.launch(dispatchers.networking) {
+            var cachedProfile: DashProfile? = null
+            var cachedDest: String? = null
+            var cachedSnap: NavInfoSnapshot? = null
+            var cachedProj = false
+            var cachedPkt: ByteArray? = null
             while (isActive && _state.value == DashState.STREAMING) {
-                socket?.send(liveRouteCard(projectionOn = videoProjectionEnabled))
+                val profile = activeProfile
+                val dest = destinationName
+                val snap = navSnapshot
+                val proj = videoProjectionEnabled
+                val existing = cachedPkt
+                val pkt = if (existing != null &&
+                    profile === cachedProfile &&
+                    dest == cachedDest &&
+                    snap == cachedSnap &&
+                    proj == cachedProj
+                ) {
+                    existing
+                } else {
+                    DashNavFormatter.buildRouteCardPacket(
+                        profile = profile,
+                        destinationName = dest,
+                        snapshot = snap,
+                        projectionOn = proj,
+                        forceUnknownManeuver = debugOptions.forceUnknownManeuver,
+                    ).also {
+                        cachedProfile = profile
+                        cachedDest = dest
+                        cachedSnap = snap
+                        cachedProj = proj
+                        cachedPkt = it
+                    }
+                }
+                socket?.send(pkt)
                 delay(routeCardMs)
             }
         }
@@ -639,17 +683,36 @@ class DashSession(
     private fun launchNavInfo() {
         navInfoJob?.cancel()
         navInfoJob = scope.launch(dispatchers.networking) {
+            var cachedProfile: DashProfile? = null
+            var cachedSnap: NavInfoSnapshot? = null
+            var cachedProj = false
+            var cachedPkt: ByteArray? = null
             while (isActive && _state.value == DashState.STREAMING) {
                 val snap = navSnapshot
                 if (!debugOptions.suppressNavInfo && snap.active) {
-                    socket?.send(
+                    val profile = activeProfile
+                    val proj = videoProjectionEnabled
+                    val existing = cachedPkt
+                    val pkt = if (existing != null &&
+                        profile === cachedProfile &&
+                        snap == cachedSnap &&
+                        proj == cachedProj
+                    ) {
+                        existing
+                    } else {
                         DashNavFormatter.buildActiveNavPacket(
-                            profile = activeProfile,
+                            profile = profile,
                             snapshot = snap,
-                            projectionOn = videoProjectionEnabled,
+                            projectionOn = proj,
                             forceUnknownManeuver = debugOptions.forceUnknownManeuver,
-                        )
-                    )
+                        ).also {
+                            cachedProfile = profile
+                            cachedSnap = snap
+                            cachedProj = proj
+                            cachedPkt = it
+                        }
+                    }
+                    socket?.send(pkt)
                 }
                 delay(routeCardMs)
             }
@@ -662,6 +725,11 @@ class DashSession(
             var prevCaller: String? = null
             var loggedNp = false
             var loggedCall = false
+            var cachedNpProfile: DashProfile? = null
+            var cachedNpTitle: String? = null
+            var cachedNpAlbum: String? = null
+            var cachedNpArtist: String? = null
+            var cachedNpPkt: ByteArray? = null
             while (isActive && _state.value == DashState.STREAMING) {
                 val profile = activeProfile
                 val c = caller
@@ -679,8 +747,28 @@ class DashSession(
                     }
                 }
                 prevCaller = c
-                npTitle?.let {
-                    runCatching { socket?.send(DashCommands.nowPlaying(profile, it, npAlbum, npArtist)) }
+                val title = npTitle
+                if (title != null) {
+                    val album = npAlbum
+                    val artist = npArtist
+                    val existing = cachedNpPkt
+                    val pkt = if (existing != null &&
+                        profile === cachedNpProfile &&
+                        title == cachedNpTitle &&
+                        album == cachedNpAlbum &&
+                        artist == cachedNpArtist
+                    ) {
+                        existing
+                    } else {
+                        DashCommands.nowPlaying(profile, title, album, artist).also {
+                            cachedNpProfile = profile
+                            cachedNpTitle = title
+                            cachedNpAlbum = album
+                            cachedNpArtist = artist
+                            cachedNpPkt = it
+                        }
+                    }
+                    runCatching { socket?.send(pkt) }
                     if (!loggedNp) {
                         loggedNp = true
                         AppLog.diag("media", "TX now-playing (active)")

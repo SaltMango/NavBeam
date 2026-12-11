@@ -83,6 +83,16 @@ internal class MapLibreDashRenderer(
         private const val RENDER_WAIT_MS = 180L
     }
 
+    override fun prepareFrame(frame: DashMapFrame) {
+        val (renderer, files) = synchronized(this) {
+            if (!active || width <= 0 || height <= 0) return
+            val s = sessionFor(width, height) ?: return
+            s to archives()
+        }
+        val content = MapContent(frame.mapStyle, files, frame.route, frame.routeColor, frame.routeWidth)
+        renderer.requestAndWait(VectorFrame(frame, content), RENDER_WAIT_MS)
+    }
+
     @Synchronized
     override fun draw(canvas: Canvas, frame: DashMapFrame) {
         val w = canvas.width

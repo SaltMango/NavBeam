@@ -466,6 +466,7 @@ class DashFramePipeline(
             val frame = tickResult.frame
             if (frame != null) {
                 val renderer = tickResult.renderer
+                renderer.prepareFrame(frame)
                 frameStreamer.submitDraw { canvas ->
                     renderer.draw(canvas, frame)
                 }
