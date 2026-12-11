@@ -77,7 +77,8 @@ data class RenderState(
     val maneuverText: String? = null,
     val gpsStatus: NavigationGpsStatus = NavigationGpsStatus.LOST,
     val etaMinutes: Int? = null,
-    val etaArrivalMs: Long = 0L,
+    val etaArrivalMinuteBucket: Long = 0L,
+    val rendererRevision: Long = 0L,
     val recalculating: Boolean = false,
     val incomingCallCaller: String? = null,
 )
@@ -139,7 +140,14 @@ class DashFramePipeline(
     companion object {
         private const val TAG = "DashFramePipeline"
         private val FORCE_REDRAW_MS = if (BuildConfig.DEBUG) 3_000L else 10_000L
+        private const val PREVIEW_POOL_SIZE = 3
     }
+
+    private data class TickResult(
+        val renderer: DashMapRenderer,
+        val frame: DashMapFrame?,
+        val shouldDraw: Boolean,
+    )
 
     private val _previewFrame = MutableStateFlow<Bitmap?>(null)
     val previewFrame: StateFlow<Bitmap?> = _previewFrame.asStateFlow()
@@ -164,8 +172,15 @@ class DashFramePipeline(
     private val frameLock = Any()
     private var mapStreamRunning = false
     private var frameBitmap: Bitmap? = null
+    private val previewPool = arrayOfNulls<Bitmap>(PREVIEW_POOL_SIZE)
+    private var previewPoolIndex = 0
     private var previousRenderState: RenderState? = null
+    private var cachedDashMapFrame: DashMapFrame? = null
     private var lastRedrawAt = 0L
+
+    private val timeFormatLock = Any()
+    private var cachedTimeFormatLocale: Locale? = null
+    private var cachedTimeFormat: SimpleDateFormat? = null
 
     @Volatile private var frameRiderLat: Double? = null
     @Volatile private var frameRiderLng: Double? = null
@@ -214,7 +229,9 @@ class DashFramePipeline(
     }
 
     fun invalidateFrameSignature() {
-        previousRenderState = null
+        synchronized(frameLock) {
+            previousRenderState = null
+        }
     }
 
     fun onLocationUpdated(lat: Double, lng: Double) {
@@ -235,6 +252,7 @@ class DashFramePipeline(
         onZoomChanged(pos.zoom)
         invalidateFrameSignature()
         if (pos.center.lat != 0.0) activeMapSystem.value.dashRenderer.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
+        mapModeController.requestImmediateFrame()
     }
 
     fun zoomOut() {
@@ -243,22 +261,26 @@ class DashFramePipeline(
         onZoomChanged(pos.zoom)
         invalidateFrameSignature()
         if (pos.center.lat != 0.0) activeMapSystem.value.dashRenderer.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
+        mapModeController.requestImmediateFrame()
     }
 
     fun panBy(dx: Float, dy: Float) {
         cameraController.panBy(dx, dy)
         onFollowModeChanged(false)
+        mapModeController.requestImmediateFrame()
     }
 
     fun recenter() {
         cameraController.recenter()
         onFollowModeChanged(true)
+        mapModeController.requestImmediateFrame()
     }
 
     fun toggleHeadingUp() {
         val next = !cameraController.isHeadingUp()
         cameraController.setHeadingUp(next)
         onHeadingUpChanged(next)
+        mapModeController.requestImmediateFrame()
     }
 
     fun evaluateMotionProfile(loc: NavigationLocation?) {
@@ -311,6 +333,18 @@ class DashFramePipeline(
         if (targetBitrate > 0) {
             frameStreamer.updateBitrate(targetBitrate)
         }
+        val targetFrameDurationMs = MotionProfileEvaluator.resolveFrameDurationMs(
+            profile = effectiveProfile,
+            display = disp,
+            quality = quality,
+            isTurnNear = turnNear,
+            thermalThrottled = thermalThrottled,
+            customFps = customFpsProvider,
+        )
+        frameStreamer.setFrameDuration(targetFrameDurationMs)
+        if (effectiveProfile != MotionProfile.DISCONNECTED && oldProfile != effectiveProfile) {
+            mapModeController.requestImmediateFrame()
+        }
         AppLog.diag("profile", "$oldProfile -> $effectiveProfile (quality=$quality, targetBitrate=${targetBitrate / 1000}Kbps, turnNear=$turnNear)")
     }
 
@@ -338,14 +372,28 @@ class DashFramePipeline(
             throw IllegalStateException("Cannot start stream: invalid display dimensions (${disp.width}x${disp.height})")
         }
         onReconnectCounted()
-        frameBitmap = Bitmap.createBitmap(disp.width, disp.height, Bitmap.Config.ARGB_8888)
-        invalidateFrameSignature()
+        synchronized(frameLock) {
+            previousRenderState = null
+            cachedDashMapFrame = null
+        }
         cameraController.reset()
+
+        val initialProfile = _motionProfile.value.let {
+            if (it == MotionProfile.DISCONNECTED) MotionProfile.HIGHWAY else it
+        }
+        val initialFrameDurationMs = MotionProfileEvaluator.resolveFrameDurationMs(
+            profile = initialProfile,
+            display = disp,
+            quality = streamQualityProvider(),
+            isTurnNear = isTurnNear(),
+            thermalThrottled = thermalThrottled,
+            customFps = customFpsProvider,
+        )
 
         val config = StreamerConfig(
             session = session,
             initialBitrate = initialBitrate,
-            initialFrameDurationMs = disp.frameDurationActiveMs,
+            initialFrameDurationMs = initialFrameDurationMs,
             width = disp.width,
             height = disp.height,
             h264Level = disp.h264Level,
@@ -365,8 +413,12 @@ class DashFramePipeline(
         synchronized(frameLock) {
             mapStreamRunning = false
             activeMapSystem.value.dashRenderer.onStreamStopped()
-            frameBitmap?.recycle()
+            // Avoid Bitmap.recycle() here because Compose preview or async encoder cleanup
+            // may briefly read the last published reference; clear references for GC instead.
             frameBitmap = null
+            previewPool.fill(null)
+            cachedDashMapFrame = null
+            previousRenderState = null
             _previewFrame.value = null
         }
     }
@@ -382,20 +434,44 @@ class DashFramePipeline(
     override suspend fun renderAndSubmitFrame() {
         if (!userWantsProjectionProvider()) return
 
-        if (frameBitmap == null) {
-            val disp = profileProvider().display
-            if (disp.width <= 0 || disp.height <= 0) return
-            frameBitmap = Bitmap.createBitmap(disp.width, disp.height, Bitmap.Config.ARGB_8888)
-            invalidateFrameSignature()
-        }
+        val hasPreviewSubscribers = _previewFrame.subscriptionCount.value > 0
+        val useDirectCanvas = !hasPreviewSubscribers && !useSoftwareEncoder
 
         if (debugBlackFrameMode || navModeProvider() == "Arrow") {
-            frameBitmap?.eraseColor(Color.BLACK)
+            if (useDirectCanvas) {
+                frameStreamer.submitDraw { canvas -> canvas.drawColor(Color.BLACK) }
+            } else {
+                val bmp = synchronized(frameLock) {
+                    if (!mapStreamRunning) return
+                    ensureFrameBitmapLocked()?.also {
+                        it.eraseColor(Color.BLACK)
+                        if (hasPreviewSubscribers) publishPreviewBitmapLocked(it)
+                    }
+                } ?: return
+                frameStreamer.submitFrame(bmp)
+            }
+        } else if (useDirectCanvas) {
+            val tickResult = synchronized(frameLock) {
+                if (!mapStreamRunning) return
+                tick(drawIntoBitmap = false, publishPreview = false)
+            }
+            val frame = tickResult.frame
+            if (frame != null) {
+                val renderer = tickResult.renderer
+                frameStreamer.submitDraw { canvas ->
+                    renderer.draw(canvas, frame)
+                }
+            }
         } else {
-            synchronized(frameLock) { if (mapStreamRunning) tick() }
+            val bmp = synchronized(frameLock) {
+                if (!mapStreamRunning) return
+                ensureFrameBitmapLocked()
+                tick(drawIntoBitmap = true, publishPreview = hasPreviewSubscribers)
+                frameBitmap
+            } ?: return
+            frameStreamer.submitFrame(bmp)
         }
 
-        frameBitmap?.let { bmp -> frameStreamer.submitFrame(bmp) }
         if (session.state.value == DashState.PROJECTING) {
             session.startStreaming()
         }
@@ -449,7 +525,21 @@ class DashFramePipeline(
 
     // ── Offscreen frame tick & draw ───────────────────────────────────────
 
-    private fun tick(): Boolean {
+    private fun ensureFrameBitmapLocked(): Bitmap? {
+        val disp = profileProvider().display
+        if (disp.width <= 0 || disp.height <= 0) return null
+        val existing = frameBitmap
+        if (existing != null && existing.width == disp.width && existing.height == disp.height) {
+            return existing
+        }
+        // Freshly allocated backing bitmap needs an immediate draw even if camera is stationary.
+        previousRenderState = null
+        return Bitmap.createBitmap(disp.width, disp.height, Bitmap.Config.ARGB_8888).also {
+            frameBitmap = it
+        }
+    }
+
+    private fun tick(drawIntoBitmap: Boolean, publishPreview: Boolean): TickResult {
         val loc = locationProvider()
         val navState = navigationStateProvider()
         val r = navigationRouteProvider()
@@ -494,6 +584,12 @@ class DashFramePipeline(
         val style = mapStyleProvider()
         val shape = profileProvider().display.shape
         val caller = incomingCallCallerProvider()
+        val rendererRevision = system.dashRenderer.revision
+        val etaMinuteBucket = if (navState.progress.etaArrivalMs > 0L) {
+            navState.progress.etaArrivalMs / 60_000L
+        } else {
+            0L
+        }
         val maneuverText = if (r != null && !snap.maneuver.isNullOrBlank() && !snap.recalculating) {
             snap.nextTurnDistanceM?.let { "${fmtDist(it)} · ${snap.maneuver}" } ?: snap.maneuver
         } else {
@@ -502,14 +598,14 @@ class DashFramePipeline(
         val vector = if (offline) VectorRenderState(
             style = style,
             shape = shape,
-            revision = system.dashRenderer.revision,
+            revision = rendererRevision,
             headingUp = headingUp,
             route = r?.geometry.orEmpty(),
             routeColor = routeColor,
             routeWidth = routeWidth,
             gps = navState.gps.gpsStatus,
             eta = snap.etaMinutes,
-            arrival = navState.progress.etaArrivalMs,
+            arrival = etaMinuteBucket,
             recalculating = snap.recalculating,
             caller = caller,
         ) else null
@@ -536,14 +632,16 @@ class DashFramePipeline(
             maneuverText = maneuverText,
             gpsStatus = navState.gps.gpsStatus,
             etaMinutes = snap.etaMinutes,
-            etaArrivalMs = navState.progress.etaArrivalMs,
+            etaArrivalMinuteBucket = etaMinuteBucket,
+            rendererRevision = rendererRevision,
             recalculating = snap.recalculating,
             incomingCallCaller = caller,
         )
         val contentChanged = newState != previousRenderState
 
         val now = timeSource.wallTimeMs()
-        if (contentChanged || now - lastRedrawAt > FORCE_REDRAW_MS) {
+        val shouldRebuildFrame = contentChanged || now - lastRedrawAt > FORCE_REDRAW_MS || cachedDashMapFrame == null
+        if (shouldRebuildFrame) {
             previousRenderState = newState
             lastRedrawAt = now
             val frame = buildDashMapFrame(
@@ -564,9 +662,14 @@ class DashFramePipeline(
                 shape = shape,
                 style = style,
             )
-            redrawFrame(newState.renderer, frame)
+            cachedDashMapFrame = frame
+            if (drawIntoBitmap) {
+                redrawFrameLocked(newState.renderer, frame, publishPreview)
+            }
+        } else if (drawIntoBitmap && publishPreview && _previewFrame.value == null) {
+            frameBitmap?.let { publishPreviewBitmapLocked(it) }
         }
-        return contentChanged
+        return TickResult(newState.renderer, cachedDashMapFrame, shouldRebuildFrame)
     }
 
     internal fun buildDashMapFrame(
@@ -600,7 +703,7 @@ class DashFramePipeline(
             else -> null
         }
         val etaSecondary = if (etaPrimary != null && !arriving && !recalculating) {
-            SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(navState.progress.etaArrivalMs))
+            formatArrivalTime(navState.progress.etaArrivalMs)
         } else {
             null
         }
@@ -633,16 +736,45 @@ class DashFramePipeline(
         )
     }
 
-    private fun redrawFrame(
+    private fun formatArrivalTime(arrivalMs: Long): String = synchronized(timeFormatLock) {
+        val locale = Locale.getDefault()
+        val fmt = if (locale == cachedTimeFormatLocale && cachedTimeFormat != null) {
+            cachedTimeFormat!!
+        } else {
+            SimpleDateFormat("h:mm a", locale).also {
+                cachedTimeFormatLocale = locale
+                cachedTimeFormat = it
+            }
+        }
+        fmt.format(Date(arrivalMs))
+    }
+
+    private fun redrawFrameLocked(
         renderer: DashMapRenderer,
         frame: DashMapFrame,
+        publishPreview: Boolean,
     ) {
         val bmp = frameBitmap ?: return
         val canvas = Canvas(bmp)
         renderer.draw(canvas, frame)
-        if (_previewFrame.subscriptionCount.value > 0) {
-            _previewFrame.value = bmp.copy(Bitmap.Config.ARGB_8888, false)
+        if (publishPreview) {
+            publishPreviewBitmapLocked(bmp)
         }
+    }
+
+    private fun publishPreviewBitmapLocked(bmp: Bitmap) {
+        // Rotate across pre-allocated bitmaps so StateFlow sees distinct references without GC churn.
+        val existing = previewPool[previewPoolIndex]
+        val slot = if (existing != null && existing.width == bmp.width && existing.height == bmp.height) {
+            existing
+        } else {
+            Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888).also {
+                previewPool[previewPoolIndex] = it
+            }
+        }
+        Canvas(slot).drawBitmap(bmp, 0f, 0f, null)
+        previewPoolIndex = (previewPoolIndex + 1) % PREVIEW_POOL_SIZE
+        _previewFrame.value = slot
     }
 
     private fun fmtDist(m: Double): String =

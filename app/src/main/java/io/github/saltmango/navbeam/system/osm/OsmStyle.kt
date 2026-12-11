@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 internal data class MapContent(
@@ -21,10 +22,19 @@ internal data class MapContent(
 
 /** Interleaves zones by cartographic layer so roads and labels survive zone boundaries. */
 internal class OsmStyles(private val template: (DashMapStyle) -> String) {
-    constructor(context: Context) : this({ style ->
-        val name = if (style == DashMapStyle.Day) "day" else "night"
-        context.assets.open("osm/dash_$name.json").bufferedReader().use { it.readText() }
-    })
+    constructor(context: Context) : this(cachedAssetReader(context.applicationContext))
+
+    companion object {
+        private fun cachedAssetReader(appContext: Context): (DashMapStyle) -> String {
+            val cache = ConcurrentHashMap<DashMapStyle, String>()
+            return { style ->
+                cache.getOrPut(style) {
+                    val name = if (style == DashMapStyle.Day) "day" else "night"
+                    appContext.assets.open("osm/dash_$name.json").bufferedReader().use { it.readText() }
+                }
+            }
+        }
+    }
 
     fun build(content: MapContent): String {
         val root = JSONObject(template(content.style))

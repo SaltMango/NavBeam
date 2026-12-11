@@ -186,4 +186,56 @@ class H264FrameStreamerTest {
         streamer.submitFrame(bitmap)
         assertTrue(failed)
     }
+
+    @Test
+    fun testSubmitDrawAndStopIgnoresLateEncodedData() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        var capturedCallback: ((ByteArray, Boolean) -> Unit)? = null
+        val encoders = mutableListOf<FakeEncoder>()
+        val dispatchers = testDispatchers(dispatcher)
+        val streamer = H264FrameStreamer(
+            dispatchers = dispatchers,
+            timeSource = FakeTimeSource(),
+            interPacketPaceNanos = 0L,
+            encoderFactory = { onEncoded, _ ->
+                capturedCallback = onEncoded
+                FakeEncoder().also { encoders += it }
+            },
+        )
+        val session = DashSession(
+            scope = backgroundScope,
+            profileProvider = { DashTestProfiles.testProfile() },
+            dispatchers = dispatchers,
+        )
+        val config = StreamerConfig(
+            session = session,
+            initialBitrate = 450_000,
+            initialFrameDurationMs = 250L,
+            width = 800,
+            height = 480,
+            h264Level = "4.0",
+            rtpMaxPayloadBytes = 1380,
+            rtpPayloadType = 96,
+        )
+
+        streamer.start(config)
+        streamer.submitDraw { }
+        assertEquals(1, encoders.single().renderFrameCount)
+
+        // Emit valid Annex-B SPS/PPS/IDR before stop: bytesSent increases.
+        val idrStream = byteArrayOf(
+            0, 0, 0, 1, 0x67, 0x42, 0x00, 0x28,
+            0, 0, 0, 1, 0x68, 0xCE.toByte(),
+            0, 0, 0, 1, 0x65, 0x88.toByte(),
+        )
+        capturedCallback?.invoke(idrStream, true)
+        val bytesBeforeStop = streamer.getMetrics().totalBytesSent
+        assertTrue(bytesBeforeStop > 0L)
+
+        // After stop, late callbacks from an async MediaCodec thread are safely ignored.
+        streamer.stop()
+        capturedCallback?.invoke(idrStream, true)
+        assertEquals(bytesBeforeStop, streamer.getMetrics().totalBytesSent)
+        assertFalse(streamer.isRunning())
+    }
 }

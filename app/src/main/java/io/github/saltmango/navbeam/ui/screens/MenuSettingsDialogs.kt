@@ -231,16 +231,16 @@ fun CustomConfigDialog(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(
-                    text = "Configure the desired frame rate (1-8 fps) and H.264 bitrate (100-1200 Kbps) for each speed profile.",
+                    text = "Configure the desired frame rate (1-8 fps) and H.264 bitrate (100-2000 Kbps) for each speed profile.",
                     color = colors.textLo,
                     fontSize = 12.sp,
                 )
 
-                CustomProfileSliders("Highway Speed", fpsHighway, bitHighway, 1200, { fpsHighway = it }, { bitHighway = it })
-                CustomProfileSliders("City Cruise", fpsCity, bitCity, 1200, { fpsCity = it }, { bitCity = it })
-                CustomProfileSliders("Slow / Crawling", fpsSlow, bitSlow, 1200, { fpsSlow = it }, { bitSlow = it })
-                CustomProfileSliders("Stopped / Standstill", fpsStopped, bitStopped, 1200, { fpsStopped = it }, { bitStopped = it })
-                CustomProfileSliders("Cornering / Turns", fpsCornering, bitCornering, 1200, { fpsCornering = it }, { bitCornering = it })
+                CustomProfileSliders("Highway Speed", fpsHighway, bitHighway, 2000, { fpsHighway = it }, { bitHighway = it })
+                CustomProfileSliders("City Cruise", fpsCity, bitCity, 2000, { fpsCity = it }, { bitCity = it })
+                CustomProfileSliders("Slow / Crawling", fpsSlow, bitSlow, 2000, { fpsSlow = it }, { bitSlow = it })
+                CustomProfileSliders("Stopped / Standstill", fpsStopped, bitStopped, 2000, { fpsStopped = it }, { bitStopped = it })
+                CustomProfileSliders("Cornering / Turns", fpsCornering, bitCornering, 2000, { fpsCornering = it }, { bitCornering = it })
             }
         },
         containerColor = colors.surf1,

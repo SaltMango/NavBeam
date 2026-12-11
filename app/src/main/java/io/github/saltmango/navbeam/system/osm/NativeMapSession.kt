@@ -28,6 +28,9 @@ internal data class MarkerPositions(val rider: FloatArray?, val destination: Flo
 /** One render can be in flight. New camera requests replace the pending request. */
 internal interface VectorSession : AutoCloseable {
     fun request(frame: VectorFrame)
+    fun requestAndWait(frame: VectorFrame, timeoutMs: Long) {
+        request(frame)
+    }
     fun present(canvas: Canvas): MarkerPositions?
 }
 
@@ -40,8 +43,9 @@ internal class NativeMapSession(
 ) : VectorSession {
     private val thread = HandlerThread("OSM offscreen").apply { start() }
     private val owner = Handler(thread.looper)
-    private val lock = Any()
+    private val lock = Object()
     private var wanted: VectorFrame? = null
+    private var lastAttemptedFrame: VectorFrame? = null
     private var scheduled = false
     private var closed = false
     private var front: Bitmap? = null
@@ -62,6 +66,33 @@ internal class NativeMapSession(
             owner.post(::renderLatest)
         }
         Unit
+    }
+
+    override fun requestAndWait(frame: VectorFrame, timeoutMs: Long) {
+        synchronized(lock) {
+            if (closed) return
+            if (lastAttemptedFrame == frame && front != null) return
+            if (wanted != frame) {
+                wanted = frame
+                if (!scheduled) {
+                    scheduled = true
+                    owner.post(::renderLatest)
+                }
+            }
+            val deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L
+            while (!closed && lastAttemptedFrame != frame) {
+                val remainingNs = deadlineNs - System.nanoTime()
+                if (remainingNs <= 0L) break
+                val waitMs = remainingNs / 1_000_000L
+                val waitNanos = (remainingNs % 1_000_000L).toInt()
+                try {
+                    lock.wait(waitMs, waitNanos)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
     }
 
     private fun renderLatest() {
@@ -98,16 +129,26 @@ internal class NativeMapSession(
                         front = bitmap
                         positions = markers
                         displayed = frame.content
+                        lastAttemptedFrame = frame
                         invalidate()
                     }
+                    lock.notifyAll()
                 }
             } else {
                 loaded = null
                 AppLog.w("MapLibreDash", "Offline map frame could not be rendered")
+                synchronized(lock) {
+                    lastAttemptedFrame = frame
+                    lock.notifyAll()
+                }
             }
         } catch (error: RuntimeException) {
             loaded = null
             AppLog.e("MapLibreDash", "Could not copy offline frame", error)
+            synchronized(lock) {
+                lastAttemptedFrame = frame
+                lock.notifyAll()
+            }
         } finally {
             rendering = null
             synchronized(lock) {
@@ -139,7 +180,10 @@ internal class NativeMapSession(
     }
 
     override fun close() {
-        synchronized(lock) { closed = true }
+        synchronized(lock) {
+            closed = true
+            lock.notifyAll()
+        }
         owner.post {
             try {
                 if (peer != 0L) closeNative(peer)

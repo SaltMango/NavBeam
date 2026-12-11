@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.dash.render
 
+import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.NavigationLocation
@@ -14,8 +15,13 @@ import io.github.saltmango.navbeam.nav.engine.Destination
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -183,5 +189,78 @@ class NavigationModeControllerTest {
         mapController.stop()
         assertTrue(navContext.stopped)
         assertTrue(renderingContext.stoppedStream)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun mapModeController_requestImmediateFrameWakesSleepingLoopImmediately() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+            override val encoder = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs(): Long = testScheduler.currentTime
+            override fun monotonicNanos(): Long = testScheduler.currentTime * 1_000_000L
+        }
+        val navContext = object : NavigationModeContext {
+            override fun enterNavigation(projection: Boolean) {}
+            override fun stopNavigation() {}
+            override fun isNavigationRunning() = true
+        }
+        var renderedFrames = 0
+        val renderingContext = object : RenderingContext {
+            override suspend fun startStreamPipeline(initialBitrate: Int, forceSoftware: Boolean) {}
+            override fun stopStreamPipeline() {}
+            override fun updateBitrate(bitrate: Int) {}
+            override fun setFrameDuration(durationMs: Long) {}
+            override suspend fun renderAndSubmitFrame() { renderedFrames++ }
+            override fun prefetch(lat: Double, lng: Double) {}
+            override fun prefetchRoute(geometry: List<GeoPoint>) {}
+            override fun getDisplayConfig() = DisplayConfig(
+                width = 800,
+                height = 480,
+                frameDurationActiveMs = 1000L,
+                frameDurationIdleMs = 1000L,
+                activeBitrateBps = 450_000,
+                idleBitrateBps = 220_000,
+            )
+            override fun getStreamQuality() = "Auto"
+            override fun useSoftwareEncoder() = false
+            override fun isStreamingActive() = true
+            override fun isThermalThrottled() = false
+            override fun currentMotionProfile() = MotionProfile.HIGHWAY
+            override fun startMediaForwarding() {}
+            override fun getCustomFps(profile: String) = 4
+            override fun getCustomBitrate(profile: String) = 800
+            override fun isTurnNear() = false
+        }
+
+        val controller = MapModeController(navContext, renderingContext, dispatchers, clock)
+        controller.start(backgroundScope)
+        runCurrent()
+        assertEquals(1, renderedFrames)
+
+        // Advance only 100 ms into a 1000 ms frame sleep: no frame yet.
+        advanceTimeBy(100L)
+        runCurrent()
+        assertEquals(1, renderedFrames)
+
+        // Joystick/profile wakeup interrupts the sleep and renders immediately.
+        controller.requestImmediateFrame()
+        runCurrent()
+        assertEquals(2, renderedFrames)
+
+        // Subsequent frame respects the full 1000 ms interval from the wakeup time.
+        advanceTimeBy(999L)
+        runCurrent()
+        assertEquals(2, renderedFrames)
+        advanceTimeBy(2L)
+        runCurrent()
+        assertEquals(3, renderedFrames)
+
+        controller.stop()
     }
 }

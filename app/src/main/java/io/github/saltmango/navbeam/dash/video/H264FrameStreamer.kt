@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.dash.video
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
@@ -10,9 +11,10 @@ import io.github.saltmango.navbeam.dash.link.DashState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.locks.LockSupport
 
 /**
  * Hardware-first H.264 video streamer fed purely from [StreamerConfig].
@@ -21,10 +23,18 @@ import kotlinx.coroutines.withContext
 class H264FrameStreamer(
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val timeSource: TimeSource = AndroidTimeSource,
+    private val interPacketPaceNanos: Long = DEFAULT_INTER_PACKET_PACE_NANOS,
     private val encoderFactory: (((ByteArray, Boolean) -> Unit, Boolean) -> EncoderWrapper)? = null,
 ) : FrameStreamer {
 
+    companion object {
+        private const val TAG = "H264FrameStreamer"
+        private const val DEFAULT_INTER_PACKET_PACE_NANOS = 200_000L
+        private const val PACE_AFTER_PACKETS = 3
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.encoder)
+    private val emitLock = Any()
 
     private var session: DashSession? = null
     private var encoder: EncoderWrapper? = null
@@ -36,6 +46,7 @@ class H264FrameStreamer(
     private var videoPtsMs = 0L
     private var frameDurationMs = 0L
 
+    @Volatile private var encoderGeneration = 0
     @Volatile private var encoderTimeSum = 0L
     @Volatile private var encoderTimeCount = 0
     @Volatile private var encoderSkippedCount = 0
@@ -60,10 +71,8 @@ class H264FrameStreamer(
 
         startWaitJob = scope.launch {
             if (config.session.state.value != DashState.IDLE) {
-                while (config.session.state.value != DashState.PROJECTING &&
-                    config.session.state.value != DashState.STREAMING
-                ) {
-                    delay(50)
+                config.session.state.first {
+                    it == DashState.PROJECTING || it == DashState.STREAMING
                 }
             }
             config.session.startStreaming()
@@ -73,12 +82,16 @@ class H264FrameStreamer(
     }
 
     override suspend fun submitFrame(bitmap: Bitmap) {
+        submitDraw { canvas -> canvas.drawBitmap(bitmap, 0f, 0f, null) }
+    }
+
+    override suspend fun submitDraw(drawBlock: (Canvas) -> Unit) {
         withContext(dispatchers.encoder) {
             val enc = encoder
             if (enc != null) {
                 try {
                     val start = timeSource.wallTimeMs()
-                    enc.renderFrame { canvas -> canvas.drawBitmap(bitmap, 0f, 0f, null) }
+                    enc.renderFrame(drawBlock)
                     enc.drain()
                     val duration = timeSource.wallTimeMs() - start
                     encoderTimeSum += duration
@@ -86,9 +99,9 @@ class H264FrameStreamer(
                     videoPtsMs += frameDurationMs
                 } catch (e: Exception) {
                     failures++
-                    AppLog.e("H264FrameStreamer", "Frame render/encode failed (failure $failures/3)", e)
+                    AppLog.e(TAG, "Frame render/encode failed (failure $failures/3)", e)
                     if (failures >= 3) {
-                        AppLog.e("H264FrameStreamer", "Persistent encoding failures — aborting stream", e)
+                        AppLog.e(TAG, "Persistent encoding failures — aborting stream", e)
                         failureListener?.onStreamingFailed(e)
                     } else {
                         rebuildEncoder(useSoftwareEncoder)
@@ -109,6 +122,7 @@ class H264FrameStreamer(
     override fun stop() {
         startWaitJob?.cancel()
         startWaitJob = null
+        encoderGeneration++
         scope.launch {
             runCatching { encoder?.release() }
             encoder = null
@@ -140,6 +154,7 @@ class H264FrameStreamer(
     override fun isRunning(): Boolean = config != null
 
     private fun rebuildEncoder(forceSoftware: Boolean) {
+        val gen = ++encoderGeneration
         val oldEncoder = encoder
         encoder = null
         try {
@@ -150,10 +165,17 @@ class H264FrameStreamer(
                 "StreamerConfig requires positive dimensions (got ${cfg.width}x${cfg.height})"
             }
 
+            var currentPacketPtsMs = 0L
+            var framePacketCount = 0
+
             val packetizer = RtpPacketizer(
                 maxPayload = cfg.rtpMaxPayloadBytes,
                 payloadType = cfg.rtpPayloadType,
             ) { buf, len ->
+                if (framePacketCount >= PACE_AFTER_PACKETS && interPacketPaceNanos > 0L) {
+                    LockSupport.parkNanos(interPacketPaceNanos)
+                }
+                framePacketCount++
                 val rtpStart = timeSource.wallTimeMs()
                 session?.sendRtp(buf, len)
                 val rtpDuration = timeSource.wallTimeMs() - rtpStart
@@ -165,9 +187,9 @@ class H264FrameStreamer(
             val nalProc = NalProcessor(
                 onSpsProfileMismatch = {
                     scope.launch {
-                        if (!useSoftwareEncoder) {
+                        if (gen == encoderGeneration && !useSoftwareEncoder) {
                             useSoftwareEncoder = true
-                            AppLog.w("H264FrameStreamer", "SPS profile mismatch detected — switching to software encoder fallback")
+                            AppLog.w(TAG, "SPS profile mismatch detected — switching to software encoder fallback")
                             rebuildEncoder(true)
                         }
                     }
@@ -177,31 +199,44 @@ class H264FrameStreamer(
                 dropSeiAndAud = cfg.dropSeiAndAud,
                 h264LevelIdc = NalProcessor.levelIdcFromString(cfg.h264Level),
             ) { nal, _ ->
-                packetizer.packetize(nal, endOfAU = true, wallClockMs = videoPtsMs)
+                packetizer.packetize(nal, endOfAU = true, wallClockMs = currentPacketPtsMs)
             }
 
-            val onEncoded: (ByteArray, Boolean) -> Unit = { annexB, isKey ->
-                nalProc.process(annexB)
-                if (!loggedFirstFrame) {
-                    loggedFirstFrame = true
-                    AppLog.diag("stream", "first video frame sent (key=$isKey, ${annexB.size}B)")
+            val emitFrame: (ByteArray, Boolean, Long) -> Unit = { annexB, isKey, ptsMs ->
+                if (gen == encoderGeneration) {
+                    synchronized(emitLock) {
+                        if (gen == encoderGeneration) {
+                            currentPacketPtsMs = ptsMs
+                            framePacketCount = 0
+                            nalProc.process(annexB)
+                            if (!loggedFirstFrame) {
+                                loggedFirstFrame = true
+                                AppLog.diag("stream", "first video frame sent (key=$isKey, ${annexB.size}B)")
+                            }
+                        }
+                    }
                 }
+            }
+
+            val onEncodedFallback: (ByteArray, Boolean) -> Unit = { annexB, isKey ->
+                emitFrame(annexB, isKey, videoPtsMs)
             }
 
             val activeFps = (1000L / cfg.initialFrameDurationMs.coerceAtLeast(50L)).toInt().coerceIn(1, 20)
 
-            val enc = encoderFactory?.invoke(onEncoded, forceSoftware) ?: DashEncoder(
-                onEncodedData = onEncoded,
+            val enc = encoderFactory?.invoke(onEncodedFallback, forceSoftware) ?: DashEncoder(
+                onEncodedData = onEncodedFallback,
                 forceSoftware = forceSoftware,
                 width = cfg.width,
                 height = cfg.height,
                 fps = activeFps,
                 initialBitrate = cfg.initialBitrate,
                 h264Level = cfg.h264Level,
+                onEncodedDataWithPts = emitFrame,
             )
             encoder = enc.also { it.prepare() }
         } catch (e: Exception) {
-            AppLog.e("H264FrameStreamer", "rebuildEncoder failed", e)
+            AppLog.e(TAG, "rebuildEncoder failed", e)
             failureListener?.onStreamingFailed(e)
         }
     }

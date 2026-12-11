@@ -35,6 +35,7 @@ interface StreamFailureListener {
 interface FrameStreamer {
     suspend fun start(config: StreamerConfig)
     suspend fun submitFrame(bitmap: Bitmap)
+    suspend fun submitDraw(drawBlock: (android.graphics.Canvas) -> Unit)
     fun setFrameDuration(durationMs: Long)
     fun stop()
     fun updateBitrate(bitrate: Int)

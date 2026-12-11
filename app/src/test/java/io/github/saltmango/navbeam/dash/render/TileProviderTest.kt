@@ -157,4 +157,50 @@ class TileProviderTest {
         assertEquals(0, cache.cacheStats().ephemeralCount)
         assertTrue(cache.cacheStats().pinnedCount > 0)
     }
+
+    @Test
+    fun get_invokesOnTileLoadedWhenVisibleTileLoads() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val cache = TileCache(timeSource = FakeTimeSource(), diskDir = tempFolder.newFolder("tiles"))
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val dummyBitmap = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, Bitmap::class.java) as Bitmap
+        var visibleLoads = 0
+        var nextResult: Bitmap? = dummyBitmap
+        val source = object : TileSource {
+            override val keyPrefix = GoogleTileSource.KEY_PREFIX
+            override fun isStale(cache: TileCache, key: String) = false
+            override fun isRouteTileReady(cache: TileCache, key: String, persistent: Boolean) = true
+            override fun canPrefetchRoute() = true
+            override suspend fun load(cache: TileCache, z: Int, x: Int, y: Int, key: String, persistent: Boolean) = null
+            override suspend fun loadVisible(cache: TileCache, z: Int, x: Int, y: Int, key: String): Bitmap? {
+                visibleLoads++
+                return nextResult
+            }
+        }
+        var tileLoadedCalls = 0
+        val provider = TileProvider(
+            scope = this,
+            dispatchers = dispatchers,
+            cache = cache,
+            source = source,
+            onTileLoaded = { tileLoadedCalls++ },
+        ) {}
+
+        // Concurrent calls while in-flight deduplicate to one loadVisible and one onTileLoaded.
+        provider.get(15, 23456, 15123)
+        provider.get(15, 23456, 15123)
+        advanceUntilIdle()
+        assertEquals(1, visibleLoads)
+        assertEquals(1, tileLoadedCalls)
+
+        // Null result (e.g. offline/404) does not fire onTileLoaded.
+        nextResult = null
+        provider.get(15, 23456, 15124)
+        advanceUntilIdle()
+        assertEquals(2, visibleLoads)
+        assertEquals(1, tileLoadedCalls)
+    }
 }

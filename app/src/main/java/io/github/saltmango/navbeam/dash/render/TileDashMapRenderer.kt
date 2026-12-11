@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /** Keeps each activation's tile jobs, RAM cache, and local renderer in one lifetime. */
 internal class TileDashMapRenderer(
@@ -37,6 +38,8 @@ internal class TileDashMapRenderer(
 
     private val progress = MutableStateFlow(PrefetchProgress())
     override val prefetchProgress = progress.asStateFlow()
+    private val tileRevision = AtomicLong()
+    override val revision: Long get() = tileRevision.get()
     private var active = false
     private var session: Session? = null
 
@@ -52,7 +55,13 @@ internal class TileDashMapRenderer(
         val source = createSource()
         val cache = TileCache(context, timeSource)
         val job = SupervisorJob(scope.coroutineContext[Job])
-        val tiles = TileProvider(CoroutineScope(scope.coroutineContext + job), dispatchers, cache, source) {
+        val tiles = TileProvider(
+            scope = CoroutineScope(scope.coroutineContext + job),
+            dispatchers = dispatchers,
+            cache = cache,
+            source = source,
+            onTileLoaded = { tileRevision.incrementAndGet() },
+        ) {
             synchronized(this) {
                 if (session?.job === job) progress.value = it
             }

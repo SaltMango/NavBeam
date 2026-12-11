@@ -9,9 +9,10 @@ import io.github.saltmango.navbeam.core.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MapModeController(
     private val navContext: NavigationModeContext,
@@ -21,19 +22,34 @@ class MapModeController(
 ) : NavigationModeController {
 
     private var streamJob: Job? = null
+    private val wakeupChannel = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * Wakes the sleeping frame loop early so user/joystick camera input or a higher-FPS
+     * motion profile transition renders immediately instead of waiting for the old sleep window.
+     */
+    fun requestImmediateFrame() {
+        wakeupChannel.trySend(Unit)
+    }
 
     override fun start(scope: CoroutineScope) {
         if (streamJob != null) return
 
+        while (wakeupChannel.tryReceive().isSuccess) {
+            // Drain any stale wakeup signal from before the stream started.
+        }
         navContext.enterNavigation(projection = true)
 
         val initialDisp = renderingContext.getDisplayConfig()
         val quality = renderingContext.getStreamQuality()
+        val initialProfile = renderingContext.currentMotionProfile().let {
+            if (it == MotionProfile.DISCONNECTED) MotionProfile.HIGHWAY else it
+        }
         val targetBitrate = MotionProfileEvaluator.resolveBitrateBps(
-            profile = MotionProfile.HIGHWAY,
+            profile = initialProfile,
             display = initialDisp,
             quality = quality,
-            isTurnNear = false,
+            isTurnNear = renderingContext.isTurnNear(),
             thermalThrottled = renderingContext.isThermalThrottled(),
             customBitrateKbps = renderingContext::getCustomBitrate,
         )
@@ -50,7 +66,14 @@ class MapModeController(
             renderingContext.startMediaForwarding()
 
             var lastPrefetch = 0L
-            var frameMs = initialDisp.frameDurationActiveMs.coerceIn(50L, 2000L)
+            var frameMs = MotionProfileEvaluator.resolveFrameDurationMs(
+                profile = initialProfile,
+                display = initialDisp,
+                quality = quality,
+                isTurnNear = renderingContext.isTurnNear(),
+                thermalThrottled = renderingContext.isThermalThrottled(),
+                customFps = renderingContext::getCustomFps,
+            )
             var nextFrameMs = timeSource.wallTimeMs()
 
             while (isActive && renderingContext.isStreamingActive()) {
@@ -84,11 +107,15 @@ class MapModeController(
                 }
 
                 nextFrameMs += frameMs
-                val sleepMs = nextFrameMs - timeSource.wallTimeMs()
+                val nowAfterDraw = timeSource.wallTimeMs()
+                val sleepMs = nextFrameMs - nowAfterDraw
                 if (sleepMs > 1) {
-                    delay(sleepMs)
+                    val wokenEarly = withTimeoutOrNull(sleepMs) { wakeupChannel.receive() } != null
+                    if (wokenEarly) {
+                        nextFrameMs = timeSource.wallTimeMs()
+                    }
                 } else if (sleepMs < -frameMs) {
-                    nextFrameMs = timeSource.wallTimeMs()
+                    nextFrameMs = nowAfterDraw
                 }
             }
         }
@@ -97,6 +124,9 @@ class MapModeController(
     override fun stop() {
         streamJob?.cancel()
         streamJob = null
+        while (wakeupChannel.tryReceive().isSuccess) {
+            // Clear pending wakeup tokens on stop.
+        }
         renderingContext.stopStreamPipeline()
         navContext.stopNavigation()
     }

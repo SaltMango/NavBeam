@@ -227,9 +227,108 @@ class DashFramePipelineTest {
         registry.release()
     }
 
+    @Test
+    fun renderState_detectsRendererRevisionAndDeduplicatesSubMinuteEtaJitter() {
+        val renderer = RecordingDashRenderer()
+        val base = RenderState(
+            centerLatBucket = 100L,
+            centerLngBucket = 200L,
+            zoom = 16,
+            bearingBucket = 0,
+            routePointsSize = 2,
+            panX = 0f,
+            panY = 0f,
+            renderer = renderer,
+            etaMinutes = 12,
+            etaArrivalMinuteBucket = 1_700_000_000_000L / 60_000L,
+            rendererRevision = 1L,
+        )
+        // Jitter within the same minute keeps RenderState equal.
+        val sameMinute = base.copy(etaArrivalMinuteBucket = (1_700_000_000_000L + 15_000L) / 60_000L)
+        assertEquals(base, sameMinute)
+
+        // Crossing a minute boundary or loading a new tile revision marks frame dirty.
+        assertNotEquals(base, base.copy(etaArrivalMinuteBucket = base.etaArrivalMinuteBucket + 1L))
+        assertNotEquals(base, base.copy(rendererRevision = 2L))
+    }
+
+    @Test
+    fun renderAndSubmitFrame_usesDirectCanvasDrawWhenNoPreviewSubscribers() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+            override val encoder = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs() = 1_000L
+            override fun monotonicNanos() = 1_000_000_000L
+        }
+        val registry = testMapRegistry(MapProviderMode.ROUTES)
+        val profile = DashTestProfiles.testProfile()
+        var submitDrawCalls = 0
+        var submitFrameCalls = 0
+        val recordingStreamer = object : FrameStreamer {
+            private var running = false
+            override suspend fun start(config: StreamerConfig) { running = true }
+            override suspend fun submitFrame(bitmap: Bitmap) { submitFrameCalls++ }
+            override suspend fun submitDraw(drawBlock: (android.graphics.Canvas) -> Unit) { submitDrawCalls++ }
+            override fun setFrameDuration(durationMs: Long) = Unit
+            override fun stop() { running = false }
+            override fun updateBitrate(bitrate: Int) = Unit
+            override fun setFailureListener(listener: StreamFailureListener) = Unit
+            override fun getMetrics() = StreamerMetrics(0, 0, 0, 0, 0, 0, "Hardware")
+            override fun isRunning() = running
+        }
+
+        val pipeline = DashFramePipeline(
+            session = DashSession(backgroundScope, { profile }, dispatchers, clock),
+            activeMapSystem = registry.activeSystem,
+            cameraController = DefaultCameraController(clock),
+            frameStreamer = recordingStreamer,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            timeSource = clock,
+            profileProvider = { profile },
+            streamQualityProvider = { "Max" },
+            navModeProvider = { "Map" },
+            routeColorProvider = { 0 },
+            routeWidthProvider = { 8f },
+            customFpsProvider = { 4 },
+            customBitrateProvider = { 200 },
+            navigationStateProvider = { NavigationState() },
+            navigationRouteProvider = { null },
+            navSnapshotProvider = { NavCoordinatorSnapshot() },
+            locationProvider = { null },
+            lastKnownLocationProvider = { null },
+            incomingCallCallerProvider = { null },
+            userWantsProjectionProvider = { true },
+            onStartMediaForwarding = {},
+            onStopMediaForwarding = {},
+            onLocationProfileChanged = {},
+            onFollowModeChanged = {},
+            onZoomChanged = {},
+            onHeadingUpChanged = {},
+            onReconnectCounted = {},
+            onFatalStreamFailure = {},
+        )
+
+        pipeline.startStreamPipeline(initialBitrate = 450_000, forceSoftware = false)
+        pipeline.renderAndSubmitFrame()
+        pipeline.renderAndSubmitFrame()
+
+        assertEquals(2, submitDrawCalls)
+        assertEquals(0, submitFrameCalls)
+        pipeline.stopStreamPipeline()
+        registry.release()
+    }
+
     private object NoFrames : FrameStreamer {
         override suspend fun start(config: StreamerConfig) = error("Streaming should not start")
         override suspend fun submitFrame(bitmap: Bitmap) = error("No frames should be submitted")
+        override suspend fun submitDraw(drawBlock: (android.graphics.Canvas) -> Unit) =
+            error("No frames should be submitted")
         override fun setFrameDuration(durationMs: Long) = Unit
         override fun stop() = Unit
         override fun updateBitrate(bitrate: Int) = Unit

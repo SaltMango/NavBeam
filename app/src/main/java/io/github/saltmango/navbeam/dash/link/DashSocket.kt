@@ -96,7 +96,10 @@ class DashSocket(
                 it.bind(InetSocketAddress(rxPort))
                 network?.bindSocket(it)
             }
-            rtp = DatagramSocket().also { network?.bindSocket(it) }
+            rtp = DatagramSocket().also {
+                runCatching { it.sendBufferSize = 256 * 1024 }
+                network?.bindSocket(it)
+            }
             AppLog.i(TAG) {
                 "Sockets open — TX :$ctrlPort->$broadcastIp:$ctrlPort (broadcast), RX :$rxPort, RTP->$dashIp:$rtpPort"
             }

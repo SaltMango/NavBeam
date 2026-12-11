@@ -92,7 +92,14 @@ class NalProcessor(
             AppLog.w(TAG, "IDR with no SPS/PPS cached — display may not decode")
         }
         val nal = if (s != null && p != null) {
-            s + START_CODE_4 + p + START_CODE_4 + idr
+            ByteArray(s.size + 4 + p.size + 4 + idr.size).also { out ->
+                var pos = 0
+                s.copyInto(out, pos); pos += s.size
+                START_CODE_4.copyInto(out, pos); pos += 4
+                p.copyInto(out, pos); pos += p.size
+                START_CODE_4.copyInto(out, pos); pos += 4
+                idr.copyInto(out, pos)
+            }
         } else idr
         if (++idrCount <= 3) AppLog.w(TAG, "emit IDR #$idrCount (${nal.size}B bundled)")
         onNal(nal, true)

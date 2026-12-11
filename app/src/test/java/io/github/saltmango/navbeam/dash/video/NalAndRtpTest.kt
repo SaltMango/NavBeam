@@ -29,6 +29,12 @@ class NalAndRtpTest {
         assertTrue(bundledOut[0].second)
         assertEquals(0x00, bundledOut[0].first[2].toInt() and 0xFF)
         assertEquals(31, bundledOut[0].first[3].toInt() and 0xFF)
+        val expectedBundled = byteArrayOf(
+            0x67, 0x42, 0x00, 31,
+            0, 0, 0, 1, 0x68, 0xCE.toByte(),
+            0, 0, 0, 1, 0x65, 0x88.toByte(),
+        )
+        assertTrue(expectedBundled.contentEquals(bundledOut[0].first))
 
         val standaloneOut = mutableListOf<Pair<ByteArray, Boolean>>()
         val standaloneProc = NalProcessor(

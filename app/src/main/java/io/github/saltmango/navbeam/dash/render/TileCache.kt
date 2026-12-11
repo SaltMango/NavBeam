@@ -105,8 +105,9 @@ class TileCache internal constructor(
     fun existsOnDisk(key: String): Boolean = pinnedFile(key).exists() || diskFile(key).exists()
 
     fun loadDisk(key: String): Bitmap? {
+        memory.get(key)?.let { return it }
         val f = pinnedFile(key).takeIf { it.exists() } ?: diskFile(key).takeIf { it.exists() } ?: return null
-        return BitmapFactory.decodeFile(f.absolutePath)
+        return BitmapFactory.decodeFile(f.absolutePath)?.also { memory.put(key, it) }
     }
 
     fun saveDiskAndMemory(key: String, bytes: ByteArray, bitmap: Bitmap, persistent: Boolean = false) {

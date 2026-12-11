@@ -36,6 +36,7 @@ internal class TileProvider(
     private val dispatchers: AppDispatchers,
     private val cache: TileCache,
     private val source: TileSource,
+    private val onTileLoaded: () -> Unit = {},
     private val publishProgress: (PrefetchProgress) -> Unit,
 ) {
     companion object {
@@ -64,7 +65,10 @@ internal class TileProvider(
 
         if (inflight.add(key)) {
             scope.launch(dispatchers.io) {
-                source.loadVisible(cache, z, xw, y, key)?.let { cache.putMemory(key, it) }
+                source.loadVisible(cache, z, xw, y, key)?.let {
+                    cache.putMemory(key, it)
+                    onTileLoaded()
+                }
             }.invokeOnCompletion { inflight.remove(key) }
         }
         return memBmp ?: cache.loadDisk(key)

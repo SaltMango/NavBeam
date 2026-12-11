@@ -7,12 +7,15 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
 
 /**
- * MediaCodec H.264 encoder configured entirely by the active display profile
- * (resolution, FPS hint, CBR bitrate, and AVC level).
+ * MediaCodec H.264 encoder configured by the active display profile
+ * (resolution, FPS hint, CBR bitrate, and AVC level) with asynchronous callback draining
+ * for minimal end-to-end encode latency.
  */
 class DashEncoder(
     private val onEncodedData: (ByteArray, Boolean) -> Unit,
@@ -22,53 +25,147 @@ class DashEncoder(
     val fps: Int,
     val initialBitrate: Int,
     val h264Level: String,
+    private val onEncodedDataWithPts: ((ByteArray, Boolean, Long) -> Unit)? = null,
 ) : EncoderWrapper {
     companion object {
         const val ENCODER_RELEASE_TIMEOUT_MS = 15_000L
 
-        private const val MIME             = MediaFormat.MIMETYPE_VIDEO_AVC
-        private const val DRAIN_TIMEOUT_US = 10_000L
-        private const val TAG              = "DashEncoder"
+        private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
+        private const val I_FRAME_INTERVAL_SEC = 2
+        private const val TAG = "DashEncoder"
     }
 
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
+    private var callbackThread: HandlerThread? = null
+    private var callbackHandler: Handler? = null
     var encoderName: String = ""; private set
 
     private var currentBitrate = initialBitrate
-    private val bitrateBundle  = Bundle(1)
+    private val bitrateBundle = Bundle(1)
+    private val syncBundle = Bundle(1).apply {
+        putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+    }
+
+    @Volatile private var released = false
+    @Volatile private var asyncError: MediaCodec.CodecException? = null
+    private var firstFramePtsUs = -1L
+    private var lastPtsMs = 0L
 
     override fun prepare() {
-        val baseFormat = buildFormat(includeLevel = true)
-        val name = if (forceSoftware) selectSoftwareEncoder(baseFormat) else selectHardwareEncoder(baseFormat)
-        val tryCreate: (String?, MediaFormat) -> MediaCodec = { codecName, fmt ->
-            (if (codecName != null) MediaCodec.createByCodecName(codecName)
-             else MediaCodec.createEncoderByType(MIME)).also { c ->
-                encoderName = c.name
-                Log.i(TAG, "Encoder: $encoderName (forcedSoftware=$forceSoftware)")
-                c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                inputSurface = c.createInputSurface()
-                c.start()
+        released = false
+        asyncError = null
+        firstFramePtsUs = -1L
+        lastPtsMs = 0L
+
+        val thread = HandlerThread("DashEncoderCallback").apply { start() }
+        val handler = Handler(thread.looper)
+        callbackThread = thread
+        callbackHandler = handler
+
+        val fullFormat = buildFormat(includeLevel = true, includeLowLatency = true)
+        val name = if (forceSoftware) selectSoftwareEncoder(fullFormat) else selectHardwareEncoder(fullFormat)
+
+        val callback = object : MediaCodec.Callback() {
+            override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
+
+            override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit
+
+            override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
+                Log.w(TAG, "Async MediaCodec error: ${e.message}")
+                asyncError = e
+            }
+
+            override fun onOutputBufferAvailable(
+                codec: MediaCodec,
+                index: Int,
+                info: MediaCodec.BufferInfo,
+            ) {
+                if (released) return
+                try {
+                    val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                    val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                    val ptsMs = if (isConfig) {
+                        lastPtsMs
+                    } else {
+                        val ptsUs = info.presentationTimeUs
+                        if (firstFramePtsUs < 0L) firstFramePtsUs = ptsUs
+                        ((ptsUs - firstFramePtsUs) / 1000L).coerceAtLeast(0L).also { lastPtsMs = it }
+                    }
+                    val buf = codec.getOutputBuffer(index)
+                    if (buf != null && info.size > 0) {
+                        buf.position(info.offset)
+                        buf.limit(info.offset + info.size)
+                        val data = ByteArray(info.size).also { buf.get(it) }
+                        if (onEncodedDataWithPts != null) {
+                            onEncodedDataWithPts.invoke(data, isKey, ptsMs)
+                        } else {
+                            onEncodedData(data, isKey)
+                        }
+                    }
+                } catch (e: IllegalStateException) {
+                    if (!released) Log.w(TAG, "Output buffer callback failed: ${e.message}")
+                } finally {
+                    runCatching { codec.releaseOutputBuffer(index, false) }
+                }
             }
         }
 
-        codec = runCatching { tryCreate(name, baseFormat) }.getOrElse { e1 ->
-            Log.w(TAG, "Encoder $name rejected format with level: ${e1.message}. Retrying without level...")
-            runCatching { tryCreate(name, buildFormat(includeLevel = false)) }.getOrElse { e2 ->
-                Log.w(TAG, "Encoder $name rejected level-less format: ${e2.message}. Falling back to default system encoder...")
-                runCatching { tryCreate(null, baseFormat) }.getOrElse { e3 ->
-                    Log.w(TAG, "Default encoder rejected format with level: ${e3.message}. Retrying without level...")
-                    tryCreate(null, buildFormat(includeLevel = false))
+        val tryCreate: (String?, MediaFormat) -> MediaCodec = { codecName, fmt ->
+            val created = if (codecName != null) MediaCodec.createByCodecName(codecName)
+            else MediaCodec.createEncoderByType(MIME)
+            var surface: Surface? = null
+            try {
+                encoderName = created.name
+                Log.i(TAG, "Encoder: $encoderName (forcedSoftware=$forceSoftware)")
+                created.setCallback(callback, handler)
+                created.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                surface = created.createInputSurface()
+                created.start()
+                inputSurface = surface
+                created
+            } catch (t: Throwable) {
+                runCatching { surface?.release() }
+                runCatching { created.release() }
+                throw t
+            }
+        }
+
+        try {
+            codec = runCatching { tryCreate(name, fullFormat) }.getOrElse { e1 ->
+                Log.w(TAG, "Encoder $name rejected full format: ${e1.message}. Retrying without level...")
+                runCatching { tryCreate(name, buildFormat(includeLevel = false, includeLowLatency = true)) }.getOrElse { e2 ->
+                    Log.w(TAG, "Encoder $name rejected low-latency format: ${e2.message}. Retrying minimal...")
+                    runCatching { tryCreate(name, buildFormat(includeLevel = false, includeLowLatency = false)) }.getOrElse { e3 ->
+                        Log.w(TAG, "Named encoder failed: ${e3.message}. Falling back to default encoder...")
+                        runCatching { tryCreate(null, buildFormat(includeLevel = true, includeLowLatency = false)) }.getOrElse {
+                            tryCreate(null, buildFormat(includeLevel = false, includeLowLatency = false))
+                        }
+                    }
                 }
             }
+        } catch (t: Throwable) {
+            thread.quitSafely()
+            callbackThread = null
+            callbackHandler = null
+            throw t
         }
     }
 
     override fun release() {
+        released = true
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
         codec = null
-        inputSurface?.release(); inputSurface = null
+        runCatching { inputSurface?.release() }
+        inputSurface = null
+        callbackThread?.quitSafely()
+        runCatching { callbackThread?.join(500) }
+        callbackThread = null
+        callbackHandler = null
+        asyncError = null
+        firstFramePtsUs = -1L
+        lastPtsMs = 0L
         currentBitrate = initialBitrate
     }
 
@@ -87,26 +184,9 @@ class DashEncoder(
     }
 
     override fun drain() {
-        val codec = codec ?: return
-        val info = MediaCodec.BufferInfo()
-        while (true) {
-            val idx = codec.dequeueOutputBuffer(info, DRAIN_TIMEOUT_US)
-            when {
-                idx == MediaCodec.INFO_TRY_AGAIN_LATER -> break
-                idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
-                idx >= 0 -> {
-                    val buf = codec.getOutputBuffer(idx) ?: run {
-                        codec.releaseOutputBuffer(idx, false); continue
-                    }
-                    val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-                    if (info.size > 0) {
-                        val data = ByteArray(info.size).also { buf.get(it) }
-                        onEncodedData(data, isKey)
-                    }
-                    codec.releaseOutputBuffer(idx, false)
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
-                }
-            }
+        asyncError?.let { err ->
+            asyncError = null
+            throw err
         }
     }
 
@@ -123,26 +203,38 @@ class DashEncoder(
     override fun requestSyncFrame() {
         val c = codec ?: return
         runCatching {
-            c.setParameters(Bundle(1).apply {
-                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
-            })
+            c.setParameters(syncBundle)
             Log.d(TAG, "IDR sync frame requested")
         }.onFailure { Log.w(TAG, "requestSyncFrame failed: ${it.message}") }
     }
 
-    private fun buildFormat(includeLevel: Boolean): MediaFormat =
+    private fun buildFormat(includeLevel: Boolean, includeLowLatency: Boolean): MediaFormat =
         MediaFormat.createVideoFormat(MIME, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(
+                MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
+            )
             setInteger(MediaFormat.KEY_BIT_RATE, initialBitrate)
-            setInteger(MediaFormat.KEY_BITRATE_MODE,
-                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            setInteger(
+                MediaFormat.KEY_BITRATE_MODE,
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
+            )
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4)
-            setInteger(MediaFormat.KEY_PROFILE,
-                MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
+            setInteger(
+                MediaFormat.KEY_PROFILE,
+                MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,
+            )
             if (includeLevel) {
                 setInteger(MediaFormat.KEY_LEVEL, resolveAvcLevel(h264Level))
+            }
+            if (includeLowLatency) {
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                setInteger(MediaFormat.KEY_OPERATING_RATE, maxOf(fps, 30))
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    setInteger(MediaFormat.KEY_LATENCY, 1)
+                }
             }
         }
 

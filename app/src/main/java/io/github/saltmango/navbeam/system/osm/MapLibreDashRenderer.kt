@@ -79,6 +79,10 @@ internal class MapLibreDashRenderer(
         return session
     }
 
+    companion object {
+        private const val RENDER_WAIT_MS = 180L
+    }
+
     @Synchronized
     override fun draw(canvas: Canvas, frame: DashMapFrame) {
         val w = canvas.width
@@ -86,7 +90,7 @@ internal class MapLibreDashRenderer(
         val renderer = sessionFor(w, h) ?: return
         val files = archives()
         val content = MapContent(frame.mapStyle, files, frame.route, frame.routeColor, frame.routeWidth)
-        renderer.request(VectorFrame(frame, content))
+        renderer.requestAndWait(VectorFrame(frame, content), RENDER_WAIT_MS)
         canvas.drawColor(if (frame.mapStyle == DashMapStyle.Night) 0xff070b10.toInt() else 0xfff3f0df.toInt())
         val positions = renderer.present(canvas)
         positions?.destination?.let { (x, y) ->

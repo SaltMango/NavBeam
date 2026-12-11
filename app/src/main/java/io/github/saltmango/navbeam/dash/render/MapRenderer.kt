@@ -10,11 +10,13 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapFrame
 import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.RouteWidthScale
 import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
+import kotlin.math.abs
 
 /**
  * Draws the navigation frame for the dash display.
@@ -156,6 +158,28 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
     private val tiltSrc = FloatArray(8)
     private val tiltDst = FloatArray(8)
 
+    // Pre-computed normalized [0..1] Web Mercator route coordinates eliminate per-frame trig.
+    private var cachedRouteRef: List<GeoPoint>? = null
+    private var cachedRouteSize = -1
+    private var cachedNormX = DoubleArray(0)
+    private var cachedNormY = DoubleArray(0)
+
+    private fun ensureRouteNorm(route: List<GeoPoint>) {
+        if (route === cachedRouteRef && route.size == cachedRouteSize) return
+        val n = route.size
+        val nx = if (cachedNormX.size >= n) cachedNormX else DoubleArray(n)
+        val ny = if (cachedNormY.size >= n) cachedNormY else DoubleArray(n)
+        for (i in 0 until n) {
+            val pt = route[i]
+            nx[i] = Mercator.lngToTileX(pt.lng, 0)
+            ny[i] = Mercator.latToTileY(pt.lat, 0)
+        }
+        cachedNormX = nx
+        cachedNormY = ny
+        cachedRouteRef = route
+        cachedRouteSize = n
+    }
+
     fun draw(canvas: Canvas, f: DashMapFrame) {
         val w = canvas.width
         val h = canvas.height
@@ -209,6 +233,7 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
         }
 
         if (f.route.size >= 2) {
+            ensureRouteNorm(f.route)
             val mapZoom = (f.zoom - 1).coerceAtLeast(0).toFloat()
             routeCasing.color = if (isNight) 0xFF0A0D12.toInt() else Color.WHITE
             routeCasing.alpha = if (isNight) 220 else 150
@@ -220,11 +245,62 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
                 mapZoom,
                 baseCasingDelta = 6f,
             )
+
+            val worldScale = (1 shl f.zoom).toDouble()
+            val pxScale = worldScale * ts
+            val visMinX = txMin.toDouble() / worldScale
+            val visMaxX = (txMax + 1).toDouble() / worldScale
+            val visMinY = tyMin.toDouble() / worldScale
+            val visMaxY = (tyMax + 1).toDouble() / worldScale
+            val cull = visMinX >= 0.0 && visMaxX <= 1.0
+
+            val nx = cachedNormX
+            val ny = cachedNormY
+            val n = f.route.size
             routePath.reset()
-            routePath.moveTo(sx(f.route[0].lng), sy(f.route[0].lat))
-            for (i in 1 until f.route.size) routePath.lineTo(sx(f.route[i].lng), sy(f.route[i].lat))
-            canvas.drawPath(routePath, routeCasing)
-            canvas.drawPath(routePath, routePaint)
+            var hasSegment = false
+            var needMove = true
+            var lastX = Float.NaN
+            var lastY = Float.NaN
+            var prevX = nx[0]
+            var prevY = ny[0]
+            for (i in 1 until n) {
+                val curX = nx[i]
+                val curY = ny[i]
+                val trivialReject = cull && (
+                    (prevX < visMinX && curX < visMinX) ||
+                    (prevX > visMaxX && curX > visMaxX) ||
+                    (prevY < visMinY && curY < visMinY) ||
+                    (prevY > visMaxY && curY > visMaxY)
+                )
+                if (trivialReject) {
+                    needMove = true
+                } else {
+                    if (needMove) {
+                        val px0 = (prevX * pxScale - left).toFloat()
+                        val py0 = (prevY * pxScale - top).toFloat()
+                        routePath.moveTo(px0, py0)
+                        lastX = px0
+                        lastY = py0
+                        needMove = false
+                    }
+                    val px1 = (curX * pxScale - left).toFloat()
+                    val py1 = (curY * pxScale - top).toFloat()
+                    val isLast = i == n - 1
+                    if (isLast || abs(px1 - lastX) >= 1.5f || abs(py1 - lastY) >= 1.5f) {
+                        routePath.lineTo(px1, py1)
+                        lastX = px1
+                        lastY = py1
+                        hasSegment = true
+                    }
+                }
+                prevX = curX
+                prevY = curY
+            }
+            if (hasSegment) {
+                canvas.drawPath(routePath, routeCasing)
+                canvas.drawPath(routePath, routePaint)
+            }
         }
 
         if (f.destLat != null && f.destLng != null) {
