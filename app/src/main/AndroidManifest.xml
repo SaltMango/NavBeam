@@ -35,6 +35,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"
         tools:targetApi="34" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Answer / reject the live call from the dash joystick (TelecomManager). Runtime-granted. -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
 
@@ -131,6 +132,7 @@
         <service
             android:name=".dash.link.DashKeepAliveService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice|location" />
 
         <!-- Notification listener: grants MediaSessionManager access (now-playing → display media tag)

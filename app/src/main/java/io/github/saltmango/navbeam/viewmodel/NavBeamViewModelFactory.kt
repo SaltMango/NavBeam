@@ -62,7 +62,11 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
                 }
             },
             dispatchers = container.appDispatchers,
-            onShutdownVoice = { container.voiceManager.shutdown() },
+            onClearUiCallbacks = {
+                container.onFollowModeChanged = null
+                container.onZoomChanged = null
+                container.onHeadingUpChanged = null
+            },
         )
         vm
     }

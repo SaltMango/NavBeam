@@ -47,6 +47,7 @@ import io.github.saltmango.navbeam.viewmodel.GpsStatus
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 @Composable
 fun DashScreen(
@@ -465,6 +466,36 @@ fun DashScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if (ui.hasRoute || ui.destinationName != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            NavBeamProgressBar(
+                                progress = if (ui.recalculating || ui.offRoute) null else ui.routeProgressFraction,
+                                height = 4.dp,
+                                color = if (ui.offRoute || ui.recalculating) colors.warn else colors.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            val pctText = when {
+                                ui.arrived -> "100%"
+                                ui.recalculating || ui.offRoute -> "Reroute"
+                                ui.routeProgressFraction != null ->
+                                    "${(ui.routeProgressFraction!! * 100f).roundToInt().coerceIn(0, 100)}%"
+                                else -> "…"
+                            }
+                            Text(
+                                text = pctText,
+                                color = colors.textLo,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = GeistMonoFamily,
+                            )
                         }
                     }
                 }

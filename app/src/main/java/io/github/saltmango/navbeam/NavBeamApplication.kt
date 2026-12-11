@@ -39,6 +39,7 @@ class NavBeamApplication : Application() {
     }
 
     override fun onTerminate() {
+        container.voiceManager.shutdown()
         container.mapSystems.release()
         super.onTerminate()
     }

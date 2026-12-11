@@ -60,6 +60,7 @@ data class DashUiState(
     val retryAttempt: Int = 0,
     val mapZoom: Int = 16,
     val remainingKm: Double? = null,
+    val routeProgressFraction: Float? = null,
     val etaMinutes: Int? = null,
     val etaArrival: String? = null,
     val maneuver: String? = null,
@@ -68,6 +69,7 @@ data class DashUiState(
     val hasRoute: Boolean = false,
     val offRoute: Boolean = false,
     val recalculating: Boolean = false,
+    val arrived: Boolean = false,
     val headingUp: Boolean = true,
     val followMode: Boolean = true,
     val adjustMode: Boolean = true,
@@ -109,7 +111,7 @@ class DashViewModel(
     private val bindCoordinatorEvents: () -> Unit,
     private val currentLocationProvider: () -> io.github.saltmango.navbeam.core.NavigationLocation?,
     private val dispatchers: AppDispatchers = AppDispatchers,
-    private val onShutdownVoice: () -> Unit = {},
+    private val onClearUiCallbacks: () -> Unit = {},
 ) : ViewModel() {
 
     companion object {
@@ -134,7 +136,10 @@ class DashViewModel(
     val appState: StateFlow<ApplicationState> = _appState.asStateFlow()
 
     init {
-        framePipeline.syncNavMode(_ui.value.navMode, streaming = false)
+        framePipeline.syncNavMode(
+            _ui.value.navMode,
+            streaming = connectionCoordinator.state.value.stage == LinkConnectionStage.STREAMING,
+        )
 
         attachSessionBridge(
             hardwareInputBridge,
@@ -174,11 +179,13 @@ class DashViewModel(
                         riderLng = nav.riderLng,
                         riderBearing = nav.riderBearing,
                         remainingKm = nav.remainingKm,
+                        routeProgressFraction = nav.routeProgressFraction,
                         etaMinutes = nav.etaMinutes,
                         etaArrival = nav.etaArrival,
                         maneuver = nav.maneuver,
                         offRoute = nav.offRoute,
                         recalculating = nav.recalculating,
+                        arrived = nav.arrived,
                         nextTurnDistanceM = nav.nextTurnDistanceM,
                     )
                 }
@@ -322,9 +329,9 @@ class DashViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        connectionCoordinator.shutdown()
-        navigationCoordinator.shutdown()
-        onShutdownVoice()
+        // Dash connection, projection, and foreground keep-alive are process-wide in AppContainer
+        // so closing MainActivity never interrupts an active ride stream; only release ViewModel UI hooks.
+        onClearUiCallbacks()
     }
 
     private fun LinkConnectionStage.toUiStage(): ConnStage = when (this) {

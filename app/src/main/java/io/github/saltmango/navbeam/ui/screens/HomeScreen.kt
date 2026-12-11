@@ -54,6 +54,7 @@ import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
@@ -251,7 +252,8 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val activeDest = routeState.destination
-                if (dashUi.stage == ConnStage.STREAMING && activeDest != null) {
+                val activeDestName = dashUi.destinationName ?: activeDest?.name
+                if (dashUi.stage == ConnStage.STREAMING && activeDestName != null) {
                     NavBeamCard(
                         glow = true,
                         padding = 16.dp,
@@ -276,13 +278,13 @@ fun HomeScreen(
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        text = "ACTIVE GUIDANCE",
+                                        text = if (dashUi.arrived) "ARRIVED" else "ACTIVE GUIDANCE",
                                         color = colors.primary,
                                         style = NavBeamTheme.typography.badge,
                                     )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = activeDest.name.ifBlank { "Dropped Pin" },
+                                        text = activeDestName.ifBlank { "Dropped Pin" },
                                         color = colors.textHi,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
@@ -294,22 +296,80 @@ fun HomeScreen(
                                 NavBeamBadge(label = "LIVE", tone = ChipTone.Primary)
                             }
 
+                            val distText = dashUi.remainingKm?.let { km ->
+                                if (km < 1.0) "${((km * 1000.0).roundToInt() / 10) * 10} m left"
+                                else "%.1f km left".format(Locale.US, km)
+                            } ?: routeState.distanceText
+                            val etaMinText = dashUi.etaMinutes?.let { min ->
+                                if (min <= 0) "<1 min" else "$min min"
+                            } ?: routeState.durationText
+                            val arrivalText = (dashUi.etaArrival ?: routeState.etaText)?.let { "ETA $it" }
+
                             val metrics = listOfNotNull(
-                                routeState.distanceText,
-                                routeState.durationText,
-                                routeState.etaText?.let { "ETA $it" },
+                                distText,
+                                etaMinText,
+                                arrivalText,
                             ).joinToString("  ·  ")
 
-                            if (metrics.isNotEmpty()) {
+                            val maneuverText = when {
+                                dashUi.arrived -> "Arrived at destination"
+                                dashUi.recalculating || dashUi.offRoute -> "Rerouting…"
+                                !dashUi.maneuver.isNullOrBlank() -> dashUi.maneuver
+                                else -> null
+                            }
+
+                            if (metrics.isNotEmpty() || maneuverText != null) {
                                 Spacer(Modifier.height(12.dp))
                                 NavBeamDivider()
                                 Spacer(Modifier.height(10.dp))
+                                if (maneuverText != null) {
+                                    Text(
+                                        text = maneuverText,
+                                        color = if (dashUi.offRoute || dashUi.recalculating) colors.warn else colors.primary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = GeistFamily,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (metrics.isNotEmpty()) Spacer(Modifier.height(4.dp))
+                                }
+                                if (metrics.isNotEmpty()) {
+                                    Text(
+                                        text = metrics,
+                                        color = colors.textHi,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = GeistFamily,
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                NavBeamProgressBar(
+                                    progress = if (dashUi.recalculating || dashUi.offRoute) null else dashUi.routeProgressFraction,
+                                    height = 5.dp,
+                                    color = if (dashUi.offRoute || dashUi.recalculating) colors.warn else colors.primary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                val progressLabel = when {
+                                    dashUi.arrived -> "100%"
+                                    dashUi.recalculating || dashUi.offRoute -> "Reroute"
+                                    dashUi.routeProgressFraction != null ->
+                                        "${(dashUi.routeProgressFraction!! * 100f).roundToInt().coerceIn(0, 100)}%"
+                                    else -> "…"
+                                }
                                 Text(
-                                    text = metrics,
-                                    color = colors.textHi,
-                                    fontSize = 13.sp,
+                                    text = progressLabel,
+                                    color = colors.textLo,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontFamily = GeistFamily,
+                                    fontFamily = GeistMonoFamily,
                                 )
                             }
 

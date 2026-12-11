@@ -17,6 +17,8 @@ import io.github.saltmango.navbeam.dash.coordinator.DashConnectionCoordinator
 import io.github.saltmango.navbeam.dash.coordinator.DashFramePipeline
 import io.github.saltmango.navbeam.dash.coordinator.DashHardwareInputBridge
 import io.github.saltmango.navbeam.dash.coordinator.DashNavigationCoordinator
+import io.github.saltmango.navbeam.dash.link.DashKeepAliveService
+import io.github.saltmango.navbeam.dash.link.DashLiveNotificationState
 import io.github.saltmango.navbeam.dash.link.DashSession
 import io.github.saltmango.navbeam.dash.link.DashWifiConfig
 import io.github.saltmango.navbeam.dash.link.DashWifiManager
@@ -72,7 +74,9 @@ import io.github.saltmango.navbeam.system.routes.RoutesMapSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.File
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -541,6 +545,8 @@ class AppContainer(context: Context) {
         )
     }
 
+    private var liveNotificationObserverStarted = false
+
     fun bindDashCoordinators() {
         dashNavigationCoordinator.onNavigationState = { navState -> dashSession.updateNavigation(navState) }
         dashNavigationCoordinator.onLocationUpdated = { loc -> dashFramePipeline.evaluateMotionProfile(loc) }
@@ -553,6 +559,35 @@ class AppContainer(context: Context) {
             locationTracker.location.map { it?.toNavigationLocation() }
         )
         dashConnectionCoordinator.bind()
+
+        if (!liveNotificationObserverStarted) {
+            liveNotificationObserverStarted = true
+            applicationScope.launch(appDispatchers.default) {
+                combine(
+                    dashConnectionCoordinator.state,
+                    dashNavigationCoordinator.state,
+                ) { conn, nav ->
+                    DashLiveNotificationState(
+                        stage = conn.stage,
+                        destinationName = nav.destinationName,
+                        hasDestination = nav.hasDestination,
+                        hasRoute = nav.hasRoute,
+                        maneuver = nav.maneuver,
+                        nextTurnDistanceM = nav.nextTurnDistanceM,
+                        remainingMeters = nav.remainingMeters,
+                        routeProgressFraction = nav.routeProgressFraction,
+                        etaMinutes = nav.etaMinutes,
+                        etaArrival = nav.etaArrival,
+                        etaArrivalMs = nav.etaArrivalMs,
+                        offRoute = nav.offRoute,
+                        recalculating = nav.recalculating,
+                        arrived = nav.arrived,
+                    )
+                }.collect { liveState ->
+                    DashKeepAliveService.updateLiveState(appContext, liveState)
+                }
+            }
+        }
     }
 
     private fun resolveRouteColorInt(): Int {

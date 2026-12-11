@@ -48,12 +48,15 @@ data class NavCoordinatorSnapshot(
     val riderBearing: Float = 0f,
     val remainingMeters: Double? = null,
     val remainingKm: Double? = null,
+    val totalRouteMeters: Double? = null,
+    val routeProgressFraction: Float? = null,
     val etaMinutes: Int? = null,
     val etaArrival: String? = null,
     val etaArrivalMs: Long = 0L,
     val maneuver: String? = null,
     val offRoute: Boolean = false,
     val recalculating: Boolean = false,
+    val arrived: Boolean = false,
     val nextTurnDistanceM: Double? = null,
 )
 
@@ -196,9 +199,12 @@ class DashNavigationCoordinator(
                         routePoints = precomputedRoute.geometry,
                         remainingMeters = precomputedRoute.totalMeters,
                         remainingKm = precomputedRoute.totalMeters / 1000.0,
+                        totalRouteMeters = precomputedRoute.totalMeters,
+                        routeProgressFraction = 0f,
                         etaMinutes = (precomputedRoute.totalSeconds / 60.0).roundToInt(),
                         recalculating = false,
                         offRoute = false,
+                        arrived = false,
                     )
                 }
                 AppLog.i(TAG) {
@@ -212,6 +218,9 @@ class DashNavigationCoordinator(
                         hasDestination = true,
                         hasRoute = false,
                         routePoints = emptyList(),
+                        totalRouteMeters = null,
+                        routeProgressFraction = null,
+                        arrived = false,
                     )
                 }
                 fetchRoute(lat, lng, stops)
@@ -224,6 +233,9 @@ class DashNavigationCoordinator(
                     hasDestination = false,
                     hasRoute = false,
                     routePoints = emptyList(),
+                    totalRouteMeters = null,
+                    routeProgressFraction = null,
+                    arrived = false,
                 )
             }
             navEngine.clearDestination()
@@ -248,12 +260,15 @@ class DashNavigationCoordinator(
                 routePoints = emptyList(),
                 remainingMeters = null,
                 remainingKm = null,
+                totalRouteMeters = null,
+                routeProgressFraction = null,
                 etaMinutes = null,
                 etaArrival = null,
                 etaArrivalMs = 0L,
                 maneuver = null,
                 offRoute = false,
                 recalculating = false,
+                arrived = false,
                 nextTurnDistanceM = null,
             )
         }
@@ -313,7 +328,15 @@ class DashNavigationCoordinator(
                     onRouteReset?.invoke()
                     navEngine.setRoute(compRoute)
                     onRouteGeometryUpdated?.invoke(r.geometry)
-                    _state.update { it.copy(hasRoute = true, routePoints = r.geometry) }
+                    _state.update {
+                        it.copy(
+                            hasRoute = true,
+                            routePoints = r.geometry,
+                            totalRouteMeters = r.totalMeters,
+                            routeProgressFraction = 0f,
+                            arrived = false,
+                        )
+                    }
                     AppLog.i(TAG) { "Route ready: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m" }
                 }
                 is RouteOutcome.Failure -> {
@@ -345,6 +368,14 @@ class DashNavigationCoordinator(
             null
         }
 
+        val totalMeters = navEngine.currentRoute()?.totalMeters
+        val arrived = navState.destination.arrived
+        val progressFraction = computeRouteProgressFraction(
+            totalMeters = totalMeters,
+            remainingMeters = navState.progress.remainingDistance,
+            arrived = arrived,
+        )
+
         _state.update {
             it.copy(
                 hasGps = latestLoc != null,
@@ -354,12 +385,15 @@ class DashNavigationCoordinator(
                 riderBearing = navState.gps.riderBearing,
                 remainingMeters = navState.progress.remainingDistance,
                 remainingKm = navState.progress.remainingDistance?.let { d -> d / 1000.0 },
+                totalRouteMeters = totalMeters,
+                routeProgressFraction = progressFraction,
                 etaMinutes = navState.progress.etaSeconds?.let { s -> (s / 60.0).roundToInt() },
                 etaArrival = etaArrivalFormatted,
                 etaArrivalMs = etaArrivalMs,
                 maneuver = navState.maneuver.nextManeuver?.instruction,
                 offRoute = navState.progress.offRoute,
                 recalculating = navState.progress.recalculating,
+                arrived = arrived,
                 nextTurnDistanceM = nextTurnM,
                 hasDestination = navState.destination.destination != null,
             )
@@ -443,4 +477,14 @@ class DashNavigationCoordinator(
         totalSeconds = totalSeconds,
         cumulative = cumulative,
     )
+
+    private fun computeRouteProgressFraction(
+        totalMeters: Double?,
+        remainingMeters: Double?,
+        arrived: Boolean,
+    ): Float? {
+        if (arrived) return 1f
+        if (totalMeters == null || totalMeters <= 0.0 || remainingMeters == null) return null
+        return ((totalMeters - remainingMeters) / totalMeters).toFloat().coerceIn(0f, 1f)
+    }
 }

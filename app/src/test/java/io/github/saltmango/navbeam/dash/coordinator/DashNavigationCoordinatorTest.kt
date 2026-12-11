@@ -212,5 +212,25 @@ class DashNavigationCoordinatorTest {
         assertTrue(coordinator.state.value.hasRoute)
         assertEquals(precomputed.geometry, coordinator.state.value.routePoints)
         assertEquals(300.0, coordinator.state.value.remainingMeters ?: 0.0, 0.01)
+        assertEquals(0f, coordinator.state.value.routeProgressFraction ?: -1f, 0.001f)
+
+        // Advance halfway along the 300m route and verify routeProgressFraction updates monotonically.
+        timeSource.nowMs += 2_000L
+        coordinator.onLocationSample(
+            NavigationLocation(
+                12.9726,
+                77.5956,
+                10f,
+                45f,
+                5f,
+                timeSource.nowMs,
+                timeSource.monotonicNanos(),
+            )
+        )
+        val halfwayFraction = coordinator.state.value.routeProgressFraction ?: 0f
+        assertTrue("Expected progress fraction in (0.3, 0.7), got $halfwayFraction", halfwayFraction in 0.3f..0.7f)
+
+        coordinator.exitNavigation()
+        assertEquals(null, coordinator.state.value.routeProgressFraction)
     }
 }

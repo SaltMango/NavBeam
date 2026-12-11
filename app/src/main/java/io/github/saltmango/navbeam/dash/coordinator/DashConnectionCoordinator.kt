@@ -73,6 +73,8 @@ class DashConnectionCoordinator(
     private val navModeProvider: () -> String,
     private val streamQualityProvider: () -> String,
     private val thermalThrottledProvider: () -> Boolean,
+    private val startKeepAlive: (Context) -> Unit = DashKeepAliveService::start,
+    private val stopKeepAlive: (Context) -> Unit = DashKeepAliveService::stop,
 ) {
     companion object {
         private const val TAG = "DashConnCoordinator"
@@ -302,7 +304,7 @@ class DashConnectionCoordinator(
                 "hasDest=${!destinationNameProvider().isNullOrBlank()}",
         )
 
-        DashKeepAliveService.start(appContext)
+        startKeepAlive(appContext)
 
         if (dashConfig.needsDiscovery) {
             wifiManager.findDashSsid(dashConfig.ssidPrefix)?.let { found ->
@@ -329,6 +331,9 @@ class DashConnectionCoordinator(
             return
         }
         userWantsProjection = true
+        // Re-promote the foreground service now that location permission is guaranteed so
+        // Android 14+ includes FOREGROUND_SERVICE_TYPE_LOCATION even if connect() ran earlier.
+        startKeepAlive(appContext)
         locationTracker.start()
         startRecording()
         onStartActiveModeController()
@@ -405,7 +410,7 @@ class DashConnectionCoordinator(
         autoStartProjectionOnConnect = false
         onTeardownPipeline()
         locationTracker.stop()
-        DashKeepAliveService.stop(appContext)
+        stopKeepAlive(appContext)
     }
 
     private fun giveUp(reason: String) {
