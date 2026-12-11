@@ -1,10 +1,12 @@
 package io.github.saltmango.navbeam.viewmodel
 
-import io.github.saltmango.navbeam.core.map.MapSystemRegistry
-import io.github.saltmango.navbeam.core.map.testMapRegistry
-import io.github.saltmango.navbeam.core.map.MapKeyStore
 import io.github.saltmango.navbeam.core.map.EmptyPreview
+import io.github.saltmango.navbeam.core.map.MapKeyStore
+import io.github.saltmango.navbeam.core.map.MapSystem
+import io.github.saltmango.navbeam.core.map.MapSystemCapabilities
+import io.github.saltmango.navbeam.core.map.MapSystemRegistry
 import io.github.saltmango.navbeam.core.map.RecordingDashRenderer
+import io.github.saltmango.navbeam.core.map.testMapRegistry
 import io.github.saltmango.navbeam.system.directions.DirectionsMapSystem
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapFeatures
 import io.github.saltmango.navbeam.core.AppDispatchers
@@ -603,5 +605,86 @@ class RouteViewModelTest {
             vm.onMapProviderModeChanged()
             advanceUntilIdle()
             assertEquals("51 km", vm.state.value.distanceText)
+        }
+
+    @Test
+    fun onRouteOptionsChanged_recomputesRouteInOsmMode() =
+        runTest(mainRule.dispatcher) {
+            val dispatchers = testDispatchers(mainRule.dispatcher)
+            val southernZone = InstalledZone(
+                key = ZoneKey("india", "southern-zone"),
+                countryName = "India",
+                name = "Southern Zone",
+                coverage = "Karnataka",
+                version = "india-2026-12",
+                sha256 = "a".repeat(64),
+                pmtilesFile = "southern-zone.pmtiles",
+                poiFile = "southern-zone.poi",
+                rd5Count = 1,
+                bbox = null,
+                totalBytes = 1024L,
+                downloadedAtMs = 1_700_000_000_000L,
+            )
+            val zoneStore = object : OfflineZoneStore {
+                override val catalogState: StateFlow<OfflineCatalogState> = MutableStateFlow(OfflineCatalogState())
+                override val zonesState: StateFlow<Map<ZoneKey, ZoneDownloadState>> = MutableStateFlow(emptyMap())
+                override val downloadedZones: StateFlow<Set<InstalledZone>> = MutableStateFlow(setOf(southernZone))
+                override fun refreshCatalog(force: Boolean) = Unit
+                override fun downloadZone(key: ZoneKey) = Unit
+                override fun cancelDownload(key: ZoneKey) = Unit
+                override fun deleteZone(key: ZoneKey) = Unit
+                override suspend fun importZoneFile(key: ZoneKey, uriString: String, displayName: String?) =
+                    Result.failure<String>(UnsupportedOperationException())
+                override fun mapFileFor(key: ZoneKey): File? = null
+                override fun poiFileFor(key: ZoneKey): File? = null
+                override fun segmentsDirFor(key: ZoneKey): File? = null
+            }
+
+            var routeCalls = 0
+            val osmSystem = object : MapSystem {
+                override val mode = MapProviderMode.OSM
+                override val router = RouteProvider { from, stops ->
+                    routeCalls++
+                    val meters = if (routeCalls == 1) 18_000.0 else 22_000.0
+                    RouteOutcome.Success(sampleRoute(from, stops.last()).copy(totalMeters = meters))
+                }
+                override val search = FakePlacesSearchService()
+                override val dashRenderer = RecordingDashRenderer()
+                override val inAppMap = EmptyPreview
+                override val capabilities = MapSystemCapabilities(
+                    requiresApiKey = false,
+                    supportsLiveTraffic = false,
+                    requiresOfflineZones = true,
+                    osmAttribution = "OSM",
+                ) { RouteOutcome.Failure(RouteError.INVALID_REQUEST, "unused") }
+            }
+            val repo = NavigationRepository(
+                placeStore = FakePlaceStore(),
+                routeStore = FakeRouteStore(),
+                recentStore = FakeRecentStore(),
+                dispatchers = dispatchers,
+            )
+            val vm = RouteViewModel(
+                repo = repo,
+                activeMapSystem = MutableStateFlow<MapSystem>(osmSystem).asStateFlow(),
+                lastKnownOriginProvider = { GeoPoint(12.9716, 77.5946) },
+                dispatchers = dispatchers,
+                timeSource = object : TimeSource {
+                    override fun wallTimeMs(): Long = 1_700_000_000_000L
+                    override fun monotonicNanos(): Long = 1_000_000L
+                },
+                offlineZoneStore = zoneStore,
+                onEvent = { _, _ -> },
+            )
+
+            vm.computeRoute(12.2958, 76.6394, "Mysuru")
+            advanceUntilIdle()
+            assertEquals(1, routeCalls)
+            assertEquals("18 km", vm.state.value.distanceText)
+
+            vm.onRouteOptionsChanged()
+            advanceUntilIdle()
+            assertEquals(2, routeCalls)
+            assertEquals("22 km", vm.state.value.distanceText)
         }
 }

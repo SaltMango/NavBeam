@@ -113,10 +113,13 @@ class AppContainer(context: Context) {
         )
     }
 
+    private val routeOptionsProvider: () -> RouteOptions = { SettingsStore.getRouteOptions(appContext) }
+
     private val osmSystem by lazy {
         OsmMapSystem.create(
             appContext, applicationScope, appDispatchers, timeSource,
             BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+            routeOptionsProvider = routeOptionsProvider,
         ) {
             locationTracker.lastKnown()?.let { GeoPoint(it.latitude, it.longitude) }
         }
@@ -127,7 +130,6 @@ class AppContainer(context: Context) {
     val mapSystems: MapSystemRegistry by lazy {
         val directionsKey = MapKeyStore { SettingsStore.getApiKey(appContext, MapProviderMode.DIRECTIONS) }
         val routesKey = MapKeyStore { SettingsStore.getApiKey(appContext, MapProviderMode.ROUTES) }
-        val routeOptionsProvider: () -> RouteOptions = { SettingsStore.getRouteOptions(appContext) }
         val directions = DirectionsMapSystem(
             context = appContext,
             keys = directionsKey,

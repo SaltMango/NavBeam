@@ -10,6 +10,7 @@ import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.routing.RouterSupport
 import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidAppIdentity
 import io.github.saltmango.navbeam.system.google_shared.GoogleHttpTransport
@@ -40,6 +41,14 @@ object GoogleRoutesRouter {
         options: RouteOptions = RouteOptions(),
         connectionFactory: GoogleUrlConnectionFactory = GoogleHttpTransport.defaultFactory,
     ): RouteOutcome {
+        if (options.travelMode == RouteTravelMode.CAR) {
+            return executeRequest(
+                apiKey = apiKey,
+                requestBody = buildBody(from, stops, travelMode = "DRIVE", options = options),
+                androidIdentity = androidIdentity,
+                connectionFactory = connectionFactory,
+            )
+        }
         val primary = executeRequest(
             apiKey = apiKey,
             requestBody = buildBody(from, stops, travelMode = "TWO_WHEELER", options = options),

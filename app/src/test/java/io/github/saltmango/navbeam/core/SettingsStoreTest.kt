@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.core
 
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.system.google_shared.MapsKeyManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -118,9 +119,19 @@ class SettingsStoreTest {
     fun settingsStore_persistsAndReadsRouteOptions() {
         val store = FakeKeyStore()
         assertEquals(RouteOptions(), SettingsStore.getRouteOptions(store))
+        assertEquals(RouteTravelMode.TWO_WHEELER, SettingsStore.getRouteOptions(store).travelMode)
 
-        val custom = RouteOptions(avoidTolls = true, avoidHighways = false, avoidFerries = true)
+        val custom = RouteOptions(
+            avoidTolls = true,
+            avoidHighways = false,
+            avoidFerries = true,
+            travelMode = RouteTravelMode.CAR,
+        )
         SettingsStore.setRouteOptions(store, custom)
         assertEquals(custom, SettingsStore.getRouteOptions(store))
+        assertEquals(RouteTravelMode.CAR, RouteTravelMode.fromPref("CAR"))
+        assertEquals(RouteTravelMode.TWO_WHEELER, RouteTravelMode.fromPref("unknown"))
+        assertEquals(RouteTravelMode.CAR, RouteTravelMode.fromLabel("Car"))
+        assertEquals(RouteTravelMode.TWO_WHEELER, RouteTravelMode.fromLabel("Two-Wheeler"))
     }
 }

@@ -13,6 +13,7 @@ import io.github.saltmango.navbeam.core.map.validatedRouteProvider
 import io.github.saltmango.navbeam.nav.data.PlacesSearchService
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
 import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import kotlinx.coroutines.CoroutineScope
 import org.maplibre.android.LibraryLoader
@@ -53,12 +54,13 @@ internal class OsmMapSystem(
             timeSource: TimeSource,
             appVersion: String,
             appVersionCode: Int,
+            routeOptionsProvider: () -> RouteOptions = { RouteOptions() },
             biasLocationProvider: () -> GeoPoint?,
         ): OsmMapSystem {
             initializeMapLibre(context)
             val styles = OsmStyles(context.applicationContext)
             val zones = AndroidOfflineZoneManager(context, scope, dispatchers, timeSource, appVersion)
-            val router = OsmBrouterRouter(context, zones, appVersionCode)
+            val router = OsmBrouterRouter(context, zones, appVersionCode, routeOptionsProvider)
             val poiSearch = OfflinePoiSearchService(zones, dispatchers, biasLocationProvider)
             return OsmMapSystem(
                 zoneStore = zones,
@@ -68,7 +70,7 @@ internal class OsmMapSystem(
                 },
                 inAppMap = OsmInAppMapRenderer(zones.archives, styles, dispatchers),
                 dispatchers = dispatchers,
-                fetch = router::route,
+                fetch = { from, stops -> router.route(from, stops) },
             )
         }
     }

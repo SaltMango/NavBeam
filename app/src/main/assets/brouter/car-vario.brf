@@ -10,6 +10,7 @@ assign validForCars        = true
 assign avoid_toll          = false  # %avoid_toll% | Avoid paid roads | boolean
 assign avoid_unpaved       = false  # %avoid_unpaved% | Avoid unpaved roads, if possible | boolean
 assign avoid_motorways     = false  # %avoid_motorways% | Avoid motorways | boolean
+assign avoid_ferries       = false  # %avoid_ferries% | Avoid ferries | boolean
 
 assign add_beeline         = false  # %add_beeline% | Enable beeline on distant start/end points | boolean
 assign use_offroad         = false  # %use_offroad% | Enable additional roads | boolean
@@ -42,6 +43,7 @@ assign classifier_ferry       = 2
 
 assign is_avoided_toll_road and  avoid_toll toll=yes
 assign is_avoided_motorway and avoid_motorways highway=motorway|motorway_link
+assign is_avoided_ferry and avoid_ferries route=ferry
 
 #
 assign isresidentialorliving = or highway=residential|living_street living_street=yes
@@ -84,7 +86,7 @@ assign initialclassifier =
 
 assign initialcost =
      if      ( and highway= not route=ferry ) then 10000
-     else if ( equal initialclassifier classifier_ferry ) then 10000
+     else if ( equal initialclassifier classifier_ferry ) then ( if avoid_ferries then 1000000 else 10000 )
      else 0
 
 assign accessspeedlimit = if caraccess then 999 else 0
@@ -216,7 +218,8 @@ assign town_penalty
 assign costfactor =
   if ( equal maxspeed 0 ) then 10000
   else if is_avoided_toll_road then 10000
-  else if is_avoided_motorway then 10
+  else if is_avoided_ferry then 10000
+  else if is_avoided_motorway then 100
   else min 9999
   add town_penalty
   add no_forest_penalty

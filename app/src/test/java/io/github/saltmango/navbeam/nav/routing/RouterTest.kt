@@ -547,4 +547,70 @@ class RouterTest {
         // strictly after the out-and-back loop rather than matching vertex 1.
         assertTrue(route.maneuvers[2].cumulativeMeters > route.maneuvers[1].cumulativeMeters)
     }
+
+    @Test
+    fun googleRouters_respectCarTravelModeDirectly() {
+        val requestedUrls = mutableListOf<String>()
+        val okDirections = """
+            {
+              "status": "OK",
+              "routes": [{
+                "overview_polyline": { "points": "$overviewPolyline" },
+                "legs": [{ "distance": { "value": 500 }, "duration": { "value": 60 }, "steps": [] }]
+              }]
+            }
+        """.trimIndent()
+        val okRoutes = """
+            {
+              "routes": [{
+                "polyline": { "encodedPolyline": "$overviewPolyline" },
+                "legs": [{ "distanceMeters": 500, "duration": "60s", "staticDuration": "60s", "steps": [] }]
+              }]
+            }
+        """.trimIndent()
+
+        val dirFactory = GoogleUrlConnectionFactory { url ->
+            requestedUrls += url
+            object : HttpURLConnection(URL(url)) {
+                override fun getResponseCode(): Int = 200
+                override fun getInputStream(): InputStream = ByteArrayInputStream(okDirections.toByteArray())
+                override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+                override fun disconnect() = Unit
+                override fun usingProxy(): Boolean = false
+                override fun connect() = Unit
+            }
+        }
+        val dirOutcome = GoogleDirectionsRouter.fetch(
+            apiKey = "AIzaTestKey",
+            from = GeoPoint(12.9716, 77.5946),
+            stops = listOf(GeoPoint(12.9750, 77.5990)),
+            options = RouteOptions(travelMode = RouteTravelMode.CAR),
+            connectionFactory = dirFactory,
+        )
+        assertTrue(dirOutcome is RouteOutcome.Success)
+        assertEquals(1, requestedUrls.size)
+        assertTrue(requestedUrls[0].contains("mode=driving"))
+
+        val routesBodyOut = ByteArrayOutputStream()
+        val routesFactory = GoogleUrlConnectionFactory { url ->
+            object : HttpURLConnection(URL(url)) {
+                override fun getResponseCode(): Int = 200
+                override fun getInputStream(): InputStream = ByteArrayInputStream(okRoutes.toByteArray())
+                override fun getOutputStream(): OutputStream = routesBodyOut
+                override fun disconnect() = Unit
+                override fun usingProxy(): Boolean = false
+                override fun connect() = Unit
+            }
+        }
+        val routesOutcome = GoogleRoutesRouter.fetch(
+            apiKey = "AIzaTestKey",
+            from = GeoPoint(12.9716, 77.5946),
+            stops = listOf(GeoPoint(12.9750, 77.5990)),
+            options = RouteOptions(travelMode = RouteTravelMode.CAR),
+            connectionFactory = routesFactory,
+        )
+        assertTrue(routesOutcome is RouteOutcome.Success)
+        val sentBody = JSONObject(routesBodyOut.toString(Charsets.UTF_8.name()))
+        assertEquals("DRIVE", sentBody.getString("travelMode"))
+    }
 }

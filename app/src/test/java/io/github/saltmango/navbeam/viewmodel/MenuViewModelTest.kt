@@ -10,6 +10,7 @@ import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -433,9 +434,15 @@ class MenuViewModelTest {
         vm.setAvoidTolls(true)
         vm.setAvoidHighways(true)
         vm.setAvoidFerries(true)
+        vm.setTravelMode(RouteTravelMode.CAR)
         vm.refreshState()
 
-        val expected = RouteOptions(avoidTolls = true, avoidHighways = true, avoidFerries = true)
+        val expected = RouteOptions(
+            avoidTolls = true,
+            avoidHighways = true,
+            avoidFerries = true,
+            travelMode = RouteTravelMode.CAR,
+        )
         assertEquals(expected, settings.getRouteOptions())
         assertEquals(expected, vm.uiState.value.routeOptions)
     }

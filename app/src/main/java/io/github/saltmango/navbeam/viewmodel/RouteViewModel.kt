@@ -520,7 +520,6 @@ class RouteViewModel(
     }
 
     fun onRouteOptionsChanged() {
-        if (mapSystem.capabilities.requiresOfflineZones) return
         if (_state.value.stops.any { it.location != null }) {
             computeRouteFromCurrentStops()
         }

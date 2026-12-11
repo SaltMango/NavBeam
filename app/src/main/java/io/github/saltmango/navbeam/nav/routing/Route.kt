@@ -90,11 +90,30 @@ data class Maneuver(
     val rawGoogleManeuver: String? = null,
 )
 
-/** Preferences controlling which road features a computed route avoids. */
+/** Vehicle routing profile used when computing routes. */
+enum class RouteTravelMode(
+    val prefValue: String,
+    val label: String,
+) {
+    TWO_WHEELER(prefValue = "two_wheeler", label = "Two-Wheeler"),
+    CAR(prefValue = "car", label = "Car");
+
+    companion object {
+        fun fromPref(value: String?): RouteTravelMode =
+            entries.firstOrNull { it.prefValue.equals(value?.trim(), ignoreCase = true) }
+                ?: TWO_WHEELER
+
+        fun fromLabel(label: String): RouteTravelMode =
+            entries.firstOrNull { it.label == label } ?: TWO_WHEELER
+    }
+}
+
+/** Preferences controlling vehicle profile and which road features a computed route avoids. */
 data class RouteOptions(
     val avoidTolls: Boolean = false,
     val avoidHighways: Boolean = false,
     val avoidFerries: Boolean = false,
+    val travelMode: RouteTravelMode = RouteTravelMode.TWO_WHEELER,
 )
 
 /** A computed road route from origin to destination. */

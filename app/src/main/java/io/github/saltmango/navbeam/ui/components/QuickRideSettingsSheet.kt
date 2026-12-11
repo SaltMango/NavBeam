@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
@@ -87,6 +88,7 @@ fun QuickRideSettingsSheet(
     onKeepAwakeChange: (Boolean) -> Unit,
     routeOptions: RouteOptions = RouteOptions(),
     showRouteAvoidControls: Boolean = false,
+    onTravelModeChange: (RouteTravelMode) -> Unit = {},
     onAvoidTollsChange: (Boolean) -> Unit = {},
     onAvoidHighwaysChange: (Boolean) -> Unit = {},
     onAvoidFerriesChange: (Boolean) -> Unit = {},
@@ -267,6 +269,12 @@ fun QuickRideSettingsSheet(
             if (showRouteAvoidControls) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NavBeamEyebrow("Route Preferences")
+                    NavBeamSegmentedControl(
+                        options = RouteTravelMode.entries.map { it.label },
+                        selected = routeOptions.travelMode.label,
+                        onSelect = { label -> onTravelModeChange(RouteTravelMode.fromLabel(label)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),

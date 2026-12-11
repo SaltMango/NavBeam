@@ -11,6 +11,7 @@ import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.nav.offline.InstalledZone
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -366,6 +367,8 @@ class MenuViewModel(
     fun setAvoidHighways(avoid: Boolean) = updateRouteOptions { it.copy(avoidHighways = avoid) }
 
     fun setAvoidFerries(avoid: Boolean) = updateRouteOptions { it.copy(avoidFerries = avoid) }
+
+    fun setTravelMode(mode: RouteTravelMode) = updateRouteOptions { it.copy(travelMode = mode) }
 
     private fun updateRouteOptions(transform: (RouteOptions) -> RouteOptions) {
         val updated = transform(_uiState.value.routeOptions)

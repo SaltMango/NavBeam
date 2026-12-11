@@ -2,6 +2,7 @@ package io.github.saltmango.navbeam.core
 
 import io.github.saltmango.navbeam.core.map.DashStylePreference
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import android.content.Context
 
 /**
@@ -32,6 +33,7 @@ object SettingsStore {
     private const val KEY_AVOID_TOLLS = "route_avoid_tolls"
     private const val KEY_AVOID_HIGHWAYS = "route_avoid_highways"
     private const val KEY_AVOID_FERRIES = "route_avoid_ferries"
+    private const val KEY_ROUTE_TRAVEL_MODE = "route_travel_mode"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -231,12 +233,14 @@ object SettingsStore {
         avoidTolls = store.getBoolean(KEY_AVOID_TOLLS, false),
         avoidHighways = store.getBoolean(KEY_AVOID_HIGHWAYS, false),
         avoidFerries = store.getBoolean(KEY_AVOID_FERRIES, false),
+        travelMode = RouteTravelMode.fromPref(store.getString(KEY_ROUTE_TRAVEL_MODE)),
     )
 
     internal fun setRouteOptions(store: KeyStore, options: RouteOptions) {
         store.putBoolean(KEY_AVOID_TOLLS, options.avoidTolls)
         store.putBoolean(KEY_AVOID_HIGHWAYS, options.avoidHighways)
         store.putBoolean(KEY_AVOID_FERRIES, options.avoidFerries)
+        store.putString(KEY_ROUTE_TRAVEL_MODE, options.travelMode.prefValue)
     }
 
     fun getRouteOptions(context: Context): RouteOptions =

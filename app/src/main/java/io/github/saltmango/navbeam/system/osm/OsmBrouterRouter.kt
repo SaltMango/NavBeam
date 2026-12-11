@@ -3,6 +3,7 @@ package io.github.saltmango.navbeam.system.osm
 import android.content.Context
 import btools.router.OsmNodeNamed
 import btools.router.OsmTrack
+import btools.router.ProfileCache
 import btools.router.RoutingContext
 import btools.router.RoutingEngine
 import io.github.saltmango.navbeam.core.AppLog
@@ -14,7 +15,9 @@ import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.routing.RouterSupport
 import java.io.File
 import java.io.FileOutputStream
@@ -46,20 +49,34 @@ internal sealed interface BrouterEngineOutcome {
  */
 class OsmBrouterRouter internal constructor(
     private val zoneStore: OfflineZoneStore,
-    private val profileFileProvider: () -> File,
-    private val trackRunner: (segmentsDir: File, profileFile: File, waypoints: List<GeoPoint>) -> BrouterEngineOutcome,
+    private val routeOptionsProvider: () -> RouteOptions = { RouteOptions() },
+    private val profileFileProvider: (RouteTravelMode) -> File,
+    private val trackRunner: (
+        segmentsDir: File,
+        profileFile: File,
+        waypoints: List<GeoPoint>,
+        options: RouteOptions,
+    ) -> BrouterEngineOutcome,
 ) {
     constructor(
         context: Context,
         zoneStore: OfflineZoneStore,
         appVersionCode: Int,
+        routeOptionsProvider: () -> RouteOptions = { RouteOptions() },
     ) : this(
         zoneStore = zoneStore,
-        profileFileProvider = { ensureProfileFiles(context.applicationContext, appVersionCode) },
+        routeOptionsProvider = routeOptionsProvider,
+        profileFileProvider = { travelMode ->
+            ensureProfileFiles(context.applicationContext, appVersionCode, travelMode)
+        },
         trackRunner = ::runBrouterEngine,
     )
 
-    fun route(from: GeoPoint, stops: List<GeoPoint>): RouteOutcome {
+    fun route(
+        from: GeoPoint,
+        stops: List<GeoPoint>,
+        options: RouteOptions = routeOptionsProvider(),
+    ): RouteOutcome {
         if (stops.isEmpty()) {
             return RouteOutcome.Failure(RouteError.INVALID_REQUEST, "No destination provided.")
         }
@@ -87,7 +104,7 @@ class OsmBrouterRouter internal constructor(
         }
 
         val profileFile = try {
-            profileFileProvider()
+            profileFileProvider(options.travelMode)
         } catch (e: Exception) {
             AppLog.e(TAG, "Failed preparing BRouter profile assets", e)
             return RouteOutcome.Failure(
@@ -101,7 +118,7 @@ class OsmBrouterRouter internal constructor(
             addAll(stops)
         }
 
-        return when (val engineResult = trackRunner(segmentsDir, profileFile, waypoints)) {
+        return when (val engineResult = trackRunner(segmentsDir, profileFile, waypoints, options)) {
             is BrouterEngineOutcome.Failure -> RouteOutcome.Failure(engineResult.error, engineResult.message)
             is BrouterEngineOutcome.Success -> buildRouteOutcome(engineResult.track)
         }
@@ -110,16 +127,34 @@ class OsmBrouterRouter internal constructor(
     internal companion object {
         private const val TAG = "OsmBrouterRouter"
         private const val PROFILE_DIR_NAME = "brouter_profiles"
-        private const val PROFILE_ASSET_PATH = "brouter/car-vario.brf"
+        private const val MOTORCYCLE_PROFILE_ASSET_PATH = "brouter/motorcycle.brf"
+        private const val CAR_PROFILE_ASSET_PATH = "brouter/car-vario.brf"
         private const val LOOKUPS_ASSET_PATH = "brouter/lookups.dat"
-        private const val PROFILE_FILE_NAME = "car-vario.brf"
+        private const val MOTORCYCLE_PROFILE_FILE_NAME = "motorcycle.brf"
+        private const val CAR_PROFILE_FILE_NAME = "car-vario.brf"
         private const val LOOKUPS_FILE_NAME = "lookups.dat"
         private const val VERSION_STAMP_FILE = ".assets_version"
+        private const val ASSET_SCHEMA_VERSION = "v2"
         private const val MAX_ROUTING_TIME_MS = 45_000L
         private const val FALLBACK_SPEED_MPS = 12.5 // 45 km/h fallback when profile reports 0s
 
         private val profileLock = Any()
         private val engineLock = Any()
+
+        internal fun profileFileNameFor(travelMode: RouteTravelMode): String = when (travelMode) {
+            RouteTravelMode.TWO_WHEELER -> MOTORCYCLE_PROFILE_FILE_NAME
+            RouteTravelMode.CAR -> CAR_PROFILE_FILE_NAME
+        }
+
+        // BRouter's expression parser parses keyValues via Float.parseFloat and KinematicModel mutates the map.
+        // Omit false ("0") flags so RoutingContext.getKeyValueChecksum() differs across every flag subset
+        // (its checksum sums key+value hashCodes without pairing them, which would collide if all keys were present).
+        internal fun buildProfileKeyValues(options: RouteOptions): MutableMap<String, String> =
+            HashMap<String, String>().apply {
+                if (options.avoidTolls) put("avoid_toll", "1")
+                if (options.avoidHighways) put("avoid_motorways", "1")
+                if (options.avoidFerries) put("avoid_ferries", "1")
+            }
 
         fun degreesToBrouterLon(lng: Double): Int = ((lng + 180.0) * 1_000_000.0).roundToInt()
 
@@ -239,23 +274,33 @@ class OsmBrouterRouter internal constructor(
             )
         }
 
-        private fun ensureProfileFiles(context: Context, appVersionCode: Int): File = synchronized(profileLock) {
+        private fun ensureProfileFiles(
+            context: Context,
+            appVersionCode: Int,
+            travelMode: RouteTravelMode,
+        ): File = synchronized(profileLock) {
             val dir = File(context.filesDir, PROFILE_DIR_NAME).apply { mkdirs() }
             val lookupsFile = File(dir, LOOKUPS_FILE_NAME)
-            val profileFile = File(dir, PROFILE_FILE_NAME)
+            val carProfileFile = File(dir, CAR_PROFILE_FILE_NAME)
+            val motorcycleProfileFile = File(dir, MOTORCYCLE_PROFILE_FILE_NAME)
             val stampFile = File(dir, VERSION_STAMP_FILE)
-            val currentVersion = appVersionCode.toString()
+            val currentStamp = "$appVersionCode:$ASSET_SCHEMA_VERSION"
             val stamped = runCatching { stampFile.readText(Charsets.UTF_8).trim() }.getOrNull()
 
-            if (stamped != currentVersion ||
+            if (stamped != currentStamp ||
                 !lookupsFile.isFile || lookupsFile.length() == 0L ||
-                !profileFile.isFile || profileFile.length() == 0L
+                !carProfileFile.isFile || carProfileFile.length() == 0L ||
+                !motorcycleProfileFile.isFile || motorcycleProfileFile.length() == 0L
             ) {
                 copyAssetAtomically(context, LOOKUPS_ASSET_PATH, lookupsFile)
-                copyAssetAtomically(context, PROFILE_ASSET_PATH, profileFile)
-                stampFile.writeText(currentVersion, Charsets.UTF_8)
+                copyAssetAtomically(context, CAR_PROFILE_ASSET_PATH, carProfileFile)
+                copyAssetAtomically(context, MOTORCYCLE_PROFILE_ASSET_PATH, motorcycleProfileFile)
+                stampFile.writeText(currentStamp, Charsets.UTF_8)
             }
-            profileFile
+            when (travelMode) {
+                RouteTravelMode.TWO_WHEELER -> motorcycleProfileFile
+                RouteTravelMode.CAR -> carProfileFile
+            }
         }
 
         private fun copyAssetAtomically(context: Context, assetPath: String, dest: File) {
@@ -282,6 +327,7 @@ class OsmBrouterRouter internal constructor(
             segmentsDir: File,
             profileFile: File,
             waypoints: List<GeoPoint>,
+            options: RouteOptions,
         ): BrouterEngineOutcome = synchronized(engineLock) {
             val brouterWaypoints = waypoints.mapIndexed { idx, pt ->
                 OsmNodeNamed().apply {
@@ -297,6 +343,7 @@ class OsmBrouterRouter internal constructor(
 
             val rc = RoutingContext().apply {
                 localFunction = profileFile.absolutePath
+                keyValues = buildProfileKeyValues(options)
                 carMode = true
                 bikeMode = false
                 footMode = false
@@ -366,6 +413,8 @@ class OsmBrouterRouter internal constructor(
                     RouteError.PROVIDER_UNAVAILABLE,
                     "Offline routing failed: ${e.message ?: "unexpected error"}",
                 )
+            } finally {
+                ProfileCache.releaseProfile(rc)
             }
         }
     }

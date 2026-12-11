@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedRoute
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -51,6 +52,8 @@ fun ColumnScope.RouteSheetContent(
     voiceMode: VoiceMode,
     requiresOfflineZones: Boolean,
     sending: Boolean,
+    travelMode: RouteTravelMode = RouteTravelMode.TWO_WHEELER,
+    onTravelModeChange: (RouteTravelMode) -> Unit = {},
     onOpenQuickSettings: () -> Unit,
     onClearDestination: () -> Unit,
     onSelectRecent: (SharedLocation) -> Unit,
@@ -147,6 +150,14 @@ fun ColumnScope.RouteSheetContent(
                 letterSpacing = (-0.4).sp,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (requiresOfflineZones) {
+                Spacer(Modifier.height(14.dp))
+                OsmTravelModeSelector(
+                    travelMode = travelMode,
+                    onTravelModeChange = onTravelModeChange,
+                )
+            }
 
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
@@ -487,6 +498,14 @@ fun ColumnScope.RouteSheetContent(
                 )
             }
 
+            if (requiresOfflineZones) {
+                Spacer(Modifier.height(18.dp))
+                OsmTravelModeSelector(
+                    travelMode = travelMode,
+                    onTravelModeChange = onTravelModeChange,
+                )
+            }
+
             Spacer(Modifier.height(22.dp))
 
             val voice = when (voiceMode) {
@@ -747,6 +766,35 @@ fun EditLocationDialog(
             }
         },
         containerColor = colors.surf1,
+    )
+}
+
+@Composable
+private fun OsmTravelModeSelector(
+    travelMode: RouteTravelMode,
+    onTravelModeChange: (RouteTravelMode) -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+    ) {
+        NavBeamEyebrow("OSM routing mode")
+        Text(
+            text = if (travelMode == RouteTravelMode.TWO_WHEELER) "Motorcycle" else "Car",
+            color = if (travelMode == RouteTravelMode.TWO_WHEELER) colors.primary else colors.textLo,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GeistFamily,
+        )
+    }
+
+    NavBeamSegmentedControl(
+        options = RouteTravelMode.entries.map { it.label },
+        selected = travelMode.label,
+        onSelect = { label -> onTravelModeChange(RouteTravelMode.fromLabel(label)) },
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
