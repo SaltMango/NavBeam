@@ -9,6 +9,7 @@ import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.nav.offline.InstalledZone
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -38,6 +39,7 @@ data class MenuUiState(
     val routeColorName: String = "Laser Purple",
     val customRouteColorHex: String = "#FF00FF",
     val routeLineWidth: Float = 8f,
+    val routeOptions: RouteOptions = RouteOptions(),
     val voiceMode: VoiceMode = VoiceMode.TONE,
     val mediaAccessGranted: Boolean = false,
     val showNotificationAccessDisclosure: Boolean = false,
@@ -86,6 +88,8 @@ interface MenuSettingsPort {
     fun setCustomRouteColorHex(value: String)
     fun getRouteLineWidth(): Float
     fun setRouteLineWidth(value: Float)
+    fun getRouteOptions(): RouteOptions = RouteOptions()
+    fun setRouteOptions(options: RouteOptions) {}
     val voiceMode: StateFlow<VoiceMode>
     fun setVoiceMode(mode: VoiceMode)
     fun isMediaAccessGranted(): Boolean
@@ -152,6 +156,7 @@ class MenuViewModel(
             routeColorName = settings.getRouteColor(),
             customRouteColorHex = settings.getCustomRouteColorHex(),
             routeLineWidth = settings.getRouteLineWidth(),
+            routeOptions = settings.getRouteOptions(),
             voiceMode = settings.voiceMode.value,
             mediaAccessGranted = settings.isMediaAccessGranted(),
             appVersion = settings.appVersionName(),
@@ -177,6 +182,7 @@ class MenuViewModel(
                 routeColorName = settings.getRouteColor(),
                 customRouteColorHex = settings.getCustomRouteColorHex(),
                 routeLineWidth = settings.getRouteLineWidth(),
+                routeOptions = settings.getRouteOptions(),
                 voiceMode = settings.voiceMode.value,
                 mediaAccessGranted = settings.isMediaAccessGranted(),
             )
@@ -353,6 +359,19 @@ class MenuViewModel(
     fun setRouteLineWidth(width: Float) {
         settings.setRouteLineWidth(width)
         _uiState.update { it.copy(routeLineWidth = width) }
+    }
+
+    fun setAvoidTolls(avoid: Boolean) = updateRouteOptions { it.copy(avoidTolls = avoid) }
+
+    fun setAvoidHighways(avoid: Boolean) = updateRouteOptions { it.copy(avoidHighways = avoid) }
+
+    fun setAvoidFerries(avoid: Boolean) = updateRouteOptions { it.copy(avoidFerries = avoid) }
+
+    private fun updateRouteOptions(transform: (RouteOptions) -> RouteOptions) {
+        val updated = transform(_uiState.value.routeOptions)
+        if (updated == _uiState.value.routeOptions) return
+        settings.setRouteOptions(updated)
+        _uiState.update { it.copy(routeOptions = updated) }
     }
 
     fun setVoiceMode(mode: VoiceMode) {

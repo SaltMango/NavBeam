@@ -45,6 +45,7 @@ import io.github.saltmango.navbeam.nav.engine.DefaultNavigationEngine
 import io.github.saltmango.navbeam.nav.engine.NavigationEngine
 import io.github.saltmango.navbeam.nav.location.LocationTracker
 import io.github.saltmango.navbeam.nav.offline.OfflineZoneStore
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
@@ -126,8 +127,23 @@ class AppContainer(context: Context) {
     val mapSystems: MapSystemRegistry by lazy {
         val directionsKey = MapKeyStore { SettingsStore.getApiKey(appContext, MapProviderMode.DIRECTIONS) }
         val routesKey = MapKeyStore { SettingsStore.getApiKey(appContext, MapProviderMode.ROUTES) }
-        val directions = DirectionsMapSystem(appContext, directionsKey, applicationScope, appDispatchers, timeSource)
-        val routes = RoutesMapSystem(appContext, routesKey, applicationScope, appDispatchers, timeSource)
+        val routeOptionsProvider: () -> RouteOptions = { SettingsStore.getRouteOptions(appContext) }
+        val directions = DirectionsMapSystem(
+            context = appContext,
+            keys = directionsKey,
+            scope = applicationScope,
+            dispatchers = appDispatchers,
+            timeSource = timeSource,
+            routeOptionsProvider = routeOptionsProvider,
+        )
+        val routes = RoutesMapSystem(
+            context = appContext,
+            keys = routesKey,
+            scope = applicationScope,
+            dispatchers = appDispatchers,
+            timeSource = timeSource,
+            routeOptionsProvider = routeOptionsProvider,
+        )
         MapSystemRegistry(
             listOf(directions, routes, osmSystem).associateBy { it.mode },
             SettingsStore.getMapProviderMode(appContext),
@@ -385,6 +401,8 @@ class AppContainer(context: Context) {
             override fun setCustomRouteColorHex(value: String) = SettingsStore.setCustomRouteColorHex(appContext, value)
             override fun getRouteLineWidth(): Float = SettingsStore.getRouteLineWidth(appContext)
             override fun setRouteLineWidth(value: Float) = SettingsStore.setRouteLineWidth(appContext, value)
+            override fun getRouteOptions(): RouteOptions = SettingsStore.getRouteOptions(appContext)
+            override fun setRouteOptions(options: RouteOptions) = SettingsStore.setRouteOptions(appContext, options)
             override val voiceMode: StateFlow<VoiceMode> = voiceManager.mode
             override fun setVoiceMode(mode: VoiceMode) = voiceManager.setMode(mode)
             override fun isMediaAccessGranted(): Boolean = MediaInfoProvider.isAccessGranted(appContext)

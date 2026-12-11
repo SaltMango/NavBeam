@@ -76,9 +76,11 @@ sealed interface RoutePrefetchCommand {
         val name: String,
         val lat: Double,
         val lng: Double,
-        val geometry: List<GeoPoint>,
+        val route: Route,
         val persistent: Boolean = false,
-    ) : RoutePrefetchCommand
+    ) : RoutePrefetchCommand {
+        val geometry: List<GeoPoint> get() = route.geometry
+    }
 }
 
 sealed interface RouteEvent {
@@ -517,6 +519,13 @@ class RouteViewModel(
         }
     }
 
+    fun onRouteOptionsChanged() {
+        if (mapSystem.capabilities.requiresOfflineZones) return
+        if (_state.value.stops.any { it.location != null }) {
+            computeRouteFromCurrentStops()
+        }
+    }
+
     private fun evaluateOsmZoneCoverage(
         recomputeIfCovered: Boolean,
         forceRecomputeIfCovered: Boolean = false,
@@ -800,7 +809,7 @@ class RouteViewModel(
                 name = destName,
                 lat = destLat,
                 lng = destLng,
-                geometry = r.geometry,
+                route = r,
                 persistent = true,
             )
         )

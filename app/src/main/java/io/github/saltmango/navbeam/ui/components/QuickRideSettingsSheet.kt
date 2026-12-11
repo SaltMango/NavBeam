@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
@@ -82,6 +85,11 @@ fun QuickRideSettingsSheet(
     onCustomRouteColorSave: (String) -> Unit,
     onRouteLineWidthChange: (Float) -> Unit,
     onKeepAwakeChange: (Boolean) -> Unit,
+    routeOptions: RouteOptions = RouteOptions(),
+    showRouteAvoidControls: Boolean = false,
+    onAvoidTollsChange: (Boolean) -> Unit = {},
+    onAvoidHighwaysChange: (Boolean) -> Unit = {},
+    onAvoidFerriesChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = NavBeamTheme.colors
@@ -95,6 +103,7 @@ fun QuickRideSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -255,6 +264,35 @@ fun QuickRideSettingsSheet(
                 }
             }
 
+            if (showRouteAvoidControls) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NavBeamEyebrow("Route Preferences")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        AvoidOptionChip(
+                            label = "Avoid Tolls",
+                            selected = routeOptions.avoidTolls,
+                            onClick = { onAvoidTollsChange(!routeOptions.avoidTolls) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        AvoidOptionChip(
+                            label = "No Highways",
+                            selected = routeOptions.avoidHighways,
+                            onClick = { onAvoidHighwaysChange(!routeOptions.avoidHighways) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        AvoidOptionChip(
+                            label = "No Ferries",
+                            selected = routeOptions.avoidFerries,
+                            onClick = { onAvoidFerriesChange(!routeOptions.avoidFerries) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -291,6 +329,36 @@ fun QuickRideSettingsSheet(
                 showColorPickerDialog = false
             },
             onDismiss = { showColorPickerDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun AvoidOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = NavBeamTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(if (selected) colors.primaryTint else colors.bg1)
+            .border(1.dp, if (selected) colors.primary else colors.line, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colors.primary else colors.textLo,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GeistFamily,
+            maxLines = 1,
         )
     }
 }

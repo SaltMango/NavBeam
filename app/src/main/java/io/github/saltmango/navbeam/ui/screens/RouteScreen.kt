@@ -123,6 +123,14 @@ fun RouteScreen(
         routeViewModel.onMapProviderModeChanged()
     }
 
+    var lastAppliedRouteOptions by remember { mutableStateOf(menuUi.routeOptions) }
+    LaunchedEffect(menuUi.routeOptions) {
+        if (menuUi.routeOptions != lastAppliedRouteOptions) {
+            lastAppliedRouteOptions = menuUi.routeOptions
+            routeViewModel.onRouteOptionsChanged()
+        }
+    }
+
     LaunchedEffect(menuViewModel) {
         menuViewModel.events.collect { event ->
             when (event) {
@@ -186,6 +194,7 @@ fun RouteScreen(
                 lat = routeState.destination?.lat,
                 lng = routeState.destination?.lng,
                 stops = routeState.stops.mapNotNull { it.location },
+                precomputedRoute = routeState.route,
             )
             if (dashUi.stage == ConnStage.CONNECTED) {
                 dashViewModel.startProjection()
@@ -487,6 +496,11 @@ fun RouteScreen(
                 onCustomRouteColorSave = menuViewModel::setCustomRouteColor,
                 onRouteLineWidthChange = menuViewModel::setRouteLineWidth,
                 onKeepAwakeChange = menuViewModel::setKeepAwake,
+                routeOptions = menuUi.routeOptions,
+                showRouteAvoidControls = !mapSystem.capabilities.requiresOfflineZones,
+                onAvoidTollsChange = menuViewModel::setAvoidTolls,
+                onAvoidHighwaysChange = menuViewModel::setAvoidHighways,
+                onAvoidFerriesChange = menuViewModel::setAvoidFerries,
                 onDismiss = { showQuickSettings = false },
             )
         }

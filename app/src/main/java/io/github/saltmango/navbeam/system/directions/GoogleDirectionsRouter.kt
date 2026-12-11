@@ -8,11 +8,13 @@ import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.PolylineCodec
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouterSupport
 import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidAppIdentity
+import io.github.saltmango.navbeam.system.google_shared.GoogleHttpTransport
+import io.github.saltmango.navbeam.system.google_shared.GoogleUrlConnectionFactory
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import org.json.JSONObject
 
@@ -26,12 +28,24 @@ object GoogleDirectionsRouter {
         from: GeoPoint,
         stops: List<GeoPoint>,
         androidIdentity: GoogleAndroidAppIdentity? = null,
+        options: RouteOptions = RouteOptions(),
+        connectionFactory: GoogleUrlConnectionFactory = GoogleHttpTransport.defaultFactory,
     ): RouteOutcome {
-        val primary = executeRequest(buildUrl(apiKey, from, stops, travelMode = "two_wheeler"), androidIdentity)
-        // `two_wheeler` is only supported in select countries; fall back to `driving` on ZERO_RESULTS.
-        if (primary is RouteOutcome.Failure && primary.error == RouteError.ZERO_RESULTS) {
-            AppLog.i(TAG) { "Directions two_wheeler returned ZERO_RESULTS; retrying with driving" }
-            return executeRequest(buildUrl(apiKey, from, stops, travelMode = "driving"), androidIdentity)
+        val primary = executeRequest(
+            url = buildUrl(apiKey, from, stops, travelMode = "two_wheeler", options = options),
+            androidIdentity = androidIdentity,
+            connectionFactory = connectionFactory,
+        )
+        // `two_wheeler` is only supported in select countries; fall back to `driving` when unavailable.
+        if (primary is RouteOutcome.Failure &&
+            (primary.error == RouteError.ZERO_RESULTS || primary.error == RouteError.INVALID_REQUEST)
+        ) {
+            AppLog.i(TAG) { "Directions two_wheeler unavailable (${primary.error}); retrying with driving" }
+            return executeRequest(
+                url = buildUrl(apiKey, from, stops, travelMode = "driving", options = options),
+                androidIdentity = androidIdentity,
+                connectionFactory = connectionFactory,
+            )
         }
         return primary
     }
@@ -41,6 +55,7 @@ object GoogleDirectionsRouter {
         from: GeoPoint,
         stops: List<GeoPoint>,
         travelMode: String = "two_wheeler",
+        options: RouteOptions = RouteOptions(),
     ): String {
         val originStr = URLEncoder.encode("${from.lat},${from.lng}", Charsets.UTF_8.name())
         val destStr = URLEncoder.encode("${stops.last().lat},${stops.last().lng}", Charsets.UTF_8.name())
@@ -56,6 +71,15 @@ object GoogleDirectionsRouter {
             .append("&units=metric")
             .append("&language=en")
             .append("&alternatives=false")
+
+        val avoids = buildList {
+            if (options.avoidTolls) add("tolls")
+            if (options.avoidHighways) add("highways")
+            if (options.avoidFerries) add("ferries")
+        }
+        if (avoids.isNotEmpty()) {
+            sb.append("&avoid=").append(URLEncoder.encode(avoids.joinToString("|"), Charsets.UTF_8.name()))
+        }
 
         if (stops.size > 1) {
             val waypointsStr = stops.subList(0, stops.size - 1)
@@ -79,10 +103,11 @@ object GoogleDirectionsRouter {
     private fun executeRequest(
         url: String,
         androidIdentity: GoogleAndroidAppIdentity? = null,
+        connectionFactory: GoogleUrlConnectionFactory = GoogleHttpTransport.defaultFactory,
     ): RouteOutcome {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            conn = connectionFactory.open(url).apply {
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 10_000
@@ -162,6 +187,7 @@ object GoogleDirectionsRouter {
         val r0 = routes.getJSONObject(0)
 
         val geometry = ArrayList<GeoPoint>()
+        val stepStartIndices = HashMap<Long, Int>()
         val legs = r0.optJSONArray("legs")
         if (legs != null) {
             for (li in 0 until legs.length()) {
@@ -173,9 +199,17 @@ object GoogleDirectionsRouter {
                         val stepPoly = step.optJSONObject("polyline")?.optString("points")
                         if (!stepPoly.isNullOrEmpty()) {
                             val pts = PolylineCodec.decode(stepPoly)
-                            for (pt in pts) {
-                                if (geometry.isEmpty() || geometry.last() != pt) {
-                                    geometry.add(pt)
+                            if (pts.isNotEmpty()) {
+                                val startIdx = if (geometry.isNotEmpty() && geometry.last() == pts.first()) {
+                                    geometry.lastIndex
+                                } else {
+                                    geometry.size
+                                }
+                                stepStartIndices[(li.toLong() shl 32) or (si.toLong() and 0xFFFF_FFFFL)] = startIdx
+                                for (pt in pts) {
+                                    if (geometry.isEmpty() || geometry.last() != pt) {
+                                        geometry.add(pt)
+                                    }
                                 }
                             }
                         }
@@ -220,12 +254,18 @@ object GoogleDirectionsRouter {
                         val maneuverToken = step.optString("maneuver")
                         val instruction = stripHtml(step.optString("html_instructions"))
                         val type = ManeuverType.fromGoogle(maneuverToken, instruction)
+                        val stepIdx = stepStartIndices[(li.toLong() shl 32) or (si.toLong() and 0xFFFF_FFFFL)]
+                        val cumMeters = if (stepIdx != null && stepIdx in cum.indices) {
+                            cum[stepIdx]
+                        } else {
+                            RouterSupport.nearestCumulative(p, geometry, cum)
+                        }
                         maneuvers.add(
                             Maneuver(
                                 type = type,
                                 instruction = instruction,
                                 location = p,
-                                cumulativeMeters = RouterSupport.nearestCumulative(p, geometry, cum),
+                                cumulativeMeters = cumMeters,
                                 rawGoogleManeuver = maneuverToken.takeIf { it.isNotEmpty() },
                             )
                         )
@@ -254,6 +294,8 @@ object GoogleDirectionsRouter {
             .replace("&nbsp;", " ")
             .replace("&amp;", "&")
             .replace("&#39;", "'")
+            .replace("&#x27;", "'")
+            .replace("&apos;", "'")
             .replace("&quot;", "\"")
             .replace("&lt;", "<")
             .replace("&gt;", ">")

@@ -11,12 +11,16 @@ import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidAppIdentity
 import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidHeaders
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapFeatures
 import io.github.saltmango.navbeam.system.google_shared.GoogleMapSupport
+import io.github.saltmango.navbeam.system.google_shared.GoogleUrlConnectionFactory
 import io.github.saltmango.navbeam.system.osm.OsmMapSystem
 import io.github.saltmango.navbeam.system.routes.GoogleRoutesRouter
 import io.github.saltmango.navbeam.system.routes.RoutesMapSystem
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.GeoPoint
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CoroutineDispatcher
@@ -403,5 +407,144 @@ class RouterTest {
         val sha1 = GoogleAndroidHeaders.sha1HexUppercase(byteArrayOf(1, 2, 3, 4))
         assertEquals(40, sha1.length)
         assertEquals(sha1, sha1.uppercase())
+    }
+
+    @Test
+    fun buildDirectionsUrl_andRoutesBody_includeAvoidPreferences() {
+        val from = GeoPoint(12.9716, 77.5946)
+        val dest = GeoPoint(13.0100, 77.6200)
+        val options = RouteOptions(avoidTolls = true, avoidHighways = true, avoidFerries = true)
+
+        val dirUrl = GoogleDirectionsRouter.buildUrl("AIzaKey", from, listOf(dest), options = options)
+        assertTrue(dirUrl.contains("avoid=tolls%7Chighways%7Cferries"))
+
+        val defaultUrl = GoogleDirectionsRouter.buildUrl("AIzaKey", from, listOf(dest))
+        assertFalse(defaultUrl.contains("avoid="))
+
+        val routesBody = JSONObject(GoogleRoutesRouter.buildBody(from, listOf(dest), options = options))
+        val modifiers = routesBody.getJSONObject("routeModifiers")
+        assertTrue(modifiers.getBoolean("avoidTolls"))
+        assertTrue(modifiers.getBoolean("avoidHighways"))
+        assertTrue(modifiers.getBoolean("avoidFerries"))
+
+        val defaultBody = JSONObject(GoogleRoutesRouter.buildBody(from, listOf(dest)))
+        assertFalse(defaultBody.has("routeModifiers"))
+    }
+
+    @Test
+    fun directionsRouter_fallsBackToDrivingOnInvalidRequestAndUsesConnectionFactory() {
+        val requestedUrls = mutableListOf<String>()
+        val okJson = """
+            {
+              "status": "OK",
+              "routes": [
+                {
+                  "overview_polyline": { "points": "$overviewPolyline" },
+                  "legs": [
+                    {
+                      "distance": { "value": 500 },
+                      "duration": { "value": 60 },
+                      "steps": [
+                        {
+                          "start_location": { "lat": 12.9716, "lng": 77.5946 },
+                          "html_instructions": "Head north",
+                          "polyline": { "points": "$step1Polyline" }
+                        },
+                        {
+                          "start_location": { "lat": 12.9730, "lng": 77.5965 },
+                          "maneuver": "turn-right",
+                          "html_instructions": "Turn right",
+                          "polyline": { "points": "$step2Polyline" }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val factory = GoogleUrlConnectionFactory { url ->
+            requestedUrls += url
+            val isPrimary = url.contains("mode=two_wheeler")
+            val payload = if (isPrimary) """{"status":"INVALID_REQUEST"}""" else okJson
+            object : HttpURLConnection(URL(url)) {
+                override fun getResponseCode(): Int = 200
+                override fun getInputStream(): InputStream = ByteArrayInputStream(payload.toByteArray())
+                override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+                override fun disconnect() = Unit
+                override fun usingProxy(): Boolean = false
+                override fun connect() = Unit
+            }
+        }
+
+        val outcome = GoogleDirectionsRouter.fetch(
+            apiKey = "AIzaTestKey",
+            from = GeoPoint(12.9716, 77.5946),
+            stops = listOf(GeoPoint(12.9750, 77.5990)),
+            options = RouteOptions(avoidTolls = true),
+            connectionFactory = factory,
+        )
+
+        assertTrue(outcome is RouteOutcome.Success)
+        assertEquals(2, requestedUrls.size)
+        assertTrue(requestedUrls[0].contains("mode=two_wheeler"))
+        assertTrue(requestedUrls[1].contains("mode=driving"))
+        assertTrue(requestedUrls[1].contains("avoid=tolls"))
+    }
+
+    @Test
+    fun parseDirectionsOutcome_usesExactStepIndicesOnLoopingRoute() {
+        val a = GeoPoint(12.9716, 77.5946)
+        val b = GeoPoint(12.9730, 77.5965)
+        val c = GeoPoint(12.9745, 77.5980)
+        val d = GeoPoint(12.9760, 77.5995)
+        val poly1 = PolylineCodec.encode(listOf(a, b))
+        val poly2 = PolylineCodec.encode(listOf(b, c, b))
+        val poly3 = PolylineCodec.encode(listOf(b, d))
+
+        val json = """
+            {
+              "status": "OK",
+              "routes": [
+                {
+                  "overview_polyline": { "points": "$poly1" },
+                  "legs": [
+                    {
+                      "distance": { "value": 900 },
+                      "duration": { "value": 120 },
+                      "steps": [
+                        {
+                          "start_location": { "lat": ${a.lat}, "lng": ${a.lng} },
+                          "html_instructions": "Start",
+                          "polyline": { "points": "$poly1" }
+                        },
+                        {
+                          "start_location": { "lat": ${b.lat}, "lng": ${b.lng} },
+                          "maneuver": "turn-left",
+                          "html_instructions": "Loop out and back",
+                          "polyline": { "points": "$poly2" }
+                        },
+                        {
+                          "start_location": { "lat": ${b.lat}, "lng": ${b.lng} },
+                          "maneuver": "turn-right",
+                          "html_instructions": "Exit loop onto D Rd",
+                          "polyline": { "points": "$poly3" }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val outcome = GoogleDirectionsRouter.parseOutcome(json)
+        assertTrue(outcome is RouteOutcome.Success)
+        val route = (outcome as RouteOutcome.Success).route
+        assertEquals(3, route.maneuvers.size)
+        // Even though step 2 and step 3 both start at coordinate `b`, step 3 must occur
+        // strictly after the out-and-back loop rather than matching vertex 1.
+        assertTrue(route.maneuvers[2].cumulativeMeters > route.maneuvers[1].cumulativeMeters)
     }
 }

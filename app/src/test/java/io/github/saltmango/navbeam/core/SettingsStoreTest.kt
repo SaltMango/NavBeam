@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.core
 
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.system.google_shared.MapsKeyManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -111,5 +112,15 @@ class SettingsStoreTest {
         assertEquals("", MapsKeyManager.maskKey("   "))
         assertEquals("Configured", MapsKeyManager.maskKey("shortkey"))
         assertEquals("AIzaSy••••7890", MapsKeyManager.maskKey("AIzaSyExampleSecret7890"))
+    }
+
+    @Test
+    fun settingsStore_persistsAndReadsRouteOptions() {
+        val store = FakeKeyStore()
+        assertEquals(RouteOptions(), SettingsStore.getRouteOptions(store))
+
+        val custom = RouteOptions(avoidTolls = true, avoidHighways = false, avoidFerries = true)
+        SettingsStore.setRouteOptions(store, custom)
+        assertEquals(custom, SettingsStore.getRouteOptions(store))
     }
 }

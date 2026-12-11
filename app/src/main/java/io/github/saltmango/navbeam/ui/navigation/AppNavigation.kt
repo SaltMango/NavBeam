@@ -195,7 +195,12 @@ fun AppNavigation(
                     cmd.geometries.forEach { dashViewModel.prefetchRoute(it, persistent = cmd.persistent) }
                 }
                 is RoutePrefetchCommand.SetDestinationAndPrefetch -> {
-                    dashViewModel.setDestination(name = cmd.name, lat = cmd.lat, lng = cmd.lng)
+                    dashViewModel.setDestination(
+                        name = cmd.name,
+                        lat = cmd.lat,
+                        lng = cmd.lng,
+                        precomputedRoute = cmd.route,
+                    )
                     dashViewModel.prefetchRoute(cmd.geometry, persistent = cmd.persistent)
                 }
             }
@@ -368,6 +373,7 @@ fun AppNavigation(
                                     lat = routeState.destination?.lat,
                                     lng = routeState.destination?.lng,
                                     stops = routeState.stops.mapNotNull { it.location },
+                                    precomputedRoute = routeState.route,
                                 )
                                 if (dashUiState.value.stage == ConnStage.CONNECTED) {
                                     dashViewModel.startProjection()

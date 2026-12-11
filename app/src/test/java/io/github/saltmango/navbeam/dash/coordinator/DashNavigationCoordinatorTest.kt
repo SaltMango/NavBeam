@@ -159,5 +159,58 @@ class DashNavigationCoordinatorTest {
         // Initial fetch (1) + single debounced reroute (1) = 2 total fetches.
         assertEquals(2, routeFetchCount)
         assertEquals(1, coordinator.telemetryStats().rerouteCount)
+
+        // Because the reroute failed, recalculating should have been cleared and another retry
+        // should be possible after the cooldown elapses.
+        assertFalse(coordinator.state.value.recalculating)
+
+        val farLoc4 = NavigationLocation(13.0530, 77.7030, 10f, 0f, 5f, timeSource.nowMs + 7_000L, (timeSource.nowMs + 7_000L) * 1_000_000L)
+        timeSource.nowMs += 7_000L
+        coordinator.onLocationSample(farLoc4)
+
+        val farLoc5 = NavigationLocation(13.0540, 77.7040, 10f, 0f, 5f, timeSource.nowMs + 3_000L, (timeSource.nowMs + 3_000L) * 1_000_000L)
+        timeSource.nowMs += 3_000L
+        coordinator.onLocationSample(farLoc5)
+        runCurrent()
+
+        assertEquals(3, routeFetchCount)
+        assertEquals(2, coordinator.telemetryStats().rerouteCount)
+    }
+
+    @Test
+    fun setDestination_withPrecomputedRouteAppliesImmediatelyWithoutCallingRouter() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val timeSource = FakeTimeSource()
+        var routerCalls = 0
+        val router = RouteProvider { _, _ ->
+            routerCalls++
+            RouteOutcome.Failure(RouteError.NETWORK_ERROR, "offline")
+        }
+
+        val coordinator = DashNavigationCoordinator(
+            navEngine = DefaultNavigationEngine(timeSource),
+            routeProvider = router,
+            announceCue = { _, _, _ -> },
+            lastKnownLocationProvider = { null },
+            timeSource = timeSource,
+            dispatchers = dispatchers,
+            scope = backgroundScope,
+        )
+
+        val precomputed = sampleRoute()
+        coordinator.setDestination(
+            name = "Saved Spot",
+            lat = 12.9736,
+            lng = 77.5966,
+            precomputedRoute = precomputed,
+        )
+        runCurrent()
+
+        assertEquals(0, routerCalls)
+        assertTrue(coordinator.state.value.hasDestination)
+        assertTrue(coordinator.state.value.hasRoute)
+        assertEquals(precomputed.geometry, coordinator.state.value.routePoints)
+        assertEquals(300.0, coordinator.state.value.remainingMeters ?: 0.0, 0.01)
     }
 }

@@ -8,11 +8,13 @@ import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import io.github.saltmango.navbeam.nav.routing.PolylineCodec
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouterSupport
 import io.github.saltmango.navbeam.system.google_shared.GoogleAndroidAppIdentity
+import io.github.saltmango.navbeam.system.google_shared.GoogleHttpTransport
+import io.github.saltmango.navbeam.system.google_shared.GoogleUrlConnectionFactory
 import java.net.HttpURLConnection
-import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,11 +37,14 @@ object GoogleRoutesRouter {
         from: GeoPoint,
         stops: List<GeoPoint>,
         androidIdentity: GoogleAndroidAppIdentity? = null,
+        options: RouteOptions = RouteOptions(),
+        connectionFactory: GoogleUrlConnectionFactory = GoogleHttpTransport.defaultFactory,
     ): RouteOutcome {
         val primary = executeRequest(
             apiKey = apiKey,
-            requestBody = buildBody(from, stops, travelMode = "TWO_WHEELER"),
+            requestBody = buildBody(from, stops, travelMode = "TWO_WHEELER", options = options),
             androidIdentity = androidIdentity,
+            connectionFactory = connectionFactory,
         )
         // `TWO_WHEELER` is only supported in select countries; fall back to `DRIVE`.
         if (primary is RouteOutcome.Failure &&
@@ -48,8 +53,9 @@ object GoogleRoutesRouter {
             AppLog.i(TAG) { "Routes TWO_WHEELER unavailable (${primary.error}); retrying with DRIVE" }
             return executeRequest(
                 apiKey = apiKey,
-                requestBody = buildBody(from, stops, travelMode = "DRIVE"),
+                requestBody = buildBody(from, stops, travelMode = "DRIVE", options = options),
                 androidIdentity = androidIdentity,
+                connectionFactory = connectionFactory,
             )
         }
         return primary
@@ -68,10 +74,11 @@ object GoogleRoutesRouter {
         apiKey: String,
         requestBody: String,
         androidIdentity: GoogleAndroidAppIdentity? = null,
+        connectionFactory: GoogleUrlConnectionFactory = GoogleHttpTransport.defaultFactory,
     ): RouteOutcome {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(ROUTES_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            conn = connectionFactory.open(ROUTES_ENDPOINT).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = 10_000
@@ -118,6 +125,7 @@ object GoogleRoutesRouter {
         from: GeoPoint,
         stops: List<GeoPoint>,
         travelMode: String = "TWO_WHEELER",
+        options: RouteOptions = RouteOptions(),
     ): String =
         JSONObject().apply {
             put("origin", JSONObject().apply {
@@ -150,6 +158,13 @@ object GoogleRoutesRouter {
                     })
                 }
                 put("intermediates", intermediates)
+            }
+            if (options.avoidTolls || options.avoidHighways || options.avoidFerries) {
+                put("routeModifiers", JSONObject().apply {
+                    if (options.avoidTolls) put("avoidTolls", true)
+                    if (options.avoidHighways) put("avoidHighways", true)
+                    if (options.avoidFerries) put("avoidFerries", true)
+                })
             }
             put("travelMode", travelMode)
             put("routingPreference", "TRAFFIC_AWARE")

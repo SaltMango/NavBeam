@@ -7,7 +7,6 @@ import android.media.ToneGenerator
 import android.speech.tts.TextToSpeech
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.nav.routing.Maneuver
-import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
@@ -105,11 +104,19 @@ class VoiceManager(context: Context) {
             distanceM < NEAR_M && !nearDone -> {
                 nearDone = true
                 farDone = true
-                if (_mode.value == VoiceMode.FULL) speak("Now, ${turnPhrase(maneuver)}") else playTone()
+                if (_mode.value == VoiceMode.FULL) {
+                    speak(VoicePhraseFormatter.formatNearPhrase(maneuver))
+                } else {
+                    playTone()
+                }
             }
             distanceM in NEAR_M..FAR_M && !farDone -> {
                 farDone = true
-                if (_mode.value == VoiceMode.FULL) speak("In ${roundDist(distanceM)}, ${turnPhrase(maneuver)}") else playTone()
+                if (_mode.value == VoiceMode.FULL) {
+                    speak(VoicePhraseFormatter.formatFarPhrase(maneuver, distanceM))
+                } else {
+                    playTone()
+                }
             }
         }
     }
@@ -127,26 +134,6 @@ class VoiceManager(context: Context) {
         ttsReady = false
         runCatching { tone?.release() }
         tone = null
-    }
-
-    private fun turnPhrase(m: Maneuver): String = when (m.type) {
-        ManeuverType.TURN_LEFT -> "turn left"
-        ManeuverType.TURN_RIGHT -> "turn right"
-        ManeuverType.SLIGHT_LEFT -> "keep left"
-        ManeuverType.SLIGHT_RIGHT -> "keep right"
-        ManeuverType.SHARP_LEFT -> "sharp left"
-        ManeuverType.SHARP_RIGHT -> "sharp right"
-        ManeuverType.UTURN -> "make a U-turn"
-        ManeuverType.ROUNDABOUT -> "enter the roundabout"
-        ManeuverType.ARRIVE -> "you have arrived"
-        else -> "continue straight"
-    }
-
-    private fun roundDist(m: Double): String = when {
-        m >= 1000 -> "%.1f kilometers".format(m / 1000.0)
-        m >= 500 -> "500 meters"
-        m >= 200 -> "200 meters"
-        else -> "${(m / 50).toInt() * 50} meters"
     }
 
     companion object {

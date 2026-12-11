@@ -8,6 +8,7 @@ import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteError
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import kotlinx.coroutines.CoroutineDispatcher
@@ -132,6 +133,9 @@ class MenuViewModelTest {
         override fun setCustomRouteColorHex(value: String) { customColorState = value }
         override fun getRouteLineWidth(): Float = routeWidthState
         override fun setRouteLineWidth(value: Float) { routeWidthState = value }
+        private var storedRouteOptions = RouteOptions()
+        override fun getRouteOptions(): RouteOptions = storedRouteOptions
+        override fun setRouteOptions(options: RouteOptions) { storedRouteOptions = options }
         override fun setVoiceMode(mode: VoiceMode) { voiceMode.value = mode }
         override fun isMediaAccessGranted(): Boolean = mediaGranted
         override fun mediaAccessSettingsIntent(): Intent = Intent()
@@ -412,5 +416,27 @@ class MenuViewModelTest {
         assertTrue(events.single() is MenuEvent.LaunchIntent)
 
         job.cancel()
+    }
+
+    @Test
+    fun routeAvoidOptionsPersistThroughMenuRefresh() {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        assertEquals(RouteOptions(), vm.uiState.value.routeOptions)
+
+        vm.setAvoidTolls(true)
+        vm.setAvoidHighways(true)
+        vm.setAvoidFerries(true)
+        vm.refreshState()
+
+        val expected = RouteOptions(avoidTolls = true, avoidHighways = true, avoidFerries = true)
+        assertEquals(expected, settings.getRouteOptions())
+        assertEquals(expected, vm.uiState.value.routeOptions)
     }
 }

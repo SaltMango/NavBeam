@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.render.TileCache
@@ -118,12 +117,6 @@ internal class GoogleTileSource(context: Context, private val timeSource: TimeSo
         return out.toByteArray()
     }
 
-    @Suppress("DEPRECATION")
     private fun internetNetwork(): Network? =
-        cm?.allNetworks?.firstOrNull { n ->
-            cm.getNetworkCapabilities(n)?.let {
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            } == true
-        }
+        GoogleHttpTransport.findValidatedInternetNetwork(cm)
 }

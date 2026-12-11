@@ -6,6 +6,7 @@ import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -133,5 +134,91 @@ class NavigationEngineTest {
         assertTrue(result.event is NavigationEvent.RequestReroute)
         val rr = result.event as NavigationEvent.RequestReroute
         assertEquals(dest, rr.destination)
+    }
+
+    @Test
+    fun clearRerouting_resetsRecalculatingAndAllowsFutureRerouteAfterCooldown() {
+        val timeSource = FakeTimeSource()
+        val engine = DefaultNavigationEngine(timeSource)
+
+        val route = CompiledRoute(
+            geometry = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.001)),
+            maneuvers = emptyList(),
+            totalMeters = 111.0,
+            totalSeconds = 20.0,
+            cumulative = doubleArrayOf(0.0, 111.0),
+        )
+        engine.setDestination(Destination("Office", 0.0, 0.001))
+        engine.setRoute(route)
+
+        // First off-route streak triggers RequestReroute
+        timeSource.timeMs = 10_000L
+        engine.onLocation(NavigationLocation(0.002, 0.0, 10f, 0f, 5f, timeSource.timeMs, 1L))
+        timeSource.timeMs = 13_000L
+        val firstReroute = engine.onLocation(NavigationLocation(0.002, 0.0, 10f, 0f, 5f, timeSource.timeMs, 2L))
+        assertTrue(firstReroute.event is NavigationEvent.RequestReroute)
+        assertTrue(firstReroute.state.progress.recalculating)
+
+        // Simulated reroute failure clears rerouting so ETA and future reroutes are not stuck
+        engine.clearRerouting()
+        assertFalse(engine.currentState().progress.recalculating)
+
+        // Advance past cooldown and remain off-route: another RequestReroute can fire
+        timeSource.timeMs = 20_000L
+        val res1 = engine.onLocation(NavigationLocation(0.002, 0.0, 10f, 0f, 5f, timeSource.timeMs, 3L))
+        assertNull(res1.event)
+        timeSource.timeMs = 23_000L
+        val res2 = engine.onLocation(NavigationLocation(0.002, 0.0, 10f, 0f, 5f, timeSource.timeMs, 4L))
+        assertTrue(res2.event is NavigationEvent.RequestReroute)
+    }
+
+    @Test
+    fun trafficEta_preservedDuringStationaryAndLowSpeedStart() {
+        val timeSource = FakeTimeSource()
+        val engine = DefaultNavigationEngine(timeSource)
+
+        // 10 km route with 600s (10 min) Google traffic-aware duration
+        val route = CompiledRoute(
+            geometry = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.09)),
+            maneuvers = emptyList(),
+            totalMeters = 10_000.0,
+            totalSeconds = 600.0,
+            cumulative = doubleArrayOf(0.0, 10_000.0),
+        )
+        engine.setDestination(Destination("Cafe", 0.0, 0.09))
+        engine.setRoute(route)
+
+        // 2 low-speed/stopped samples should remain anchored to 600s, not jump to 10000/3 = 3333s
+        timeSource.timeMs = 2_000L
+        val r1 = engine.onLocation(NavigationLocation(0.0, 0.0, 0.5f, 90f, 5f, timeSource.timeMs, 1L))
+        assertEquals(600, r1.state.progress.etaSeconds)
+
+        timeSource.timeMs = 4_000L
+        val r2 = engine.onLocation(NavigationLocation(0.0, 0.0, 1.0f, 90f, 5f, timeSource.timeMs, 2L))
+        assertEquals(600, r2.state.progress.etaSeconds)
+    }
+
+    @Test
+    fun setRoute_resetsArrivalFlagSoNewRouteToCloseStartDoesNotSuppressOrLeak() {
+        val timeSource = FakeTimeSource()
+        val engine = DefaultNavigationEngine(timeSource)
+
+        val shortRoute = CompiledRoute(
+            geometry = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.0002)),
+            maneuvers = emptyList(),
+            totalMeters = 22.0,
+            totalSeconds = 5.0,
+            cumulative = doubleArrayOf(0.0, 22.0),
+        )
+        engine.setDestination(Destination("Stop1", 0.0, 0.0002))
+        engine.setRoute(shortRoute)
+        val arriveRes = engine.onLocation(NavigationLocation(0.0, 0.0001, 2f, 90f, 5f, timeSource.timeMs, 1L))
+        assertTrue(arriveRes.event is NavigationEvent.Arrived)
+
+        // Setting a second short route should emit Arrived again cleanly
+        engine.setRoute(shortRoute)
+        timeSource.timeMs += 1_000L
+        val arriveRes2 = engine.onLocation(NavigationLocation(0.0, 0.0001, 2f, 90f, 5f, timeSource.timeMs, 2L))
+        assertTrue(arriveRes2.event is NavigationEvent.Arrived)
     }
 }

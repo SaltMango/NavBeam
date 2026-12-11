@@ -14,6 +14,7 @@ import io.github.saltmango.navbeam.dash.coordinator.DashNavigationCoordinator
 import io.github.saltmango.navbeam.dash.coordinator.LinkConnectionStage
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
+import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -266,8 +267,9 @@ class DashViewModel(
         lat: Double?,
         lng: Double?,
         stops: List<SharedLocation> = emptyList(),
+        precomputedRoute: Route? = null,
     ) {
-        navigationCoordinator.setDestination(name, lat, lng, stops)
+        navigationCoordinator.setDestination(name, lat, lng, stops, precomputedRoute)
         if (lat != null && lng != null) {
             framePipeline.onDestinationUpdated(lat, lng)
         }

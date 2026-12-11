@@ -63,6 +63,20 @@ class DashNavFormatterTest {
     }
 
     @Test
+    fun formatNavSnapshot_usesDestinationGlyphWhenNoUpcomingManeuver() {
+        val state = NavigationState(
+            destination = DestinationState(Destination("Cafe", 12.9, 77.6)),
+            gps = GpsState(gpsStatus = NavigationGpsStatus.GOOD),
+            progress = RouteProgress(remainingDistance = 250.0, etaSeconds = 30),
+            maneuver = ManeuverState(nextManeuver = null, secondaryManeuver = null),
+        )
+        val snap = DashNavFormatter.formatNavSnapshot(state, profile, 1_000_000L)
+        assertNotNull(snap)
+        assertEquals(DashCommands.maneuverCode(profile, "DESTINATION"), snap!!.maneuver)
+        assertEquals(250, snap.primaryDist)
+    }
+
+    @Test
     fun formatNavSnapshot_keepsSecondaryDistanceAfterPrimaryOnSameUnit() {
         val primary = Maneuver(ManeuverType.TURN_LEFT, "Turn left onto Oak St", GeoPoint(12.9, 77.6), 300.0)
         val secondary = Maneuver(ManeuverType.TURN_RIGHT, "Turn right onto Pine Ave", GeoPoint(12.91, 77.61), 300.0)

@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.core
 
 import io.github.saltmango.navbeam.core.map.DashStylePreference
+import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import android.content.Context
 
 /**
@@ -28,6 +29,9 @@ object SettingsStore {
     private const val KEY_ROUTE_COLOR = "route_color"
     private const val KEY_ROUTE_COLOR_CUSTOM = "route_color_custom"
     private const val KEY_ROUTE_WIDTH = "route_width"
+    private const val KEY_AVOID_TOLLS = "route_avoid_tolls"
+    private const val KEY_AVOID_HIGHWAYS = "route_avoid_highways"
+    private const val KEY_AVOID_FERRIES = "route_avoid_ferries"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -110,6 +114,10 @@ object SettingsStore {
         fun getString(key: String): String?
         fun putString(key: String, value: String)
         fun remove(key: String)
+        fun getBoolean(key: String, default: Boolean): Boolean =
+            getString(key)?.toBooleanStrictOrNull() ?: default
+        fun putBoolean(key: String, value: Boolean) =
+            putString(key, value.toString())
     }
 
     private fun androidStore(context: Context): KeyStore {
@@ -121,6 +129,11 @@ object SettingsStore {
             }
             override fun remove(key: String) {
                 sp.edit().remove(key).apply()
+            }
+            override fun getBoolean(key: String, default: Boolean): Boolean =
+                sp.getBoolean(key, default)
+            override fun putBoolean(key: String, value: Boolean) {
+                sp.edit().putBoolean(key, value).apply()
             }
         }
     }
@@ -213,6 +226,24 @@ object SettingsStore {
     fun setRouteLineWidth(context: Context, value: Float) {
         prefs(context).edit().putFloat(KEY_ROUTE_WIDTH, value).apply()
     }
+
+    internal fun getRouteOptions(store: KeyStore): RouteOptions = RouteOptions(
+        avoidTolls = store.getBoolean(KEY_AVOID_TOLLS, false),
+        avoidHighways = store.getBoolean(KEY_AVOID_HIGHWAYS, false),
+        avoidFerries = store.getBoolean(KEY_AVOID_FERRIES, false),
+    )
+
+    internal fun setRouteOptions(store: KeyStore, options: RouteOptions) {
+        store.putBoolean(KEY_AVOID_TOLLS, options.avoidTolls)
+        store.putBoolean(KEY_AVOID_HIGHWAYS, options.avoidHighways)
+        store.putBoolean(KEY_AVOID_FERRIES, options.avoidFerries)
+    }
+
+    fun getRouteOptions(context: Context): RouteOptions =
+        getRouteOptions(androidStore(context))
+
+    fun setRouteOptions(context: Context, options: RouteOptions) =
+        setRouteOptions(androidStore(context), options)
 
     fun getCustomFps(context: Context, profile: String): Int = when (profile) {
         "HIGHWAY" -> prefs(context).getInt("custom_fps_highway", 4)

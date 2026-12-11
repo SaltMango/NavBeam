@@ -90,6 +90,13 @@ data class Maneuver(
     val rawGoogleManeuver: String? = null,
 )
 
+/** Preferences controlling which road features a computed route avoids. */
+data class RouteOptions(
+    val avoidTolls: Boolean = false,
+    val avoidHighways: Boolean = false,
+    val avoidFerries: Boolean = false,
+)
+
 /** A computed road route from origin to destination. */
 data class Route(
     val geometry: List<GeoPoint>,

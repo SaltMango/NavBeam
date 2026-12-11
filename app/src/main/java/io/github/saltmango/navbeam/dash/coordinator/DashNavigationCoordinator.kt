@@ -14,9 +14,11 @@ import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
 import io.github.saltmango.navbeam.nav.engine.NavigationResult
 import io.github.saltmango.navbeam.nav.engine.NavigationState
 import io.github.saltmango.navbeam.nav.routing.Maneuver
+import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.core.map.RouteProvider
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -107,6 +109,7 @@ class DashNavigationCoordinator(
 
     private var locationJob: Job? = null
     private var watchdogJob: Job? = null
+    private var routeFetchJob: Job? = null
 
     fun bind(locationFlow: Flow<NavigationLocation?>) {
         if (locationJob != null) return
@@ -151,28 +154,87 @@ class DashNavigationCoordinator(
         lat: Double?,
         lng: Double?,
         stops: List<SharedLocation> = emptyList(),
+        precomputedRoute: Route? = null,
     ) {
-        currentStops = stops
-        _state.update {
-            it.copy(
-                destinationName = name,
-                destLatLng = if (lat != null && lng != null) lat to lng else null,
-                hasDestination = lat != null && lng != null,
-                hasRoute = false,
-                routePoints = emptyList(),
-            )
+        if (lat != null && lng != null && precomputedRoute != null && precomputedRoute.geometry.size >= 2) {
+            val existingDest = navEngine.currentState().destination.destination
+            val existingRoute = navEngine.currentRoute()
+            val sameDest = existingDest != null &&
+                existingDest.name == name &&
+                existingDest.latitude == lat &&
+                existingDest.longitude == lng
+            val sameRoute = existingRoute != null &&
+                existingRoute.geometry.size == precomputedRoute.geometry.size &&
+                existingRoute.totalMeters == precomputedRoute.totalMeters &&
+                existingRoute.totalSeconds == precomputedRoute.totalSeconds &&
+                existingRoute.geometry.firstOrNull() == precomputedRoute.geometry.firstOrNull() &&
+                existingRoute.geometry.lastOrNull() == precomputedRoute.geometry.lastOrNull()
+            if (sameDest && sameRoute && _state.value.hasRoute && currentStops == stops) {
+                return
+            }
         }
+
+        routeFetchJob?.cancel()
+        routeFetchJob = null
+        rerouting = false
+        currentStops = stops
+
         if (lat != null && lng != null) {
             onDestinationCardChanged?.invoke(name, lat, lng)
             navEngine.setDestination(Destination(name, lat, lng))
-            fetchRoute(lat, lng, stops)
+            if (precomputedRoute != null && precomputedRoute.geometry.size >= 2) {
+                val compRoute = precomputedRoute.toCompiledRoute()
+                onRouteReset?.invoke()
+                navEngine.setRoute(compRoute)
+                onRouteGeometryUpdated?.invoke(precomputedRoute.geometry)
+                _state.update {
+                    it.copy(
+                        destinationName = name,
+                        destLatLng = lat to lng,
+                        hasDestination = true,
+                        hasRoute = true,
+                        routePoints = precomputedRoute.geometry,
+                        remainingMeters = precomputedRoute.totalMeters,
+                        remainingKm = precomputedRoute.totalMeters / 1000.0,
+                        etaMinutes = (precomputedRoute.totalSeconds / 60.0).roundToInt(),
+                        recalculating = false,
+                        offRoute = false,
+                    )
+                }
+                AppLog.i(TAG) {
+                    "Applied precomputed route: ${precomputedRoute.geometry.size} pts, ${precomputedRoute.totalMeters.toInt()} m"
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        destinationName = name,
+                        destLatLng = lat to lng,
+                        hasDestination = true,
+                        hasRoute = false,
+                        routePoints = emptyList(),
+                    )
+                }
+                fetchRoute(lat, lng, stops)
+            }
         } else {
+            _state.update {
+                it.copy(
+                    destinationName = name,
+                    destLatLng = null,
+                    hasDestination = false,
+                    hasRoute = false,
+                    routePoints = emptyList(),
+                )
+            }
             navEngine.clearDestination()
             onDestinationCardChanged?.invoke("NavBeam", null, null)
         }
     }
 
     fun exitNavigation() {
+        routeFetchJob?.cancel()
+        routeFetchJob = null
+        rerouting = false
         currentStops = emptyList()
         navEngine.clearDestination()
         navEngine.clearRoute()
@@ -223,6 +285,8 @@ class DashNavigationCoordinator(
     )
 
     fun shutdown() {
+        routeFetchJob?.cancel()
+        routeFetchJob = null
         locationJob?.cancel()
         locationJob = null
         watchdogJob?.cancel()
@@ -235,7 +299,8 @@ class DashNavigationCoordinator(
             AppLog.w(TAG, "fetchRoute: no origin location yet")
             return
         }
-        scope.launch(dispatchers.main) {
+        routeFetchJob?.cancel()
+        routeFetchJob = scope.launch(dispatchers.main) {
             val stopPoints = if (stops.isNotEmpty()) {
                 stops.map { GeoPoint(it.lat, it.lng) }
             } else {
@@ -244,13 +309,7 @@ class DashNavigationCoordinator(
             when (val outcome = routeProvider.route(GeoPoint(loc.latitude, loc.longitude), stopPoints)) {
                 is RouteOutcome.Success -> {
                     val r = outcome.route
-                    val compRoute = CompiledRoute(
-                        geometry = r.geometry,
-                        maneuvers = r.maneuvers,
-                        totalMeters = r.totalMeters,
-                        totalSeconds = r.totalSeconds,
-                        cumulative = r.cumulative,
-                    )
+                    val compRoute = r.toCompiledRoute()
                     onRouteReset?.invoke()
                     navEngine.setRoute(compRoute)
                     onRouteGeometryUpdated?.invoke(r.geometry)
@@ -324,7 +383,8 @@ class DashNavigationCoordinator(
         AppLog.i(TAG) { "Off-route -> rerouting" }
         AppLog.diag("reroute", "requesting new route")
         val startMs = timeSource.wallTimeMs()
-        scope.launch(dispatchers.main) {
+        routeFetchJob?.cancel()
+        routeFetchJob = scope.launch(dispatchers.main) {
             try {
                 val stopPoints = if (currentStops.isNotEmpty()) {
                     currentStops.map { GeoPoint(it.lat, it.lng) }
@@ -339,28 +399,48 @@ class DashNavigationCoordinator(
                 when (outcome) {
                     is RouteOutcome.Success -> {
                         val r = outcome.route
-                        val compRoute = CompiledRoute(
-                            geometry = r.geometry,
-                            maneuvers = r.maneuvers,
-                            totalMeters = r.totalMeters,
-                            totalSeconds = r.totalSeconds,
-                            cumulative = r.cumulative,
-                        )
+                        val compRoute = r.toCompiledRoute()
                         onRouteReset?.invoke()
                         navEngine.setRoute(compRoute)
                         onRouteGeometryUpdated?.invoke(r.geometry)
-                        _state.update { it.copy(hasRoute = true, routePoints = r.geometry) }
+                        _state.update {
+                            it.copy(
+                                hasRoute = true,
+                                routePoints = r.geometry,
+                                recalculating = false,
+                                offRoute = false,
+                            )
+                        }
                         AppLog.i(TAG) { "Reroute ok: ${r.geometry.size} pts, ${r.totalMeters.toInt()} m" }
                         AppLog.diag("reroute", "new route in ${took}ms (${r.geometry.size} pts, ${r.totalMeters.toInt()} m)")
                     }
                     is RouteOutcome.Failure -> {
+                        navEngine.clearRerouting()
+                        _state.update { it.copy(recalculating = false) }
                         AppLog.w(TAG, "Reroute failed (${outcome.error}): ${outcome.message}")
                         AppLog.diag("reroute", "FAILED after ${took}ms (${outcome.error})")
                     }
                 }
+            } catch (ce: CancellationException) {
+                navEngine.clearRerouting()
+                _state.update { it.copy(recalculating = false) }
+                throw ce
+            } catch (e: Exception) {
+                navEngine.clearRerouting()
+                _state.update { it.copy(recalculating = false) }
+                AppLog.w(TAG, "Reroute threw exception: ${e.message}")
+                AppLog.diag("reroute", "FAILED exception (${e.message})")
             } finally {
                 rerouting = false
             }
         }
     }
+
+    private fun Route.toCompiledRoute(): CompiledRoute = CompiledRoute(
+        geometry = geometry,
+        maneuvers = maneuvers,
+        totalMeters = totalMeters,
+        totalSeconds = totalSeconds,
+        cumulative = cumulative,
+    )
 }

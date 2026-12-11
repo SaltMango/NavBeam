@@ -17,6 +17,7 @@ interface NavigationEngine {
     fun clearDestination()
     fun setRoute(route: CompiledRoute?)
     fun clearRoute()
+    fun clearRerouting()
     fun reset()
 }
 
@@ -28,6 +29,7 @@ class DefaultNavigationEngine(
 
     private var progressM = 0.0
     private var smoothSpeedMps = 0.0
+    private var movingSamples = 0
     private var smoothEtaSec = 0.0
     private var etaArrivalMs = 0L
     private var lastArrivalCalcMs = 0L
@@ -116,12 +118,32 @@ class DefaultNavigationEngine(
                 val recalculating = rawRecalc || nowMs < recalcHoldUntil
 
                 if (!recalculating) {
-                    if (location.speedMps > 0.5f) {
-                        smoothSpeedMps = if (smoothSpeedMps <= 0.0) location.speedMps.toDouble()
-                        else smoothSpeedMps + (location.speedMps - smoothSpeedMps) * 0.05
+                    if (location.speedMps > 1.5f) {
+                        movingSamples = (movingSamples + 1).coerceAtMost(20)
+                        smoothSpeedMps = if (smoothSpeedMps <= 0.0) {
+                            location.speedMps.toDouble()
+                        } else {
+                            smoothSpeedMps + (location.speedMps - smoothSpeedMps) * 0.05
+                        }
                     }
-                    val speed = smoothSpeedMps.coerceAtLeast(3.0)
-                    val rawEta = ns.remainingM / speed
+                    // Anchor ETA to the route's traffic-aware duration and blend sustained rider speed
+                    // so stationary starts or slow driveways do not clobber traffic-based arrival estimates.
+                    val routeBaselineEta = if (r.totalMeters > 0.0 && r.totalSeconds > 0.0) {
+                        r.totalSeconds * (ns.remainingM / r.totalMeters).coerceIn(0.0, 1.0)
+                    } else {
+                        ns.remainingM / 10.0
+                    }
+                    val rawEta = if (movingSamples >= 5 && smoothSpeedMps > 1.5) {
+                        val speedEta = ns.remainingM / smoothSpeedMps.coerceAtLeast(3.0)
+                        val clampedSpeedEta = if (routeBaselineEta > 0.0) {
+                            speedEta.coerceIn(routeBaselineEta * 0.5, routeBaselineEta * 1.8)
+                        } else {
+                            speedEta
+                        }
+                        routeBaselineEta * 0.7 + clampedSpeedEta * 0.3
+                    } else {
+                        routeBaselineEta
+                    }
                     smoothEtaSec = if (smoothEtaSec <= 0.0) rawEta else smoothEtaSec + (rawEta - smoothEtaSec) * 0.08
                     if (etaArrivalMs == 0L || nowMs - lastArrivalCalcMs > 5000) {
                         etaArrivalMs = nowMs + (smoothEtaSec * 1000).toLong()
@@ -177,10 +199,11 @@ class DefaultNavigationEngine(
                     if (offRouteSince == 0L) {
                         offRouteSince = nowMs
                     }
-                    if (nowMs - offRouteSince >= 2000 && nowMs - lastRerouteAt >= 6000 && !rerouting) {
+                    val dest = dState.destination
+                    if (dest != null && nowMs - offRouteSince >= 2000 && nowMs - lastRerouteAt >= 6000 && !rerouting) {
                         lastRerouteAt = nowMs
                         rerouting = true
-                        event = NavigationEvent.RequestReroute(location, dState.destination!!)
+                        event = NavigationEvent.RequestReroute(location, dest)
                     }
                 } else {
                     offRouteSince = 0L
@@ -236,30 +259,59 @@ class DefaultNavigationEngine(
         )
         route = null
         progressM = 0.0
+        smoothSpeedMps = 0.0
+        movingSamples = 0
         smoothEtaSec = 0.0
         etaArrivalMs = 0L
+        lastArrivalCalcMs = 0L
         displayedEtaMin = null
+        offRouteSince = 0L
+        offRouteStreakStart = 0L
+        recalcHoldUntil = 0L
         rerouting = false
+        lastManeuverKey = -1.0
+        farDone = false
+        nearDone = false
+        arrivedAnnounced = false
     }
 
     override fun clearDestination() {
         state = NavigationState()
         route = null
         progressM = 0.0
+        smoothSpeedMps = 0.0
+        movingSamples = 0
         smoothEtaSec = 0.0
         etaArrivalMs = 0L
+        lastArrivalCalcMs = 0L
         displayedEtaMin = null
+        offRouteSince = 0L
+        offRouteStreakStart = 0L
+        recalcHoldUntil = 0L
         rerouting = false
+        lastManeuverKey = -1.0
+        farDone = false
+        nearDone = false
+        arrivedAnnounced = false
     }
 
     override fun setRoute(route: CompiledRoute?) {
         this.route = route
         progressM = 0.0
+        smoothSpeedMps = 0.0
+        movingSamples = 0
         offRouteSince = 0L
+        offRouteStreakStart = 0L
+        recalcHoldUntil = 0L
         smoothEtaSec = route?.totalSeconds ?: 0.0
         etaArrivalMs = if (route != null) timeSource.wallTimeMs() + (route.totalSeconds * 1000).toLong() else 0L
+        lastArrivalCalcMs = 0L
         displayedEtaMin = route?.totalSeconds?.let { Math.round(it / 60.0).toInt() }
         rerouting = false
+        lastManeuverKey = -1.0
+        farDone = false
+        nearDone = false
+        arrivedAnnounced = false
 
         val upcoming = route?.maneuvers?.filter {
             it.cumulativeMeters > progressM + 1.0 && it.type != ManeuverType.DEPART
@@ -291,13 +343,33 @@ class DefaultNavigationEngine(
     override fun clearRoute() {
         route = null
         progressM = 0.0
+        smoothSpeedMps = 0.0
+        movingSamples = 0
         smoothEtaSec = 0.0
         etaArrivalMs = 0L
+        lastArrivalCalcMs = 0L
         displayedEtaMin = null
+        offRouteSince = 0L
+        offRouteStreakStart = 0L
+        recalcHoldUntil = 0L
         rerouting = false
+        lastManeuverKey = -1.0
+        farDone = false
+        nearDone = false
+        arrivedAnnounced = false
         state = state.copy(
             progress = RouteProgress(),
             maneuver = ManeuverState(),
+        )
+    }
+
+    override fun clearRerouting() {
+        rerouting = false
+        recalcHoldUntil = 0L
+        offRouteSince = 0L
+        offRouteStreakStart = 0L
+        state = state.copy(
+            progress = state.progress.copy(recalculating = false),
         )
     }
 
@@ -306,6 +378,7 @@ class DefaultNavigationEngine(
         route = null
         progressM = 0.0
         smoothSpeedMps = 0.0
+        movingSamples = 0
         smoothEtaSec = 0.0
         etaArrivalMs = 0L
         lastArrivalCalcMs = 0L

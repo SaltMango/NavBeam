@@ -93,7 +93,11 @@ object DashNavFormatter {
         val (sv, su) = toDashDistance(profile, secondaryTurnM)
 
         val primaryCode = nextManeuver?.let { ManeuverDashMapper.dashCode(it, profile) }
-            ?: DashCommands.maneuverCode(profile, "STRAIGHT")
+            ?: if (state.destination.destination != null) {
+                DashCommands.maneuverCode(profile, "DESTINATION")
+            } else {
+                DashCommands.maneuverCode(profile, "STRAIGHT")
+            }
 
         val secCode: Int
         val finalSv: Int
