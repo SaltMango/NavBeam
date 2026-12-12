@@ -117,4 +117,43 @@ class MotionProfileEvaluatorTest {
             }
         )
     }
+
+    @Test
+    fun unconfiguredAndBoundaryDisplayConfigsDoNotCrash() {
+        val configs = listOf(
+            DisplayConfig(), // Default unconfigured profile (0 ms / 0 bps) on fresh install
+            DisplayConfig(frameDurationActiveMs = 50L, frameDurationIdleMs = 100L),
+            DisplayConfig(frameDurationActiveMs = 75L, frameDurationIdleMs = 100L),
+            DisplayConfig(frameDurationActiveMs = 1500L, frameDurationIdleMs = 500L),
+        )
+        val qualities = listOf("Balanced", "Max", "Battery Saver", "Custom")
+
+        for (cfg in configs) {
+            for (quality in qualities) {
+                for (profile in MotionProfile.entries) {
+                    for (turnNear in listOf(false, true)) {
+                        for (thermal in listOf(false, true)) {
+                            val frameMs = MotionProfileEvaluator.resolveFrameDurationMs(
+                                profile = profile,
+                                display = cfg,
+                                quality = quality,
+                                isTurnNear = turnNear,
+                                thermalThrottled = thermal,
+                            ) { 4 }
+                            assertTrue("Invalid frameMs=$frameMs for $cfg", frameMs in 50L..5000L)
+
+                            val bitrateBps = MotionProfileEvaluator.resolveBitrateBps(
+                                profile = profile,
+                                display = cfg,
+                                quality = quality,
+                                isTurnNear = turnNear,
+                                thermalThrottled = thermal,
+                            ) { 200 }
+                            assertTrue("Invalid bitrateBps=$bitrateBps for $cfg", bitrateBps >= 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

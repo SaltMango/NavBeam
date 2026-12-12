@@ -154,10 +154,12 @@ object MotionProfileEvaluator {
         customFps: (String) -> Int,
     ): Long {
         val activeMs = display.frameDurationActiveMs.coerceIn(50L, 2000L)
-        val idleMs = display.frameDurationIdleMs.coerceIn(100L, 5000L)
+        val idleMs = display.frameDurationIdleMs.coerceIn(maxOf(100L, activeMs), 5000L)
         val cityMs = ((activeMs * 4L) / 3L).coerceIn(activeMs, idleMs)
         val stoppedMs = (idleMs * 2L).coerceIn(idleMs, 5000L)
-        val maxFastMs = (activeMs / 2L).coerceIn(100L, activeMs)
+        // activeMs can be as low as 50 ms (unconfigured default DisplayConfig or 20 FPS profiles),
+        // so keep the lower bound <= activeMs to avoid an empty coerceIn range.
+        val maxFastMs = (activeMs / 2L).coerceIn(50L, activeMs)
         val maxCityMs = ((maxFastMs * 4L) / 3L).coerceIn(maxFastMs, activeMs)
 
         if (thermalThrottled && profile != MotionProfile.DISCONNECTED) {
