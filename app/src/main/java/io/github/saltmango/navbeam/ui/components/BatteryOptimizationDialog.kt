@@ -106,7 +106,7 @@ private fun BatteryOptimizationDialogCard(
     val cardBg = if (colors.isDark) Color(0xEB11202E) else Color(0xF5FFFFFF)
     val borderBrush = Brush.verticalGradient(
         if (colors.isDark) {
-            listOf(colors.success.copy(alpha = 0.34f), colors.line.copy(alpha = 0.85f))
+            listOf(colors.primary.copy(alpha = 0.34f), colors.line.copy(alpha = 0.85f))
         } else {
             listOf(Color.White, colors.line2)
         },
@@ -128,7 +128,7 @@ private fun BatteryOptimizationDialogCard(
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        colors.success.copy(alpha = if (colors.isDark) 0.12f else 0.06f),
+                        colors.primary.copy(alpha = if (colors.isDark) 0.12f else 0.06f),
                         Color.Transparent,
                     ),
                     radius = 520f,
@@ -147,13 +147,13 @@ private fun BatteryOptimizationDialogCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(13.dp))
-                    .background(colors.successTint)
-                    .border(1.dp, colors.success.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
+                    .background(colors.primaryTint)
+                    .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
             ) {
                 Icon(
                     imageVector = NavBeamIcons.Zap,
                     contentDescription = null,
-                    tint = colors.success,
+                    tint = colors.primary,
                     modifier = Modifier.size(21.dp),
                 )
             }
@@ -215,7 +215,7 @@ private fun BatteryOptimizationDialogCard(
             NavBeamButton(
                 label = "Disable Battery Optimization",
                 icon = NavBeamIcons.Zap,
-                variant = BtnVariant.Success,
+                variant = BtnVariant.Primary,
                 size = BtnSize.Md,
                 onClick = onTurnOff,
                 modifier = Modifier.fillMaxWidth(),
