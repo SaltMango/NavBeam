@@ -42,4 +42,6 @@ data class OfflineZonePreview(
     val onOpenOfflineZones: (ZoneKey?) -> Unit,
     val topOverlayOverlapPx: Int,
     val settledBottomOverlapPx: Int,
+    val onOpenMapProviderSettings: (() -> Unit)? = null,
+    val hasGoogleApiKey: Boolean = false,
 )

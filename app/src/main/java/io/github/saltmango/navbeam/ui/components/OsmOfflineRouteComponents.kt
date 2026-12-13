@@ -76,6 +76,7 @@ fun RouteMapProviderBottomSheet(
     onDismiss: () -> Unit,
     onClearKey: ((MapProviderMode) -> Unit)? = null,
     onOpenOfflineZones: (() -> Unit)? = null,
+    initialMode: MapProviderMode = selectedMode,
 ) {
     val colors = NavBeamTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -119,6 +120,7 @@ fun RouteMapProviderBottomSheet(
             onClearKey = onClearKey,
             onOpenOfflineZones = onOpenOfflineZones,
             onClearVerifyError = onClearVerifyError,
+            initialMode = initialMode,
             onDismiss = {
                 if (verifyingMode == null) {
                     onClearVerifyError()
@@ -143,6 +145,7 @@ private fun RouteMapProviderSheetContent(
     onOpenOfflineZones: (() -> Unit)?,
     onClearVerifyError: () -> Unit,
     onDismiss: () -> Unit,
+    initialMode: MapProviderMode = selectedMode,
 ) {
     val colors = NavBeamTheme.colors
     val uriHandler = LocalUriHandler.current
@@ -154,7 +157,7 @@ private fun RouteMapProviderSheetContent(
         MapProviderMode.OSM -> true
     }
 
-    var pendingMode by remember(selectedMode) { mutableStateOf(selectedMode) }
+    var pendingMode by remember(selectedMode, initialMode) { mutableStateOf(initialMode) }
     var apiKeyInput by remember(pendingMode, hasDirectionsKey, hasRoutesKey) { mutableStateOf("") }
     val needsKeyForPending = pendingMode.requiresGoogleKey && !hasKeyFor(pendingMode)
     val isVerifying = verifyingMode != null

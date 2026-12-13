@@ -30,12 +30,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.OfflineZonePreview
@@ -93,6 +95,13 @@ fun RouteScreen(
     var editing by remember { mutableStateOf<SavedLocation?>(null) }
     var showQuickSettings by remember { mutableStateOf(false) }
     var showMapProviderSheet by remember { mutableStateOf(false) }
+    var mapProviderSheetInitialMode by remember { mutableStateOf<MapProviderMode?>(null) }
+
+    val isMapReady = if (mapSystem.capabilities.requiresApiKey) {
+        menuUi.hasRequiredMapsKey
+    } else {
+        !mapSystem.capabilities.requiresOfflineZones || routeState.downloadedZones.isNotEmpty()
+    }
 
     val scaffoldState = rememberBottomSheetScaffoldState(
         bottomSheetState = rememberStandardBottomSheetState(
@@ -101,7 +110,8 @@ fun RouteScreen(
         )
     )
 
-    LaunchedEffect(dest) {
+    LaunchedEffect(dest, isMapReady) {
+        if (!isMapReady) return@LaunchedEffect
         if (dest != null) {
             scaffoldState.bottomSheetState.expand()
         } else {
@@ -255,108 +265,131 @@ fun RouteScreen(
             }
     }
 
+    val isRedirecting = dashUi.stage == ConnStage.STREAMING && routeState.destination != null
+
     Box(Modifier.fillMaxSize()) {
-        BottomSheetScaffold(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { scaffoldHeightPx = it.height },
-            scaffoldState = scaffoldState,
-            sheetPeekHeight = sheetPeekHeight,
-            sheetContainerColor = colors.surf1,
-            sheetTonalElevation = 0.dp,
-            sheetShadowElevation = 12.dp,
-            sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-            sheetDragHandle = {
+        when {
+            sent || isRedirecting -> {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 6.dp),
+                    modifier = Modifier.fillMaxSize().background(colors.surf1),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 36.dp, height = 4.dp)
-                            .clip(CircleShape)
-                            .background(colors.line3),
-                    )
+                    CircularProgressIndicator(color = colors.primary)
                 }
-            },
-            sheetContent = {
-                RouteSheetContent(
-                    routeState = routeState,
-                    savedList = savedList,
-                    recents = recents,
-                    savedRoutes = savedRoutes,
-                    prefetchProgress = prefetchProgress,
-                    voiceMode = menuUi.voiceMode,
-                    requiresOfflineZones = mapSystem.capabilities.requiresOfflineZones,
-                    sending = sent,
-                    travelMode = menuUi.routeOptions.travelMode,
-                    onTravelModeChange = menuViewModel::setTravelMode,
-                    onOpenQuickSettings = { showQuickSettings = true },
-                    onClearDestination = routeViewModel::clear,
-                    onSelectRecent = routeViewModel::selectRecent,
-                    onLoadSavedRoute = routeViewModel::loadSavedRoute,
-                    onDeleteSavedRoute = routeViewModel::deleteSavedRoute,
-                    onSelectSaved = routeViewModel::selectSaved,
-                    onEditSaved = { editing = it },
-                    onSaveRouteOffline = {
-                        routeViewModel.saveActiveRouteOffline()
-                        Toast.makeText(ctx, "Route & Return directions saved for offline ride!", Toast.LENGTH_SHORT).show()
-                    },
-                    onVoiceModeChange = menuViewModel::setVoiceMode,
-                    onStartNavigation = {
-                        if (!activeProfile.isConfigured) {
-                            showMissingProfileDialog = true
-                        } else if (hasLocationPermission()) {
-                            if (!appViewModel.areLocationProvidersEnabled()) {
-                                Toast.makeText(
-                                    ctx,
-                                    "Please enable Location Services/GPS in settings.",
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            } else if (dashUi.stage == ConnStage.STREAMING) {
-                                onSentToDash(destName)
-                            } else {
-                                sent = true
-                            }
-                        } else {
-                            pendingStartNav = true
-                            navPermLauncher.launch(navPermissions)
+            }
+            !isMapReady -> {
+                RouteMapSetupPlaceholder(
+                    providerMode = menuUi.mapProviderMode,
+                    hasDownloadedOsmZones = routeState.downloadedZones.isNotEmpty(),
+                    hasGoogleApiKey = menuUi.directionsApiKey.isNotBlank() || menuUi.routesApiKey.isNotBlank(),
+                    onDownloadOsm = {
+                        menuViewModel.setMapProviderMode(MapProviderMode.OSM)
+                        routeViewModel.onMapProviderModeChanged()
+                        if (routeState.downloadedZones.isEmpty()) {
+                            onOpenOfflineZones(null)
                         }
                     },
-                    onToggleSaveDestination = { savedItem ->
-                        if (savedItem != null) {
-                            routeViewModel.deleteSaved(savedItem)
+                    onAddGoogleApiKey = {
+                        mapProviderSheetInitialMode = if (menuUi.mapProviderMode.requiresGoogleKey) {
+                            menuUi.mapProviderMode
                         } else {
-                            showSave = true
+                            MapProviderMode.DIRECTIONS
                         }
+                        showMapProviderSheet = true
                     },
                 )
-            },
-        ) { _ ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(colors.surf1),
-            ) {
-                val isRedirecting = dashUi.stage == ConnStage.STREAMING && routeState.destination != null
-                val mapViewportPadding = with(density) {
-                    PaddingValues(
-                        top = topOverlayHeightPx.toDp(),
-                        bottom = settledBottomOverlapPx.toDp(),
-                    )
-                }
-                when {
-                    sent || isRedirecting -> {
+            }
+            else -> {
+                BottomSheetScaffold(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { scaffoldHeightPx = it.height },
+                    scaffoldState = scaffoldState,
+                    sheetPeekHeight = sheetPeekHeight,
+                    sheetContainerColor = colors.surf1,
+                    sheetTonalElevation = 0.dp,
+                    sheetShadowElevation = 12.dp,
+                    sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                    sheetDragHandle = {
                         Box(
-                            modifier = Modifier.fillMaxSize().background(colors.surf1),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(color = colors.primary)
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 36.dp, height = 4.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.line3),
+                            )
                         }
+                    },
+                    sheetContent = {
+                        RouteSheetContent(
+                            routeState = routeState,
+                            savedList = savedList,
+                            recents = recents,
+                            savedRoutes = savedRoutes,
+                            prefetchProgress = prefetchProgress,
+                            voiceMode = menuUi.voiceMode,
+                            requiresOfflineZones = mapSystem.capabilities.requiresOfflineZones,
+                            sending = sent,
+                            travelMode = menuUi.routeOptions.travelMode,
+                            onTravelModeChange = menuViewModel::setTravelMode,
+                            onOpenQuickSettings = { showQuickSettings = true },
+                            onClearDestination = routeViewModel::clear,
+                            onSelectRecent = routeViewModel::selectRecent,
+                            onLoadSavedRoute = routeViewModel::loadSavedRoute,
+                            onDeleteSavedRoute = routeViewModel::deleteSavedRoute,
+                            onSelectSaved = routeViewModel::selectSaved,
+                            onEditSaved = { editing = it },
+                            onSaveRouteOffline = {
+                                routeViewModel.saveActiveRouteOffline()
+                                Toast.makeText(ctx, "Route & Return directions saved for offline ride!", Toast.LENGTH_SHORT).show()
+                            },
+                            onVoiceModeChange = menuViewModel::setVoiceMode,
+                            onStartNavigation = {
+                                if (!activeProfile.isConfigured) {
+                                    showMissingProfileDialog = true
+                                } else if (hasLocationPermission()) {
+                                    if (!appViewModel.areLocationProvidersEnabled()) {
+                                        Toast.makeText(
+                                            ctx,
+                                            "Please enable Location Services/GPS in settings.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } else if (dashUi.stage == ConnStage.STREAMING) {
+                                        onSentToDash(destName)
+                                    } else {
+                                        sent = true
+                                    }
+                                } else {
+                                    pendingStartNav = true
+                                    navPermLauncher.launch(navPermissions)
+                                }
+                            },
+                            onToggleSaveDestination = { savedItem ->
+                                if (savedItem != null) {
+                                    routeViewModel.deleteSaved(savedItem)
+                                } else {
+                                    showSave = true
+                                }
+                            },
+                        )
+                    },
+                ) { _ ->
+                    val mapViewportPadding = with(density) {
+                        PaddingValues(
+                            top = topOverlayHeightPx.toDp(),
+                            bottom = settledBottomOverlapPx.toDp(),
+                        )
                     }
-                    !mapSystem.capabilities.requiresApiKey || menuUi.hasRequiredMapsKey -> {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(colors.surf1),
+                    ) {
                         NavBeamMap(
                             system = mapSystem,
                             configKey = activeApiKey,
@@ -378,80 +411,41 @@ fun RouteScreen(
                                     onOpenOfflineZones = onOpenOfflineZones,
                                     topOverlayOverlapPx = topOverlayHeightPx,
                                     settledBottomOverlapPx = settledBottomOverlapPx,
+                                    onOpenMapProviderSettings = {
+                                        mapProviderSheetInitialMode = MapProviderMode.DIRECTIONS
+                                        showMapProviderSheet = true
+                                    },
+                                    hasGoogleApiKey = menuUi.directionsApiKey.isNotBlank() ||
+                                        menuUi.routesApiKey.isNotBlank(),
                                 ),
                             ),
                             modifier = Modifier.fillMaxSize(),
                         )
-                    }
-                    else -> {
-                        Box(
+
+                        RouteSearchOverlay(
+                            stops = routeState.stops,
+                            activeStopIndex = activeStopIndex,
+                            searchQuery = searchQuery,
+                            predictions = predictions,
+                            searchError = searchError,
+                            onSearchQueryChange = routeViewModel::setSearchQuery,
+                            onClearSearch = routeViewModel::clearSearch,
+                            onSelectPrediction = routeViewModel::selectPrediction,
+                            onSelectStop = routeViewModel::setActiveStopIndex,
+                            onAddStop = routeViewModel::addStop,
+                            onRemoveStop = routeViewModel::removeStop,
+                            onMoveStop = routeViewModel::moveStop,
+                            onFinalizeStopOrder = routeViewModel::finalizeStopOrder,
+                            onClearRoute = {
+                                routeViewModel.clear()
+                                routeViewModel.clearSearch()
+                            },
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(colors.surf1),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(24.dp),
-                            ) {
-                                Icon(
-                                    imageVector = NavBeamIcons.LocationPin,
-                                    contentDescription = null,
-                                    tint = colors.alert,
-                                    modifier = Modifier.size(32.dp),
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = "${menuUi.mapProviderMode.displayName} Key Required",
-                                    color = colors.textHi,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = GeistFamily,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Add your ${menuUi.mapProviderMode.displayName} key to search places, view the map, and calculate routes.",
-                                    color = colors.textLo,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center,
-                                    fontFamily = GeistFamily,
-                                )
-                                Spacer(Modifier.height(14.dp))
-                                NavBeamButton(
-                                    label = "Add ${menuUi.mapProviderMode.displayName} Key",
-                                    icon = NavBeamIcons.Lock,
-                                    onClick = { showMapProviderSheet = true },
-                                    variant = BtnVariant.Primary,
-                                    size = BtnSize.Sm,
-                                )
-                            }
-                        }
+                                .align(Alignment.TopStart)
+                                .onSizeChanged { topOverlayHeightPx = it.height },
+                        )
                     }
                 }
-
-                RouteSearchOverlay(
-                    stops = routeState.stops,
-                    activeStopIndex = activeStopIndex,
-                    searchQuery = searchQuery,
-                    predictions = predictions,
-                    searchError = searchError,
-                    onSearchQueryChange = routeViewModel::setSearchQuery,
-                    onClearSearch = routeViewModel::clearSearch,
-                    onSelectPrediction = routeViewModel::selectPrediction,
-                    onSelectStop = routeViewModel::setActiveStopIndex,
-                    onAddStop = routeViewModel::addStop,
-                    onRemoveStop = routeViewModel::removeStop,
-                    onMoveStop = routeViewModel::moveStop,
-                    onFinalizeStopOrder = routeViewModel::finalizeStopOrder,
-                    onClearRoute = {
-                        routeViewModel.clear()
-                        routeViewModel.clearSearch()
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .onSizeChanged { topOverlayHeightPx = it.height },
-                )
             }
         }
 
@@ -511,6 +505,7 @@ fun RouteScreen(
         if (showMapProviderSheet) {
             RouteMapProviderBottomSheet(
                 selectedMode = menuUi.mapProviderMode,
+                initialMode = mapProviderSheetInitialMode ?: menuUi.mapProviderMode,
                 hasDirectionsKey = menuUi.directionsApiKey.isNotBlank(),
                 hasRoutesKey = menuUi.routesApiKey.isNotBlank(),
                 downloadedZoneCount = routeState.downloadedZones.size,
@@ -519,10 +514,12 @@ fun RouteScreen(
                 onSelectMode = { mode ->
                     menuViewModel.setMapProviderMode(mode)
                     routeViewModel.onMapProviderModeChanged()
+                    mapProviderSheetInitialMode = null
                 },
                 onVerifyAndSaveKey = { mode, key ->
                     menuViewModel.verifyAndSaveApiKey(mode, key) {
                         routeViewModel.onMapProviderModeChanged()
+                        mapProviderSheetInitialMode = null
                         showMapProviderSheet = false
                     }
                 },
@@ -532,12 +529,14 @@ fun RouteScreen(
                 },
                 onOpenOfflineZones = {
                     menuViewModel.clearApiKeyVerifyError()
+                    mapProviderSheetInitialMode = null
                     showMapProviderSheet = false
                     onOpenOfflineZones(null)
                 },
                 onClearVerifyError = menuViewModel::clearApiKeyVerifyError,
                 onDismiss = {
                     menuViewModel.clearApiKeyVerifyError()
+                    mapProviderSheetInitialMode = null
                     showMapProviderSheet = false
                 },
             )
@@ -611,6 +610,160 @@ fun RouteScreen(
             hasActiveConnection = dashUi.stage != ConnStage.OFFLINE && dashUi.stage != ConnStage.ERROR,
             onDisconnect = dashViewModel::disconnect,
             onDismiss = { showLoadProfileModal = false },
+        )
+    }
+}
+
+@Composable
+private fun RouteMapSetupPlaceholder(
+    providerMode: MapProviderMode,
+    hasDownloadedOsmZones: Boolean,
+    hasGoogleApiKey: Boolean,
+    onDownloadOsm: () -> Unit,
+    onAddGoogleApiKey: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val isMissingGoogleKeyWithOsmReady = providerMode.requiresGoogleKey && hasDownloadedOsmZones
+    val isMissingOsmWithGoogleKeyReady = !providerMode.requiresGoogleKey && !hasDownloadedOsmZones && hasGoogleApiKey
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg1)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        NavBeamCard(
+            padding = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.alertTint),
+                ) {
+                    Icon(
+                        imageVector = if (isMissingGoogleKeyWithOsmReady) NavBeamIcons.LocationPin else NavBeamIcons.Map,
+                        contentDescription = null,
+                        tint = colors.alert,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = when {
+                        isMissingGoogleKeyWithOsmReady -> "${providerMode.displayName} Key Required"
+                        isMissingOsmWithGoogleKeyReady -> "Offline Map Required"
+                        else -> "Map Setup Required"
+                    },
+                    color = colors.textHi,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = GeistFamily,
+                    letterSpacing = (-0.4).sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = when {
+                        isMissingGoogleKeyWithOsmReady ->
+                            "Add your ${providerMode.displayName} key, or switch to your downloaded offline OSM maps."
+                        isMissingOsmWithGoogleKeyReady ->
+                            "Download an offline OSM map or switch to Google Maps."
+                        else ->
+                            "Download an offline OSM map (no key needed) or add a Google API key to search places, view the map, and calculate routes."
+                    },
+                    color = colors.textMid,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center,
+                    fontFamily = GeistFamily,
+                )
+            }
+
+            NavBeamDivider()
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+            ) {
+                if (isMissingGoogleKeyWithOsmReady) {
+                    NavBeamButton(
+                        label = "Add Google API Key",
+                        icon = NavBeamIcons.Lock,
+                        onClick = onAddGoogleApiKey,
+                        variant = BtnVariant.Primary,
+                        size = BtnSize.Md,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    NavBeamButton(
+                        label = "Use Offline OSM",
+                        icon = NavBeamIcons.Map,
+                        onClick = onDownloadOsm,
+                        variant = BtnVariant.Secondary,
+                        size = BtnSize.Md,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    NavBeamButton(
+                        label = "Download OSM",
+                        icon = NavBeamIcons.Download,
+                        onClick = onDownloadOsm,
+                        variant = BtnVariant.Primary,
+                        size = BtnSize.Md,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    NavBeamButton(
+                        label = if (isMissingOsmWithGoogleKeyReady) "Switch to Google Maps" else "Add Google API Key",
+                        icon = if (isMissingOsmWithGoogleKeyReady) NavBeamIcons.Route else NavBeamIcons.Lock,
+                        onClick = onAddGoogleApiKey,
+                        variant = BtnVariant.Secondary,
+                        size = BtnSize.Md,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Preview(name = "Map Setup Required (Light)")
+@Composable
+private fun RouteMapSetupPlaceholderLightPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Light) {
+        RouteMapSetupPlaceholder(
+            providerMode = MapProviderMode.DIRECTIONS,
+            hasDownloadedOsmZones = false,
+            hasGoogleApiKey = false,
+            onDownloadOsm = {},
+            onAddGoogleApiKey = {},
+        )
+    }
+}
+
+@Preview(name = "Map Setup Required (Dark)")
+@Composable
+private fun RouteMapSetupPlaceholderDarkPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Dark) {
+        RouteMapSetupPlaceholder(
+            providerMode = MapProviderMode.DIRECTIONS,
+            hasDownloadedOsmZones = false,
+            hasGoogleApiKey = false,
+            onDownloadOsm = {},
+            onAddGoogleApiKey = {},
         )
     }
 }

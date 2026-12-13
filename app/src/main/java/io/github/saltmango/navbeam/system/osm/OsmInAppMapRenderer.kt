@@ -70,6 +70,8 @@ internal class OsmInAppMapRenderer(
         val uriHandler = LocalUriHandler.current
         val zoneCoverageIssue = preview.offlineZones?.coverageIssue
         val onOpenOfflineZones = preview.offlineZones?.onOpenOfflineZones
+        val onOpenMapProviderSettings = preview.offlineZones?.onOpenMapProviderSettings
+        val hasGoogleApiKey = preview.offlineZones?.hasGoogleApiKey == true
         val style = SettingsStore.getDashStyle(context).resolve(isSystemInDarkTheme())
         Box(modifier.fillMaxSize().background(colors.surf1)) {
             if (archives.isNotEmpty()) {
@@ -143,43 +145,64 @@ internal class OsmInAppMapRenderer(
                         imageVector = NavBeamIcons.Download,
                         contentDescription = null,
                         tint = colors.alert,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(36.dp),
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(16.dp))
                     Text(
                         text = when {
                             zoneCoverageIssue != null -> "Zone Coverage Required"
                             else -> "Offline map required"
                         },
                         color = colors.textHi,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
                         fontFamily = GeistFamily,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = when {
                             zoneCoverageIssue != null -> zoneCoverageIssue.message
+                            onOpenMapProviderSettings != null && hasGoogleApiKey ->
+                                "Download an offline OSM map or switch to Google Maps."
+                            onOpenMapProviderSettings != null ->
+                                "Download an offline OSM map (no key needed) or add a Google API key."
                             else -> "Download a map zone or import a PMTiles map."
                         },
-                        color = colors.textLo,
-                        fontSize = 12.5.sp,
+                        color = colors.textMid,
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
                         textAlign = TextAlign.Center,
                         fontFamily = GeistFamily,
                     )
-                    if (onOpenOfflineZones != null) {
-                        Spacer(Modifier.height(14.dp))
-                        NavBeamButton(
-                            label = when {
-                                zoneCoverageIssue?.requiredZone != null -> "Download ${zoneCoverageIssue.requiredZone?.name}"
-                                else -> "Manage Offline Zones"
-                            },
-                            icon = NavBeamIcons.Download,
-                            onClick = { onOpenOfflineZones(zoneCoverageIssue?.requiredZone?.key) },
-                            variant = BtnVariant.Primary,
-                            size = BtnSize.Sm,
-                        )
+                    if (onOpenOfflineZones != null || onOpenMapProviderSettings != null) {
+                        Spacer(Modifier.height(24.dp))
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.widthIn(max = 300.dp),
+                        ) {
+                            if (onOpenOfflineZones != null) {
+                                NavBeamButton(
+                                    label = zoneCoverageIssue?.requiredZone?.let { "Download ${it.name}" }
+                                        ?: "Download OSM",
+                                    icon = NavBeamIcons.Download,
+                                    onClick = { onOpenOfflineZones(zoneCoverageIssue?.requiredZone?.key) },
+                                    variant = BtnVariant.Primary,
+                                    size = BtnSize.Md,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (onOpenMapProviderSettings != null) {
+                                NavBeamButton(
+                                    label = if (hasGoogleApiKey) "Switch to Google Maps" else "Add Google API Key",
+                                    icon = if (hasGoogleApiKey) NavBeamIcons.Route else NavBeamIcons.Lock,
+                                    onClick = onOpenMapProviderSettings,
+                                    variant = BtnVariant.Secondary,
+                                    size = BtnSize.Md,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
             }
