@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +55,7 @@ fun ColumnScope.RouteSheetContent(
     voiceMode: VoiceMode,
     requiresOfflineZones: Boolean,
     sending: Boolean,
+    connStage: ConnStage = ConnStage.OFFLINE,
     travelMode: RouteTravelMode = RouteTravelMode.TWO_WHEELER,
     onTravelModeChange: (RouteTravelMode) -> Unit = {},
     onOpenQuickSettings: () -> Unit,
@@ -557,12 +561,12 @@ fun ColumnScope.RouteSheetContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             NavBeamButton(
-                label = when {
-                    sending -> "Starting..."
-                    isZoneBlocked -> "Zone Required"
-                    routeState.routing -> "Routing..."
-                    else -> "Start Navigation"
-                },
+                label = routeStartButtonLabel(
+                    sending = sending,
+                    isZoneBlocked = isZoneBlocked,
+                    routing = routeState.routing,
+                    connStage = connStage,
+                ),
                 onClick = onStartNavigation,
                 icon = if (sending) NavBeamIcons.Check else NavBeamIcons.Navi,
                 variant = if (sending) BtnVariant.Secondary else BtnVariant.Primary,
@@ -582,6 +586,75 @@ fun ColumnScope.RouteSheetContent(
     }
 }
 
+internal fun routeStartButtonLabel(
+    sending: Boolean,
+    isZoneBlocked: Boolean,
+    routing: Boolean,
+    connStage: ConnStage,
+): String = when {
+    sending -> "Starting..."
+    isZoneBlocked -> "Zone Required"
+    routing -> "Routing..."
+    connStage == ConnStage.CONNECTED || connStage == ConnStage.STREAMING -> "Start Navigation"
+    else -> "Connect & Start"
+}
+
+internal enum class ConnectStepStatus { PENDING, ACTIVE, DONE, ERROR }
+
+internal data class ConnectStepState(
+    val label: String,
+    val status: ConnectStepStatus,
+)
+
+internal fun buildConnectSteps(
+    stage: ConnStage,
+    needsWifiOn: Boolean,
+    reachedAuth: Boolean = false,
+): List<ConnectStepState> {
+    if (needsWifiOn) {
+        return listOf(
+            ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.ERROR),
+            ConnectStepState("Authenticate Link", ConnectStepStatus.PENDING),
+            ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+        )
+    }
+    return when (stage) {
+        ConnStage.OFFLINE, ConnStage.WIFI -> listOf(
+            ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.ACTIVE),
+            ConnectStepState("Authenticate Link", ConnectStepStatus.PENDING),
+            ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+        )
+        ConnStage.AUTH -> listOf(
+            ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+            ConnectStepState("Authenticate Link", ConnectStepStatus.ACTIVE),
+            ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+        )
+        ConnStage.CONNECTED -> listOf(
+            ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+            ConnectStepState("Authenticate Link", ConnectStepStatus.DONE),
+            ConnectStepState("Cast Navigation", ConnectStepStatus.ACTIVE),
+        )
+        ConnStage.STREAMING -> listOf(
+            ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+            ConnectStepState("Authenticate Link", ConnectStepStatus.DONE),
+            ConnectStepState("Cast Navigation", ConnectStepStatus.DONE),
+        )
+        ConnStage.ERROR -> if (reachedAuth) {
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.ERROR),
+                ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+            )
+        } else {
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.ERROR),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.PENDING),
+                ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+            )
+        }
+    }
+}
+
 @Composable
 fun RouteConnectingOverlay(
     dashUi: DashUiState,
@@ -591,6 +664,41 @@ fun RouteConnectingOverlay(
     onReconnect: () -> Unit,
 ) {
     val colors = NavBeamTheme.colors
+    var reachedAuth by remember { mutableStateOf(dashUi.stage == ConnStage.AUTH || dashUi.stage == ConnStage.CONNECTED) }
+    LaunchedEffect(dashUi.stage) {
+        when (dashUi.stage) {
+            ConnStage.OFFLINE, ConnStage.WIFI -> reachedAuth = false
+            ConnStage.AUTH, ConnStage.CONNECTED, ConnStage.STREAMING -> reachedAuth = true
+            ConnStage.ERROR -> Unit
+        }
+    }
+
+    val isActionRequired = dashUi.stage == ConnStage.ERROR || dashUi.needsWifiOn
+    val steps = remember(dashUi.stage, dashUi.needsWifiOn, reachedAuth) {
+        buildConnectSteps(
+            stage = dashUi.stage,
+            needsWifiOn = dashUi.needsWifiOn,
+            reachedAuth = reachedAuth,
+        )
+    }
+
+    val headerIcon = when {
+        dashUi.needsWifiOn -> NavBeamIcons.Wifi
+        dashUi.stage == ConnStage.ERROR -> NavBeamIcons.ErrorOutline
+        dashUi.stage == ConnStage.CONNECTED -> NavBeamIcons.Navi
+        else -> NavBeamIcons.Wifi
+    }
+    val headerTint = when {
+        dashUi.stage == ConnStage.ERROR -> colors.alert
+        dashUi.needsWifiOn -> colors.warn
+        else -> colors.primary
+    }
+    val headerBg = when {
+        dashUi.stage == ConnStage.ERROR -> colors.alertTint
+        dashUi.needsWifiOn -> colors.warnTint
+        else -> colors.primaryTint
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -599,74 +707,104 @@ fun RouteConnectingOverlay(
         contentAlignment = Alignment.Center,
     ) {
         NavBeamCard(
-            glow = dashUi.stage != ConnStage.ERROR,
+            glow = !isActionRequired,
             padding = 20.dp,
             modifier = Modifier
-                .fillMaxWidth(0.85f)
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 380.dp)
                 .wrapContentHeight(),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(headerBg),
+                ) {
+                    Icon(
+                        imageVector = headerIcon,
+                        contentDescription = null,
+                        tint = headerTint,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
                 Text(
-                    text = when (dashUi.stage) {
-                        ConnStage.WIFI -> "Connecting to Dash..."
-                        ConnStage.AUTH -> "Establishing Secure Link..."
-                        ConnStage.ERROR -> "Connection Failed"
-                        ConnStage.CONNECTED -> "Dash Connected"
-                        else -> "Connecting..."
+                    text = when {
+                        dashUi.needsWifiOn -> "Turn On Wi-Fi"
+                        dashUi.stage == ConnStage.WIFI -> "Connecting to Display"
+                        dashUi.stage == ConnStage.AUTH -> "Securing Display Link"
+                        dashUi.stage == ConnStage.CONNECTED -> "Starting Navigation"
+                        dashUi.stage == ConnStage.ERROR -> "Connection Failed"
+                        else -> "Preparing Connection"
                     },
                     color = colors.textHi,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = GeistFamily,
+                    textAlign = TextAlign.Center,
                 )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
 
                 Text(
-                    text = when (dashUi.stage) {
-                        ConnStage.WIFI -> if (dashUi.ssid.isNotBlank()) "Joining Wi-Fi SSID ${dashUi.ssid}..." else "Searching for Display Wi-Fi..."
-                        ConnStage.AUTH -> "Securing projection session..."
-                        ConnStage.CONNECTED -> "Ready to stream navigation. Starting projection..."
-                        ConnStage.ERROR -> dashUi.errorMessage ?: "Check display power and proximity."
-                        else -> "Please wait..."
+                    text = when {
+                        dashUi.needsWifiOn ->
+                            "Enable Wi-Fi so NavBeam can join your motorcycle display and start casting."
+                        dashUi.stage == ConnStage.WIFI ->
+                            if (dashUi.ssid.isNotBlank()) "Joining ${dashUi.ssid}…" else "Searching for display Wi-Fi…"
+                        dashUi.stage == ConnStage.AUTH ->
+                            if (dashUi.retryAttempt > 0) {
+                                "Authenticating session (attempt ${dashUi.retryAttempt})…"
+                            } else {
+                                "Authenticating projection session…"
+                            }
+                        dashUi.stage == ConnStage.CONNECTED -> "Display connected. Launching map stream…"
+                        dashUi.stage == ConnStage.ERROR ->
+                            dashUi.errorMessage ?: "Check display power, Wi-Fi, and proximity."
+                        else -> "Getting ready to connect to your display…"
                     },
                     color = if (dashUi.stage == ConnStage.ERROR) colors.alert else colors.textMid,
                     fontSize = 13.sp,
+                    lineHeight = 18.sp,
                     textAlign = TextAlign.Center,
                     fontFamily = GeistFamily,
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
 
-                if (dashUi.stage == ConnStage.ERROR) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(colors.alertTint),
-                    ) {
-                        Icon(
-                            imageVector = NavBeamIcons.X,
-                            contentDescription = "Error",
-                            tint = colors.alert,
-                            modifier = Modifier.size(24.dp),
-                        )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surf2)
+                        .border(1.dp, colors.line, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    steps.forEach { step ->
+                        ConnectStepRow(step = step)
                     }
-                } else {
+                }
+
+                if (!isActionRequired) {
+                    Spacer(Modifier.height(16.dp))
                     NavBeamProgressBar(color = colors.primary, height = 4.dp)
                 }
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    if (dashUi.stage == ConnStage.ERROR || dashUi.needsWifiOn) {
+                    if (isActionRequired) {
                         NavBeamButton(
                             label = "Cancel",
                             onClick = onCancel,
@@ -675,9 +813,13 @@ fun RouteConnectingOverlay(
                             modifier = Modifier.weight(1f),
                         )
                         NavBeamButton(
-                            label = if (!hasConfiguredProfile) "Load Profile" else "Connect",
+                            label = when {
+                                dashUi.needsWifiOn -> "Open Wi-Fi"
+                                !hasConfiguredProfile -> "Load Profile"
+                                else -> "Retry"
+                            },
                             onClick = {
-                                if (!hasConfiguredProfile) onLoadProfile() else onReconnect()
+                                if (!hasConfiguredProfile && !dashUi.needsWifiOn) onLoadProfile() else onReconnect()
                             },
                             variant = BtnVariant.Primary,
                             size = BtnSize.Sm,
@@ -695,6 +837,85 @@ fun RouteConnectingOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConnectStepRow(step: ConnectStepState) {
+    val colors = NavBeamTheme.colors
+    val dotColor = when (step.status) {
+        ConnectStepStatus.DONE -> colors.success
+        ConnectStepStatus.ACTIVE -> colors.primary
+        ConnectStepStatus.ERROR -> colors.alert
+        ConnectStepStatus.PENDING -> colors.line3
+    }
+    val textColor = when (step.status) {
+        ConnectStepStatus.DONE -> colors.textHi
+        ConnectStepStatus.ACTIVE -> colors.textHi
+        ConnectStepStatus.ERROR -> colors.alert
+        ConnectStepStatus.PENDING -> colors.textMid
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(18.dp)
+                .clearAndSetSemantics {}
+                .clip(CircleShape)
+                .background(
+                    when (step.status) {
+                        ConnectStepStatus.DONE -> colors.successTint
+                        ConnectStepStatus.ACTIVE -> colors.primaryTint
+                        ConnectStepStatus.ERROR -> colors.alertTint
+                        ConnectStepStatus.PENDING -> colors.surf1
+                    },
+                )
+                .border(1.dp, dotColor.copy(alpha = 0.65f), CircleShape),
+        ) {
+            when (step.status) {
+                ConnectStepStatus.DONE -> Icon(
+                    imageVector = NavBeamIcons.Check,
+                    contentDescription = null,
+                    tint = colors.success,
+                    modifier = Modifier.size(11.dp),
+                )
+                ConnectStepStatus.ERROR -> Icon(
+                    imageVector = NavBeamIcons.X,
+                    contentDescription = null,
+                    tint = colors.alert,
+                    modifier = Modifier.size(11.dp),
+                )
+                ConnectStepStatus.ACTIVE -> Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(colors.primary),
+                )
+                ConnectStepStatus.PENDING -> Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(colors.line3),
+                )
+            }
+        }
+        Text(
+            text = step.label,
+            color = textColor,
+            fontSize = 12.5.sp,
+            fontWeight = if (step.status == ConnectStepStatus.ACTIVE || step.status == ConnectStepStatus.ERROR) {
+                FontWeight.SemiBold
+            } else {
+                FontWeight.Medium
+            },
+            fontFamily = GeistFamily,
+        )
     }
 }
 
@@ -840,6 +1061,57 @@ private fun RouteSheetHeaderLongTitlePreview() {
                 onVoiceModeChange = {},
                 onStartNavigation = {},
                 onToggleSaveDestination = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Connect Modal - Authenticating (Dark)")
+@Composable
+private fun RouteConnectingOverlayAuthPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Dark) {
+        Box(modifier = Modifier.size(width = 412.dp, height = 460.dp)) {
+            RouteConnectingOverlay(
+                dashUi = DashUiState(stage = ConnStage.AUTH, ssid = "RE-Dash-42A1"),
+                hasConfiguredProfile = true,
+                onCancel = {},
+                onLoadProfile = {},
+                onReconnect = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Connect Modal - Wi-Fi Off (Light)")
+@Composable
+private fun RouteConnectingOverlayWifiOffPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Light) {
+        Box(modifier = Modifier.size(width = 412.dp, height = 460.dp)) {
+            RouteConnectingOverlay(
+                dashUi = DashUiState(stage = ConnStage.OFFLINE, needsWifiOn = true),
+                hasConfiguredProfile = true,
+                onCancel = {},
+                onLoadProfile = {},
+                onReconnect = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Connect Modal - Error (Light)")
+@Composable
+private fun RouteConnectingOverlayErrorPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Light) {
+        Box(modifier = Modifier.size(width = 412.dp, height = 460.dp)) {
+            RouteConnectingOverlay(
+                dashUi = DashUiState(
+                    stage = ConnStage.ERROR,
+                    errorMessage = "Display handshake timed out.",
+                ),
+                hasConfiguredProfile = true,
+                onCancel = {},
+                onLoadProfile = {},
+                onReconnect = {},
             )
         }
     }

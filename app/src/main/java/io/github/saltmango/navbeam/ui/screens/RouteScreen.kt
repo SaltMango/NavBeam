@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetScaffold
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SheetValue
@@ -65,7 +64,7 @@ fun RouteScreen(
     menuViewModel: MenuViewModel,
     profileSetupViewModel: ProfileSetupViewModel,
     onOpenOfflineZones: (ZoneKey?) -> Unit = {},
-    onSentToDash: (String) -> Unit,
+    onSentToDash: () -> Unit,
 ) {
     val colors = NavBeamTheme.colors
     val routeState by routeViewModel.state.collectAsState()
@@ -160,24 +159,23 @@ fun RouteScreen(
         }
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                menuViewModel.refreshState()
-                routeViewModel.onMapProviderModeChanged()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-    }
-
-    val navPermissions = remember {
+    val essentialNavPermissions = remember {
         buildList {
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }.toTypedArray()
+    }
+    val requestedNavPermissions = remember {
+        buildList {
+            addAll(essentialNavPermissions)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }.toTypedArray()
     }
@@ -185,27 +183,100 @@ fun RouteScreen(
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    fun hasEssentialNavPermissions() = essentialNavPermissions.all {
+        ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val currentDashUi by rememberUpdatedState(dashUi)
+    val isSending by rememberUpdatedState(sent)
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                appViewModel.refreshSystemReadiness()
+                menuViewModel.refreshState()
+                routeViewModel.onMapProviderModeChanged()
+                if (isSending &&
+                    currentDashUi.needsWifiOn &&
+                    appViewModel.isWifiEnabled() &&
+                    hasEssentialNavPermissions()
+                ) {
+                    dashViewModel.connect(autoStartProj = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    fun setDashDestination() {
+        dashViewModel.setDestination(
+            name = destName,
+            lat = routeState.destination?.lat,
+            lng = routeState.destination?.lng,
+            stops = routeState.stops.mapNotNull { it.location },
+            precomputedRoute = routeState.route,
+        )
+    }
+
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        appViewModel.refreshSystemReadiness()
+        if (appViewModel.areLocationProvidersEnabled()) {
+            sent = true
+        }
+    }
+
+    fun beginConnectOrCast() {
+        if (!appViewModel.areLocationProvidersEnabled()) {
+            Toast.makeText(
+                ctx,
+                "Please enable Location Services/GPS in settings.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        when (dashUi.stage) {
+            ConnStage.STREAMING -> {
+                setDashDestination()
+                onSentToDash()
+            }
+            ConnStage.CONNECTED -> {
+                sent = true
+            }
+            else -> {
+                val intent = appViewModel.consumeBatteryExemptionPromptIfNeeded()
+                if (intent != null) {
+                    val launched = runCatching { batteryLauncher.launch(intent) }.isSuccess
+                    if (!launched) sent = true
+                } else {
+                    sent = true
+                }
+            }
+        }
+    }
+
     var pendingStartNav by remember { mutableStateOf(false) }
 
     val navPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { perms ->
-        val granted = perms.values.any { it }
-        if (granted && pendingStartNav) {
+        val essentialOk = essentialNavPermissions.all {
+            perms[it] == true || ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (essentialOk && pendingStartNav) {
             pendingStartNav = false
-            sent = true
+            beginConnectOrCast()
+        } else if (!essentialOk) {
+            pendingStartNav = false
         }
     }
 
     LaunchedEffect(sent) {
         if (sent) {
-            dashViewModel.setDestination(
-                name = destName,
-                lat = routeState.destination?.lat,
-                lng = routeState.destination?.lng,
-                stops = routeState.stops.mapNotNull { it.location },
-                precomputedRoute = routeState.route,
-            )
+            setDashDestination()
             if (dashUi.stage == ConnStage.CONNECTED) {
                 dashViewModel.startProjection()
             } else if (dashUi.stage != ConnStage.STREAMING) {
@@ -216,7 +287,7 @@ fun RouteScreen(
 
     LaunchedEffect(sent, dashUi.stage) {
         if (dashUi.stage == ConnStage.STREAMING && sent) {
-            onSentToDash(destName)
+            onSentToDash()
             sent = false
         }
     }
@@ -224,7 +295,7 @@ fun RouteScreen(
     LaunchedEffect(Unit) {
         if (!hasLocationPermission()) {
             pendingStartNav = false
-            navPermLauncher.launch(navPermissions)
+            navPermLauncher.launch(requestedNavPermissions)
         }
     }
 
@@ -265,18 +336,8 @@ fun RouteScreen(
             }
     }
 
-    val isRedirecting = dashUi.stage == ConnStage.STREAMING && routeState.destination != null
-
     Box(Modifier.fillMaxSize()) {
         when {
-            sent || isRedirecting -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().background(colors.surf1),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = colors.primary)
-                }
-            }
             !isMapReady -> {
                 RouteMapSetupPlaceholder(
                     providerMode = menuUi.mapProviderMode,
@@ -335,6 +396,7 @@ fun RouteScreen(
                             voiceMode = menuUi.voiceMode,
                             requiresOfflineZones = mapSystem.capabilities.requiresOfflineZones,
                             sending = sent,
+                            connStage = dashUi.stage,
                             travelMode = menuUi.routeOptions.travelMode,
                             onTravelModeChange = menuViewModel::setTravelMode,
                             onOpenQuickSettings = { showQuickSettings = true },
@@ -352,21 +414,11 @@ fun RouteScreen(
                             onStartNavigation = {
                                 if (!activeProfile.isConfigured) {
                                     showMissingProfileDialog = true
-                                } else if (hasLocationPermission()) {
-                                    if (!appViewModel.areLocationProvidersEnabled()) {
-                                        Toast.makeText(
-                                            ctx,
-                                            "Please enable Location Services/GPS in settings.",
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                    } else if (dashUi.stage == ConnStage.STREAMING) {
-                                        onSentToDash(destName)
-                                    } else {
-                                        sent = true
-                                    }
+                                } else if (hasEssentialNavPermissions()) {
+                                    beginConnectOrCast()
                                 } else {
                                     pendingStartNav = true
-                                    navPermLauncher.launch(navPermissions)
+                                    navPermLauncher.launch(requestedNavPermissions)
                                 }
                             },
                             onToggleSaveDestination = { savedItem ->

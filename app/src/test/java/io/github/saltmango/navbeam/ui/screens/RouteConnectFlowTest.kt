@@ -1,0 +1,123 @@
+package io.github.saltmango.navbeam.ui.screens
+
+import io.github.saltmango.navbeam.viewmodel.ConnStage
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class RouteConnectFlowTest {
+
+    @Test
+    fun routeStartButtonLabel_reflectsConnectionAndRoutingStates() {
+        assertEquals(
+            "Starting...",
+            routeStartButtonLabel(
+                sending = true,
+                isZoneBlocked = false,
+                routing = false,
+                connStage = ConnStage.OFFLINE,
+            ),
+        )
+        assertEquals(
+            "Zone Required",
+            routeStartButtonLabel(
+                sending = false,
+                isZoneBlocked = true,
+                routing = false,
+                connStage = ConnStage.CONNECTED,
+            ),
+        )
+        assertEquals(
+            "Routing...",
+            routeStartButtonLabel(
+                sending = false,
+                isZoneBlocked = false,
+                routing = true,
+                connStage = ConnStage.OFFLINE,
+            ),
+        )
+        assertEquals(
+            "Connect & Start",
+            routeStartButtonLabel(
+                sending = false,
+                isZoneBlocked = false,
+                routing = false,
+                connStage = ConnStage.OFFLINE,
+            ),
+        )
+        assertEquals(
+            "Connect & Start",
+            routeStartButtonLabel(
+                sending = false,
+                isZoneBlocked = false,
+                routing = false,
+                connStage = ConnStage.ERROR,
+            ),
+        )
+        assertEquals(
+            "Start Navigation",
+            routeStartButtonLabel(
+                sending = false,
+                isZoneBlocked = false,
+                routing = false,
+                connStage = ConnStage.CONNECTED,
+            ),
+        )
+        assertEquals(
+            "Start Navigation",
+            routeStartButtonLabel(
+                sending = false,
+                isZoneBlocked = false,
+                routing = false,
+                connStage = ConnStage.STREAMING,
+            ),
+        )
+    }
+
+    @Test
+    fun buildConnectSteps_tracksStagesAndFailures() {
+        assertEquals(
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.ERROR),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.PENDING),
+                ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+            ),
+            buildConnectSteps(ConnStage.OFFLINE, needsWifiOn = true),
+        )
+
+        assertEquals(
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.ACTIVE),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.PENDING),
+                ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+            ),
+            buildConnectSteps(ConnStage.WIFI, needsWifiOn = false),
+        )
+
+        assertEquals(
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.ACTIVE),
+                ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+            ),
+            buildConnectSteps(ConnStage.AUTH, needsWifiOn = false),
+        )
+
+        assertEquals(
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.DONE),
+                ConnectStepState("Cast Navigation", ConnectStepStatus.ACTIVE),
+            ),
+            buildConnectSteps(ConnStage.CONNECTED, needsWifiOn = false),
+        )
+
+        assertEquals(
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.ERROR),
+                ConnectStepState("Cast Navigation", ConnectStepStatus.PENDING),
+            ),
+            buildConnectSteps(ConnStage.ERROR, needsWifiOn = false, reachedAuth = true),
+        )
+    }
+}

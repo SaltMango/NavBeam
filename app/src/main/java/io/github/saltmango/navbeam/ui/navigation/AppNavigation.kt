@@ -54,7 +54,6 @@ import io.github.saltmango.navbeam.ui.screens.*
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.AppEvent
 import io.github.saltmango.navbeam.viewmodel.AppViewModel
-import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.IncomingProfileImportState
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
@@ -181,7 +180,6 @@ fun AppNavigation(
     val incomingProfileImport by appViewModel.incomingProfileImport.collectAsState()
     val pendingCrashReport by appViewModel.pendingCrashReport.collectAsState()
     val showBatteryOptimizationModal by appViewModel.showBatteryOptimizationModal.collectAsState()
-    val dashUiState = dashViewModel.ui.collectAsState()
 
     LaunchedEffect(routeState.destination?.lat, routeState.destination?.lng) {
         val d = routeState.destination
@@ -367,19 +365,7 @@ fun AppNavigation(
                             onOpenOfflineZones = { zone ->
                                 navController.navigate(Screen.OfflineMaps.createRoute(zone?.value))
                             },
-                            onSentToDash = { destName ->
-                                dashViewModel.setDestination(
-                                    name = destName,
-                                    lat = routeState.destination?.lat,
-                                    lng = routeState.destination?.lng,
-                                    stops = routeState.stops.mapNotNull { it.location },
-                                    precomputedRoute = routeState.route,
-                                )
-                                if (dashUiState.value.stage == ConnStage.CONNECTED) {
-                                    dashViewModel.startProjection()
-                                } else if (dashUiState.value.stage != ConnStage.STREAMING) {
-                                    dashViewModel.connect(autoStartProj = true)
-                                }
+                            onSentToDash = {
                                 navController.navigate(Screen.Dash.route) {
                                     popUpTo(Screen.Home.route)
                                 }
