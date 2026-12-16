@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +33,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -83,6 +86,7 @@ fun RouteSearchOverlay(
             .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     ) {
         if (stops.isEmpty()) {
+            val focusRequester = remember { FocusRequester() }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -96,6 +100,15 @@ fun RouteSearchOverlay(
                     .clip(CircleShape)
                     .background(colors.surf1)
                     .border(1.dp, colors.line, CircleShape)
+                    // Consume taps across the whole pill (padding/icon edges) so they focus search
+                    // rather than falling through to the map underneath.
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        runCatching { focusRequester.requestFocus() }
+                        keyboardController?.show()
+                    }
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -137,7 +150,9 @@ fun RouteSearchOverlay(
                                     keyboardController?.hide()
                                 }
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester),
                         )
                     }
 
@@ -176,6 +191,7 @@ fun RouteSearchOverlay(
                     .clip(cardShape)
                     .background(colors.surf1)
                     .border(1.dp, colors.line, cardShape)
+                    .consumeOverlayPointers()
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Row(
@@ -498,7 +514,8 @@ fun RouteSearchOverlay(
             NavBeamCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 300.dp),
+                    .heightIn(max = 300.dp)
+                    .consumeOverlayPointers(),
                 padding = 4.dp,
             ) {
                 if (searchError != null) {
@@ -555,6 +572,21 @@ fun RouteSearchOverlay(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.consumeOverlayPointers(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            if (event.type == PointerEventType.Release) {
+                event.changes.forEach { change ->
+                    if (!change.isConsumed) {
+                        change.consume()
                     }
                 }
             }

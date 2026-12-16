@@ -57,7 +57,7 @@ object MapsKeyManager {
 
         try {
             if (!Places.isInitialized() || lastAppliedPlacesKey != key) {
-                Places.initialize(appContext, key)
+                Places.initializeWithNewPlacesApiEnabled(appContext, key)
                 lastAppliedPlacesKey = key
             }
         } catch (e: Exception) {
