@@ -110,9 +110,9 @@ fun RouteScreen(
         )
     )
 
-    LaunchedEffect(dest, isMapReady) {
+    LaunchedEffect(dest, isMapReady, showQuickSettings) {
         if (!isMapReady) return@LaunchedEffect
-        if (dest != null) {
+        if (shouldExpandRouteSheet(hasDestination = dest != null, showQuickSettings = showQuickSettings)) {
             scaffoldState.bottomSheetState.expand()
         } else {
             scaffoldState.bottomSheetState.partialExpand()
@@ -841,3 +841,8 @@ internal fun shouldShowFloatingTravelModeToggle(
     providerMode: MapProviderMode,
     activeApiKey: String,
 ): Boolean = !providerMode.requiresGoogleKey || activeApiKey.isNotBlank()
+
+internal fun shouldExpandRouteSheet(
+    hasDestination: Boolean,
+    showQuickSettings: Boolean,
+): Boolean = hasDestination && !showQuickSettings

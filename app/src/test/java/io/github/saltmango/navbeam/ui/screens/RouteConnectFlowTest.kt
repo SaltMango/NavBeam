@@ -132,4 +132,12 @@ class RouteConnectFlowTest {
         assertFalse(shouldShowFloatingTravelModeToggle(MapProviderMode.ROUTES, "   "))
         assertFalse(shouldShowFloatingTravelModeToggle(MapProviderMode.DIRECTIONS, ""))
     }
+
+    @Test
+    fun shouldExpandRouteSheet_minimizesWhenQuickSettingsOpen() {
+        assertTrue(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = false))
+        assertFalse(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = true))
+        assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = false))
+        assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = true))
+    }
 }
