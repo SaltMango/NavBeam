@@ -125,6 +125,8 @@ data class Route(
     val staticSeconds: Double = totalSeconds,
     /** Cumulative distance (m) at each geometry vertex — same length as [geometry]. */
     val cumulative: DoubleArray,
+    /** Optional short road/corridor summary (e.g. `"NH 66"`). */
+    val summary: String = "",
 ) {
     val destination: GeoPoint? get() = geometry.lastOrNull()
 }

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
@@ -106,6 +107,7 @@ object NavBeamIcons {
     val Moon          = Icons.Outlined.DarkMode
     val Sync          = Icons.Outlined.Sync
     val Motor         = Icons.Outlined.TwoWheeler
+    val Car           = Icons.Outlined.DirectionsCar
     val Flag          = Icons.Outlined.Flag
     val Clock         = Icons.Outlined.Schedule
     val Road          = Icons.Outlined.Straighten

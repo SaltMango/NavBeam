@@ -18,6 +18,7 @@ internal data class MapContent(
     val route: List<GeoPoint>,
     val color: Int?,
     val width: Float?,
+    val includeAlternatives: Boolean = false,
 )
 
 /** Interleaves zones by cartographic layer so roads and labels survive zone boundaries. */
@@ -73,6 +74,28 @@ internal class OsmStyles(private val template: (DashMapStyle) -> String) {
 
     fun routeGeoJson(route: List<GeoPoint>): String = routeDataObject(route).toString()
 
+    fun alternativeRoutesGeoJson(
+        routeOptions: List<List<GeoPoint>>,
+        selectedIndex: Int,
+    ): String {
+        val features = JSONArray()
+        routeOptions.forEachIndexed { idx, pts ->
+            if (idx != selectedIndex && pts.size >= 2) {
+                val coords = JSONArray()
+                pts.forEach { coords.put(JSONArray().put(it.lng).put(it.lat)) }
+                val feature = JSONObject()
+                    .put("type", "Feature")
+                    .put("properties", JSONObject().put("routeIndex", idx))
+                    .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords))
+                features.put(feature)
+            }
+        }
+        return JSONObject()
+            .put("type", "FeatureCollection")
+            .put("features", features)
+            .toString()
+    }
+
     fun routeLineColor(color: Int?): String =
         String.format(Locale.ROOT, "#%06x", (color ?: 0x7755ff) and 0xffffff)
 
@@ -108,6 +131,28 @@ internal class OsmStyles(private val template: (DashMapStyle) -> String) {
     }
 
     private fun addRoute(content: MapContent, sources: JSONObject, layers: JSONArray) {
+        if (content.includeAlternatives) {
+            sources.put(
+                "route-alt",
+                JSONObject().put("type", "geojson").put(
+                    "data",
+                    JSONObject().put("type", "FeatureCollection").put("features", JSONArray()),
+                ),
+            )
+            val altCasingExpr = widthExpression(RouteWidthScale.casingWidthStops(content.width))
+            val altLineExpr = widthExpression(RouteWidthScale.widthStops(content.width))
+            layers.put(
+                JSONObject().put("id", "route-alt-casing").put("type", "line").put("source", "route-alt")
+                    .put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                    .put("paint", JSONObject().put("line-color", "#252433").put("line-opacity", 0.35).put("line-width", altCasingExpr)),
+            )
+            layers.put(
+                JSONObject().put("id", "route-alt-line").put("type", "line").put("source", "route-alt")
+                    .put("layout", JSONObject().put("line-cap", "round").put("line-join", "round"))
+                    .put("paint", JSONObject().put("line-color", "#7b849b").put("line-opacity", 0.72).put("line-width", altLineExpr)),
+            )
+        }
+
         sources.put("route", JSONObject().put("type", "geojson").put("data", routeDataObject(content.route)))
         val color = routeLineColor(content.color)
         val casingExpr = widthExpression(RouteWidthScale.casingWidthStops(content.width))

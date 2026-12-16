@@ -53,6 +53,8 @@ data class RouteState(
     val stops: List<RouteStop> = emptyList(),
     val pendingNavigate: Boolean = false,
     val route: Route? = null,
+    val routeOptions: List<Route> = emptyList(),
+    val selectedRouteIndex: Int = 0,
     val routing: Boolean = false,
     val routeError: String? = null,
     val distanceText: String? = null,
@@ -561,6 +563,8 @@ class RouteViewModel(
                 _state.update {
                     it.copy(
                         route = null,
+                        routeOptions = emptyList(),
+                        selectedRouteIndex = 0,
                         routing = false,
                         routeError = if (resolvedStops.isNotEmpty()) coverage.message else null,
                         distanceText = null,
@@ -605,6 +609,8 @@ class RouteViewModel(
             _state.update {
                 it.copy(
                     route = null,
+                    routeOptions = emptyList(),
+                    selectedRouteIndex = 0,
                     routing = false,
                     routeError = null,
                     distanceText = null,
@@ -630,6 +636,8 @@ class RouteViewModel(
                 _state.update {
                     it.copy(
                         route = null,
+                        routeOptions = emptyList(),
+                        selectedRouteIndex = 0,
                         routing = false,
                         routeError = coverage.message,
                         distanceText = null,
@@ -667,13 +675,16 @@ class RouteViewModel(
             if (currentProviderSignature() != requestedSignature) return@launch
             when (outcome) {
                 is RouteOutcome.Success -> {
-                    val r = outcome.route
+                    val options = outcome.allRoutes
+                    val r = options.first()
                     val lastStop = resolvedStops.last()
                     _recents.value = repo.addRecent(lastStop)
 
                     _state.update {
                         it.copy(
                             route = r,
+                            routeOptions = options,
+                            selectedRouteIndex = 0,
                             routing = false,
                             routeError = null,
                             distanceText = fmtKm(r.totalMeters),
@@ -687,6 +698,8 @@ class RouteViewModel(
                     _state.update {
                         it.copy(
                             route = null,
+                            routeOptions = emptyList(),
+                            selectedRouteIndex = 0,
                             routing = false,
                             routeError = outcome.message,
                             distanceText = null,
@@ -697,6 +710,22 @@ class RouteViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun selectRouteOption(index: Int) {
+        val current = _state.value
+        if (index !in current.routeOptions.indices || index == current.selectedRouteIndex) return
+        val selected = current.routeOptions[index]
+        _state.update {
+            it.copy(
+                route = selected,
+                selectedRouteIndex = index,
+                distanceText = fmtKm(selected.totalMeters),
+                durationText = fmtDuration(selected.totalSeconds),
+                etaText = fmtEta(selected.totalSeconds),
+                trafficDelaySeconds = maxOf(0.0, selected.totalSeconds - selected.staticSeconds),
+            )
         }
     }
 
@@ -794,6 +823,8 @@ class RouteViewModel(
             RouteState(
                 stops = listOf(RouteStop(location = destLocation)),
                 route = r,
+                routeOptions = listOf(r),
+                selectedRouteIndex = 0,
                 routing = false,
                 distanceText = fmtKm(r.totalMeters),
                 durationText = fmtDuration(r.totalSeconds),

@@ -613,4 +613,105 @@ class RouterTest {
         val sentBody = JSONObject(routesBodyOut.toString(Charsets.UTF_8.name()))
         assertEquals("DRIVE", sentBody.getString("travelMode"))
     }
+
+    @Test
+    fun googleRouters_requestAndParseUpToThreeRouteOptions() {
+        val from = GeoPoint(12.9716, 77.5946)
+        val stop = GeoPoint(12.9800, 77.6000)
+        val dest = GeoPoint(13.0100, 77.6200)
+
+        val singleDirUrl = GoogleDirectionsRouter.buildUrl("AIzaKey", from, listOf(dest))
+        assertTrue(singleDirUrl.contains("alternatives=true"))
+        val multiDirUrl = GoogleDirectionsRouter.buildUrl("AIzaKey", from, listOf(stop, dest))
+        assertTrue(multiDirUrl.contains("alternatives=false"))
+
+        val singleRoutesBody = JSONObject(GoogleRoutesRouter.buildBody(from, listOf(dest)))
+        assertTrue(singleRoutesBody.getBoolean("computeAlternativeRoutes"))
+        val multiRoutesBody = JSONObject(GoogleRoutesRouter.buildBody(from, listOf(stop, dest)))
+        assertFalse(multiRoutesBody.getBoolean("computeAlternativeRoutes"))
+        assertTrue(GoogleRoutesRouter.ROUTES_FIELD_MASK.contains("routes.description"))
+
+        val alt2Polyline = PolylineCodec.encode(
+            listOf(from, GeoPoint(12.9740, 77.5940), dest)
+        )
+        val alt3Polyline = PolylineCodec.encode(
+            listOf(from, GeoPoint(12.9760, 77.6020), dest)
+        )
+        val alt4Polyline = PolylineCodec.encode(
+            listOf(from, GeoPoint(12.9780, 77.6040), dest)
+        )
+
+        val dirJson = """
+            {
+              "status": "OK",
+              "routes": [
+                {
+                  "summary": "NH 44",
+                  "overview_polyline": { "points": "$overviewPolyline" },
+                  "legs": [{ "distance": { "value": 1000 }, "duration": { "value": 100 }, "steps": [] }]
+                },
+                {
+                  "summary": "Ring Rd",
+                  "overview_polyline": { "points": "$alt2Polyline" },
+                  "legs": [{ "distance": { "value": 1200 }, "duration": { "value": 120 }, "steps": [] }]
+                },
+                {
+                  "summary": "Ring Rd dup",
+                  "overview_polyline": { "points": "$alt2Polyline" },
+                  "legs": [{ "distance": { "value": 1200 }, "duration": { "value": 120 }, "steps": [] }]
+                },
+                {
+                  "summary": "MG Rd",
+                  "overview_polyline": { "points": "$alt3Polyline" },
+                  "legs": [{ "distance": { "value": 1400 }, "duration": { "value": 150 }, "steps": [] }]
+                },
+                {
+                  "summary": "Extra 4th",
+                  "overview_polyline": { "points": "$alt4Polyline" },
+                  "legs": [{ "distance": { "value": 1600 }, "duration": { "value": 180 }, "steps": [] }]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val dirOutcome = GoogleDirectionsRouter.parseOutcome(dirJson) as RouteOutcome.Success
+        assertEquals(3, dirOutcome.allRoutes.size)
+        assertEquals(2, dirOutcome.alternatives.size)
+        assertEquals("NH 44", dirOutcome.route.summary)
+        assertEquals("Ring Rd", dirOutcome.alternatives[0].summary)
+        assertEquals("MG Rd", dirOutcome.alternatives[1].summary)
+
+        val routesJson = """
+            {
+              "routes": [
+                {
+                  "description": "Fastest Way",
+                  "polyline": { "encodedPolyline": "$overviewPolyline" },
+                  "legs": [{ "distanceMeters": 1000, "duration": "100s", "staticDuration": "90s", "steps": [] }]
+                },
+                {
+                  "description": "Scenic",
+                  "polyline": { "encodedPolyline": "$alt2Polyline" },
+                  "legs": [{ "distanceMeters": 1250, "duration": "130s", "staticDuration": "120s", "steps": [] }]
+                },
+                {
+                  "description": "Bypass",
+                  "polyline": { "encodedPolyline": "$alt3Polyline" },
+                  "legs": [{ "distanceMeters": 1500, "duration": "160s", "staticDuration": "150s", "steps": [] }]
+                },
+                {
+                  "description": "Extra",
+                  "polyline": { "encodedPolyline": "$alt4Polyline" },
+                  "legs": [{ "distanceMeters": 1800, "duration": "190s", "staticDuration": "180s", "steps": [] }]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val routesOutcome = GoogleRoutesRouter.parseOutcome(routesJson) as RouteOutcome.Success
+        assertEquals(3, routesOutcome.allRoutes.size)
+        assertEquals("Fastest Way", routesOutcome.route.summary)
+        assertEquals(1250.0, routesOutcome.alternatives[0].totalMeters, 0.01)
+        assertEquals("Bypass", routesOutcome.alternatives[1].summary)
+    }
 }

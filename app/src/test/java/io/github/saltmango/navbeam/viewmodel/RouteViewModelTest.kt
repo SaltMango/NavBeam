@@ -687,4 +687,73 @@ class RouteViewModelTest {
             assertEquals(2, routeCalls)
             assertEquals("22 km", vm.state.value.distanceText)
         }
+
+    @Test
+    fun routeOptions_populatesThreeOptionsAndSwitchesMetricsOnSelect() = runTest {
+        val d = UnconfinedTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(d)
+        val origin = GeoPoint(12.9716, 77.5946)
+        val dest = GeoPoint(12.2958, 76.6394)
+        val opt0 = sampleRoute(origin, dest).copy(totalMeters = 10_000.0, totalSeconds = 600.0, staticSeconds = 540.0, summary = "NH 275")
+        val opt1 = sampleRoute(origin, dest).copy(totalMeters = 12_000.0, totalSeconds = 780.0, staticSeconds = 720.0, summary = "Ring Rd")
+        val opt2 = sampleRoute(origin, dest).copy(totalMeters = 15_000.0, totalSeconds = 900.0, staticSeconds = 900.0, summary = "SH 17")
+
+        val system = object : MapSystem {
+            override val mode = MapProviderMode.DIRECTIONS
+            override val router = RouteProvider { _, _ ->
+                RouteOutcome.Success(opt0, listOf(opt1, opt2))
+            }
+            override val search = FakePlacesSearchService()
+            override val dashRenderer = RecordingDashRenderer()
+            override val inAppMap = EmptyPreview
+            override val capabilities = MapSystemCapabilities(
+                requiresApiKey = false,
+                supportsLiveTraffic = true,
+                requiresOfflineZones = false,
+                osmAttribution = null,
+            ) { RouteOutcome.Failure(RouteError.INVALID_REQUEST, "unused") }
+        }
+
+        val vm = RouteViewModel(
+            repo = NavigationRepository(
+                placeStore = FakePlaceStore(),
+                routeStore = FakeRouteStore(),
+                recentStore = FakeRecentStore(),
+                dispatchers = dispatchers,
+            ),
+            activeMapSystem = MutableStateFlow<MapSystem>(system).asStateFlow(),
+            lastKnownOriginProvider = { origin },
+            dispatchers = dispatchers,
+            timeSource = object : TimeSource {
+                override fun wallTimeMs(): Long = 1_700_000_000_000L
+                override fun monotonicNanos(): Long = 1_000_000L
+            },
+            onEvent = { _, _ -> },
+        )
+
+        vm.computeRoute(dest.lat, dest.lng, "Mysuru")
+        advanceUntilIdle()
+
+        assertEquals(3, vm.state.value.routeOptions.size)
+        assertEquals(0, vm.state.value.selectedRouteIndex)
+        assertEquals(opt0, vm.state.value.route)
+        assertEquals("10 km", vm.state.value.distanceText)
+        assertEquals("10m", vm.state.value.durationText)
+
+        vm.selectRouteOption(1)
+        assertEquals(1, vm.state.value.selectedRouteIndex)
+        assertEquals(opt1, vm.state.value.route)
+        assertEquals("12 km", vm.state.value.distanceText)
+        assertEquals("13m", vm.state.value.durationText)
+
+        vm.selectRouteOption(2)
+        assertEquals(2, vm.state.value.selectedRouteIndex)
+        assertEquals(opt2, vm.state.value.route)
+        assertEquals("15 km", vm.state.value.distanceText)
+        assertEquals("15m", vm.state.value.durationText)
+
+        // Out-of-bounds index is ignored cleanly
+        vm.selectRouteOption(5)
+        assertEquals(2, vm.state.value.selectedRouteIndex)
+    }
 }

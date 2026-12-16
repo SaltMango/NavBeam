@@ -7,11 +7,23 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.map.MapRouteOption
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
+import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val ROUTE_DEST_PIN_TIP_Y_FRACTION = 0.94f
+
+internal data class RouteCalloutSpec(
+    val routeIndex: Int,
+    val lat: Double,
+    val lng: Double,
+    val durationText: String,
+    val deltaText: String?,
+    val selected: Boolean,
+)
 
 internal sealed interface RouteMarkerKind {
     data object Start : RouteMarkerKind
@@ -157,4 +169,192 @@ private fun buildTeardropPath(
         lineTo(cx, tipY)
         close()
     }
+}
+
+internal fun formatCalloutDuration(totalSeconds: Double): String {
+    val totalMin = (totalSeconds / 60.0).roundToInt().coerceAtLeast(1)
+    return if (totalMin >= 60) {
+        val h = totalMin / 60
+        val m = totalMin % 60
+        if (m == 0) "${h}h" else "${h}h ${m}m"
+    } else {
+        "${totalMin} min"
+    }
+}
+
+internal fun formatCalloutDelta(routeSeconds: Double, selectedSeconds: Double): String {
+    val diffMin = ((routeSeconds - selectedSeconds) / 60.0).roundToInt()
+    return when {
+        diffMin > 0 -> "+$diffMin min"
+        diffMin < 0 -> "$diffMin min"
+        else -> "Same ETA"
+    }
+}
+
+internal fun buildRouteCallouts(
+    routeOptions: List<MapRouteOption>,
+    selectedIndex: Int,
+): List<RouteCalloutSpec> {
+    if (routeOptions.size <= 1) return emptyList()
+    val selectedOption = routeOptions.getOrNull(selectedIndex) ?: routeOptions.first()
+    val geometries = routeOptions.map { it.geometry }
+    val placed = ArrayList<GeoPoint>(routeOptions.size)
+    // Pick anchor for the selected route first so its callout sits cleanly on its corridor.
+    val order = buildList {
+        if (selectedIndex in routeOptions.indices) add(selectedIndex)
+        for (i in routeOptions.indices) {
+            if (i != selectedIndex) add(i)
+        }
+    }
+    val anchored = HashMap<Int, GeoPoint>(routeOptions.size)
+    for (idx in order) {
+        val geom = geometries[idx]
+        if (geom.size < 2) continue
+        val anchor = pickRouteCalloutAnchor(idx, geometries, placed)
+        anchored[idx] = anchor
+        placed.add(anchor)
+    }
+    return routeOptions.mapIndexedNotNull { idx, option ->
+        val anchor = anchored[idx] ?: return@mapIndexedNotNull null
+        val isSelected = idx == selectedIndex
+        RouteCalloutSpec(
+            routeIndex = idx,
+            lat = anchor.lat,
+            lng = anchor.lng,
+            durationText = formatCalloutDuration(option.totalSeconds),
+            deltaText = if (isSelected) null else formatCalloutDelta(option.totalSeconds, selectedOption.totalSeconds),
+            selected = isSelected,
+        )
+    }
+}
+
+private fun pickRouteCalloutAnchor(
+    routeIndex: Int,
+    geometries: List<List<GeoPoint>>,
+    placedPoints: List<GeoPoint>,
+): GeoPoint {
+    val geom = geometries[routeIndex]
+    val fallbackFractions = listOf(0.50f, 0.34f, 0.66f)
+    val candidateFractions = listOf(0.22f, 0.30f, 0.38f, 0.46f, 0.50f, 0.54f, 0.62f, 0.70f, 0.78f)
+    var bestPt: GeoPoint? = null
+    var bestScore = Double.NEGATIVE_INFINITY
+    var bestRawSeparation = 0.0
+
+    for (frac in candidateFractions) {
+        val ptIdx = (geom.lastIndex * frac).roundToInt().coerceIn(0, geom.lastIndex)
+        val pt = geom[ptIdx]
+        var minOtherDist = Double.MAX_VALUE
+        for (otherIdx in geometries.indices) {
+            if (otherIdx == routeIndex) continue
+            val other = geometries[otherIdx]
+            if (other.isEmpty()) continue
+            val step = maxOf(1, other.size / 60)
+            var i = 0
+            while (i < other.size) {
+                val d = GeoPoint.distMeters(pt, other[i])
+                if (d < minOtherDist) minOtherDist = d
+                i += step
+            }
+            val lastD = GeoPoint.distMeters(pt, other.last())
+            if (lastD < minOtherDist) minOtherDist = lastD
+        }
+        var minPlacedDist = Double.MAX_VALUE
+        for (p in placedPoints) {
+            val d = GeoPoint.distMeters(pt, p)
+            if (d < minPlacedDist) minPlacedDist = d
+        }
+        val separation = min(minOtherDist, minPlacedDist)
+        val score = separation - abs(frac - 0.5f) * 60.0
+        if (score > bestScore) {
+            bestScore = score
+            bestRawSeparation = separation
+            bestPt = pt
+        }
+    }
+
+    if (bestRawSeparation < 25.0) {
+        val staggeredFrac = fallbackFractions[routeIndex % fallbackFractions.size]
+        val idx = (geom.lastIndex * staggeredFrac).roundToInt().coerceIn(0, geom.lastIndex)
+        return geom[idx]
+    }
+    return bestPt ?: geom[geom.size / 2]
+}
+
+internal fun routeCalloutBitmap(
+    durationText: String,
+    deltaText: String?,
+    selected: Boolean,
+    accentColor: Int,
+    density: Float = 2.5f,
+): Bitmap {
+    val scale = density.coerceIn(1.5f, 4f)
+    val padH = 11f * scale
+    val padV = 6f * scale
+    val shadowPad = 4f * scale
+    val lineGap = 1.5f * scale
+
+    val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (selected) android.graphics.Color.WHITE else android.graphics.Color.rgb(15, 23, 42)
+        textSize = 13f * scale
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val secondaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(71, 85, 105)
+        textSize = 10.5f * scale
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+
+    val primaryW = primaryPaint.measureText(durationText)
+    val secondaryW = if (deltaText != null) secondaryPaint.measureText(deltaText) else 0f
+    val contentW = maxOf(primaryW, secondaryW)
+
+    val primaryH = primaryPaint.descent() - primaryPaint.ascent()
+    val secondaryH = if (deltaText != null) secondaryPaint.descent() - secondaryPaint.ascent() else 0f
+    val contentH = primaryH + if (deltaText != null) lineGap + secondaryH else 0f
+
+    val pillW = contentW + padH * 2f
+    val pillH = contentH + padV * 2f
+    val bmpW = (pillW + shadowPad * 2f).roundToInt().coerceAtLeast(1)
+    val bmpH = (pillH + shadowPad * 2f).roundToInt().coerceAtLeast(1)
+
+    val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val rect = RectF(shadowPad, shadowPad, shadowPad + pillW, shadowPad + pillH)
+    val radius = 10f * scale
+
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(46, 15, 23, 42)
+    }
+    canvas.drawRoundRect(
+        RectF(rect.left, rect.top + 1.5f * scale, rect.right, rect.bottom + 1.5f * scale),
+        radius,
+        radius,
+        shadowPaint,
+    )
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = if (selected) accentColor else android.graphics.Color.WHITE
+    }
+    canvas.drawRoundRect(rect, radius, radius, bgPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = (if (selected) 1.5f else 1f) * scale
+        color = if (selected) android.graphics.Color.WHITE else android.graphics.Color.rgb(203, 213, 225)
+    }
+    canvas.drawRoundRect(rect, radius, radius, borderPaint)
+
+    val centerX = rect.centerX()
+    primaryPaint.textAlign = Paint.Align.CENTER
+    val primaryBaseline = rect.top + padV - primaryPaint.ascent()
+    canvas.drawText(durationText, centerX, primaryBaseline, primaryPaint)
+
+    if (deltaText != null) {
+        secondaryPaint.textAlign = Paint.Align.CENTER
+        val secondaryBaseline = rect.top + padV + primaryH + lineGap - secondaryPaint.ascent()
+        canvas.drawText(deltaText, centerX, secondaryBaseline, secondaryPaint)
+    }
+
+    return bmp
 }

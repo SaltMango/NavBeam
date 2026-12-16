@@ -1,8 +1,11 @@
 package io.github.saltmango.navbeam.ui.components
 
 import io.github.saltmango.navbeam.core.GeoPoint
+import io.github.saltmango.navbeam.core.map.MapRouteOption
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteMapMarkersTest {
@@ -75,5 +78,44 @@ class RouteMapMarkersTest {
     @Test
     fun destinationTipIsNearBottomOfPin() {
         assertEquals(0.94f, ROUTE_DEST_PIN_TIP_Y_FRACTION, 0.001f)
+    }
+
+    @Test
+    fun buildRouteCallouts_placesSeparatedCalloutsWithDurationAndDelta() {
+        val origin = GeoPoint(12.9716, 77.5946)
+        val dest = GeoPoint(13.0716, 77.5946)
+        val opt0 = MapRouteOption(
+            geometry = listOf(origin, GeoPoint(13.0216, 77.5946), dest),
+            totalMeters = 11_000.0,
+            totalSeconds = 18 * 60.0,
+        )
+        val opt1 = MapRouteOption(
+            geometry = listOf(origin, GeoPoint(13.0216, 77.6246), dest),
+            totalMeters = 13_000.0,
+            totalSeconds = 22 * 60.0,
+        )
+        val opt2 = MapRouteOption(
+            geometry = listOf(origin, GeoPoint(13.0216, 77.5646), dest),
+            totalMeters = 15_000.0,
+            totalSeconds = 75 * 60.0,
+        )
+
+        val callouts = buildRouteCallouts(listOf(opt0, opt1, opt2), selectedIndex = 0)
+        assertEquals(3, callouts.size)
+
+        assertTrue(callouts[0].selected)
+        assertEquals("18 min", callouts[0].durationText)
+        assertNull(callouts[0].deltaText)
+
+        assertEquals(false, callouts[1].selected)
+        assertEquals("22 min", callouts[1].durationText)
+        assertEquals("+4 min", callouts[1].deltaText)
+
+        assertEquals("1h 15m", callouts[2].durationText)
+        assertEquals("+57 min", callouts[2].deltaText)
+
+        // Each callout picks a separated point on its diverging corridor.
+        assertTrue(GeoPoint.distMeters(GeoPoint(callouts[0].lat, callouts[0].lng), GeoPoint(callouts[1].lat, callouts[1].lng)) > 500.0)
+        assertTrue(GeoPoint.distMeters(GeoPoint(callouts[0].lat, callouts[0].lng), GeoPoint(callouts[2].lat, callouts[2].lng)) > 500.0)
     }
 }

@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -42,10 +44,13 @@ import io.github.saltmango.navbeam.core.map.MapKeyStore
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.RouteWidthScale
 import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.MapTravelModeToggle
 import io.github.saltmango.navbeam.ui.components.NavBeamIconButton
 import io.github.saltmango.navbeam.ui.components.ROUTE_DEST_PIN_TIP_Y_FRACTION
 import io.github.saltmango.navbeam.ui.components.RouteMarkerKind
+import io.github.saltmango.navbeam.ui.components.buildRouteCallouts
 import io.github.saltmango.navbeam.ui.components.buildRouteMapMarkers
+import io.github.saltmango.navbeam.ui.components.routeCalloutBitmap
 import io.github.saltmango.navbeam.ui.components.routeDestPinBitmap
 import io.github.saltmango.navbeam.ui.components.routeStartDotBitmap
 import io.github.saltmango.navbeam.ui.components.routeStopBadgeBitmap
@@ -72,6 +77,9 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     val dest = preview.dest
     val stops = preview.stops
     val routePoints = preview.routePoints
+    val routeOptions = preview.routeOptions
+    val selectedRouteIndex = preview.selectedRouteIndex
+    val onSelectRouteOption = preview.onSelectRouteOption
     val hasLocationPermission = preview.hasLocationPermission
     val fitRoute = preview.fitRoute
     val navMode = preview.navMode
@@ -192,6 +200,7 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
         }
     }
 
+    val density = LocalDensity.current.density
     Box(modifier = modifier.background(colors.surf1)) {
         if (mapsReady) {
             CompositionLocalProvider(LocalContext provides mapsContext) {
@@ -205,21 +214,98 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
                     onMapLoaded = { isMapLoaded = true },
                     onMapClick = { onMapClick?.invoke(it.latitude, it.longitude) },
                 ) {
-            if (routePoints.size >= 2) {
+            if (routePoints.size >= 2 || routeOptions.isNotEmpty()) {
                 val dynamicRouteWidth by remember(routeWidth) {
                     derivedStateOf {
                         val quantizedZoom = round(cameraPositionState.position.zoom * 4f) / 4f
                         RouteWidthScale.scaledWidth(routeWidth, quantizedZoom)
                     }
                 }
-                Polyline(
-                    points = routePoints.map { LatLng(it.lat, it.lng) },
-                    color = routeColor.copy(alpha = 0.65f),
-                    width = dynamicRouteWidth,
-                    jointType = JointType.ROUND,
-                    startCap = RoundCap(),
-                    endCap = RoundCap(),
-                )
+                if (routeOptions.size > 1) {
+                    routeOptions.forEachIndexed { idx, option ->
+                        if (idx != selectedRouteIndex && option.geometry.size >= 2) {
+                            val altPts = remember(option.geometry) {
+                                option.geometry.map { LatLng(it.lat, it.lng) }
+                            }
+                            Polyline(
+                                points = altPts,
+                                color = Color(0xFF475569).copy(alpha = 0.45f),
+                                width = dynamicRouteWidth * 1.05f,
+                                jointType = JointType.ROUND,
+                                startCap = RoundCap(),
+                                endCap = RoundCap(),
+                                zIndex = 0f,
+                            )
+                            Polyline(
+                                points = altPts,
+                                color = Color(0xFF9FB4CC).copy(alpha = 0.90f),
+                                width = dynamicRouteWidth * 0.80f,
+                                jointType = JointType.ROUND,
+                                startCap = RoundCap(),
+                                endCap = RoundCap(),
+                                zIndex = 0.2f,
+                                clickable = onSelectRouteOption != null,
+                                onClick = { onSelectRouteOption?.invoke(idx) },
+                            )
+                        }
+                    }
+                }
+                if (routePoints.size >= 2) {
+                    val primaryPts = remember(routePoints) {
+                        routePoints.map { LatLng(it.lat, it.lng) }
+                    }
+                    Polyline(
+                        points = primaryPts,
+                        color = routeColor.copy(alpha = if (routeOptions.size > 1) 0.90f else 0.65f),
+                        width = dynamicRouteWidth,
+                        jointType = JointType.ROUND,
+                        startCap = RoundCap(),
+                        endCap = RoundCap(),
+                        zIndex = 1f,
+                    )
+                }
+            }
+
+            if (routeOptions.size > 1 && !navMode) {
+                val callouts = remember(routeOptions, selectedRouteIndex) {
+                    buildRouteCallouts(routeOptions, selectedRouteIndex)
+                }
+                val accentArgb = routeColor.toArgb()
+                callouts.forEach { callout ->
+                    key(callout.routeIndex, callout.lat, callout.lng) {
+                        val markerState = remember(callout.routeIndex, callout.lat, callout.lng) {
+                            MarkerState(position = LatLng(callout.lat, callout.lng))
+                        }
+                        val calloutIcon = remember(
+                            callout.durationText,
+                            callout.deltaText,
+                            callout.selected,
+                            accentArgb,
+                            density,
+                            mapsContext,
+                        ) {
+                            BitmapDescriptorFactory.fromBitmap(
+                                routeCalloutBitmap(
+                                    durationText = callout.durationText,
+                                    deltaText = callout.deltaText,
+                                    selected = callout.selected,
+                                    accentColor = accentArgb,
+                                    density = density,
+                                )
+                            )
+                        }
+                        Marker(
+                            state = markerState,
+                            icon = calloutIcon,
+                            anchor = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+                            zIndex = if (callout.selected) 2.5f else 1.5f,
+                            onClick = {
+                                onSelectRouteOption?.invoke(callout.routeIndex)
+                                true
+                            },
+                        )
+                    }
+                }
             }
 
             val markers = remember(routePoints, stops, dest, navMode) {
@@ -287,10 +373,14 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
             }
         }
 
-        if (hasLocationPermission && onRequestCurrentLocation != null) {
-            NavBeamIconButton(
-                icon = NavBeamIcons.Recenter,
-                onClick = ::recenterCameraToCurrentLocation,
+        val travelMode = preview.travelMode
+        val onTravelModeChange = preview.onTravelModeChange
+        val showTravelModeToggle = !navMode && travelMode != null && onTravelModeChange != null
+        val showRecenterButton = hasLocationPermission && onRequestCurrentLocation != null
+        if (showTravelModeToggle || showRecenterButton) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .then(
@@ -301,28 +391,43 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
                         } else {
                             Modifier.padding(bottom = 38.dp, end = 16.dp)
                         },
-                    )
-                    .shadow(
-                        elevation = 4.dp,
-                        shape = NavBeamTheme.shapes.iconButton,
-                        ambientColor = colors.shadow,
-                        spotColor = colors.shadow,
                     ),
-            )
+            ) {
+                if (!navMode && travelMode != null && onTravelModeChange != null) {
+                    MapTravelModeToggle(
+                        selected = travelMode,
+                        onSelect = onTravelModeChange,
+                    )
+                }
+                if (showRecenterButton) {
+                    NavBeamIconButton(
+                        icon = NavBeamIcons.Recenter,
+                        onClick = ::recenterCameraToCurrentLocation,
+                        modifier = Modifier.shadow(
+                            elevation = 4.dp,
+                            shape = NavBeamTheme.shapes.iconButton,
+                            ambientColor = colors.shadow,
+                            spotColor = colors.shadow,
+                        ),
+                    )
+                }
+            }
         }
     }
 
-    val density = LocalDensity.current.density
+    val fitPoints = remember(routeOptions, routePoints) {
+        if (routeOptions.size > 1) routeOptions.flatMap { it.geometry } else routePoints
+    }
     LaunchedEffect(
-        mapsReady, isMapLoaded, riderLat, riderLng, riderBearing, navMode, fitRoute, routePoints,
+        mapsReady, isMapLoaded, riderLat, riderLng, riderBearing, navMode, fitRoute, fitPoints,
         dest, hasLocationPermission, viewportPadding,
     ) {
         if (!mapsReady) return@LaunchedEffect
         when {
-            fitRoute && routePoints.size >= 2 -> {
+            fitRoute && fitPoints.size >= 2 -> {
                 if (!isMapLoaded) return@LaunchedEffect
                 val bounds = LatLngBounds.builder().apply {
-                    routePoints.forEach { include(LatLng(it.lat, it.lng)) }
+                    fitPoints.forEach { include(LatLng(it.lat, it.lng)) }
                 }.build()
                 val boundsPaddingPx = if (viewportPadding == PaddingValues(0.dp)) {
                     220

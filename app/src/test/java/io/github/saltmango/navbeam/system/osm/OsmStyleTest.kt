@@ -92,4 +92,30 @@ class OsmStyleTest {
         assertEquals(14.8, parsedExpr.getDouble(10), 0.001)
         assertTrue(styles.routeGeoJson(emptyList()).contains("FeatureCollection"))
     }
+
+    @Test
+    fun buildWithAlternativesAddsAltLayersBelowPrimaryAndTagsRouteIndex() {
+        val styles = OsmStyles { templateWithSymbol }
+        val r0 = listOf(GeoPoint(12.97, 77.59), GeoPoint(12.98, 77.60))
+        val r1 = listOf(GeoPoint(12.97, 77.59), GeoPoint(12.99, 77.61))
+        val r2 = listOf(GeoPoint(12.97, 77.59), GeoPoint(13.00, 77.62))
+        val json = styles.build(
+            MapContent(DashMapStyle.Day, emptyList(), r0, 0x112233, 10f, includeAlternatives = true)
+        )
+        val root = JSONObject(json)
+        val layerIds = buildList {
+            val layers = root.getJSONArray("layers")
+            for (i in 0 until layers.length()) add(layers.getJSONObject(i).getString("id"))
+        }
+        assertEquals(
+            listOf("land", "route-alt-casing", "route-alt-line", "route-casing", "route-line"),
+            layerIds,
+        )
+
+        val altGeoJson = JSONObject(styles.alternativeRoutesGeoJson(listOf(r0, r1, r2), selectedIndex = 1))
+        val features = altGeoJson.getJSONArray("features")
+        assertEquals(2, features.length())
+        assertEquals(0, features.getJSONObject(0).getJSONObject("properties").getInt("routeIndex"))
+        assertEquals(2, features.getJSONObject(1).getJSONObject("properties").getInt("routeIndex"))
+    }
 }

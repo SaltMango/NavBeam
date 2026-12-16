@@ -56,6 +56,7 @@ class OsmBrouterRouter internal constructor(
         profileFile: File,
         waypoints: List<GeoPoint>,
         options: RouteOptions,
+        alternativeIdx: Int,
     ) -> BrouterEngineOutcome,
 ) {
     constructor(
@@ -118,10 +119,37 @@ class OsmBrouterRouter internal constructor(
             addAll(stops)
         }
 
-        return when (val engineResult = trackRunner(segmentsDir, profileFile, waypoints, options)) {
-            is BrouterEngineOutcome.Failure -> RouteOutcome.Failure(engineResult.error, engineResult.message)
-            is BrouterEngineOutcome.Success -> buildRouteOutcome(engineResult.track)
+        val maxOptions = if (stops.size <= 1) RouterSupport.MAX_ROUTE_OPTIONS else 1
+        val routes = ArrayList<Route>(maxOptions)
+        for (altIdx in 0 until maxOptions) {
+            when (val engineResult = trackRunner(segmentsDir, profileFile, waypoints, options, altIdx)) {
+                is BrouterEngineOutcome.Failure -> {
+                    if (altIdx == 0) {
+                        return RouteOutcome.Failure(engineResult.error, engineResult.message)
+                    }
+                    break
+                }
+                is BrouterEngineOutcome.Success -> {
+                    when (val built = buildRouteOutcome(engineResult.track)) {
+                        is RouteOutcome.Failure -> {
+                            if (altIdx == 0) return built
+                            break
+                        }
+                        is RouteOutcome.Success -> {
+                            val r = built.route
+                            if (routes.any { it.geometry == r.geometry }) {
+                                break
+                            }
+                            routes.add(r)
+                        }
+                    }
+                }
+            }
         }
+        return RouteOutcome.Success(
+            route = routes.first(),
+            alternatives = routes.drop(1),
+        )
     }
 
     internal companion object {
@@ -328,6 +356,7 @@ class OsmBrouterRouter internal constructor(
             profileFile: File,
             waypoints: List<GeoPoint>,
             options: RouteOptions,
+            alternativeIdx: Int,
         ): BrouterEngineOutcome = synchronized(engineLock) {
             val brouterWaypoints = waypoints.mapIndexed { idx, pt ->
                 OsmNodeNamed().apply {
@@ -348,6 +377,7 @@ class OsmBrouterRouter internal constructor(
                 bikeMode = false
                 footMode = false
                 turnInstructionMode = 3
+                this.alternativeIdx = alternativeIdx
             }
 
             return try {

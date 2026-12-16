@@ -26,7 +26,8 @@ object GoogleRoutesRouter {
 
     // List only leaf fields; mixing parent and child paths triggers a 400 FieldMask error.
     internal const val ROUTES_FIELD_MASK =
-        "routes.polyline.encodedPolyline," +
+        "routes.description," +
+            "routes.polyline.encodedPolyline," +
             "routes.legs.distanceMeters," +
             "routes.legs.duration," +
             "routes.legs.staticDuration," +
@@ -178,7 +179,8 @@ object GoogleRoutesRouter {
             put("travelMode", travelMode)
             put("routingPreference", "TRAFFIC_AWARE")
             put("polylineQuality", "HIGH_QUALITY")
-            put("computeAlternativeRoutes", false)
+            // Routes API v2 rejects computeAlternativeRoutes=true when intermediates are present.
+            put("computeAlternativeRoutes", stops.size <= 1)
             put("languageCode", "en-US")
         }.toString()
 
@@ -213,20 +215,37 @@ object GoogleRoutesRouter {
             AppLog.w(TAG, "Routes API returned 0 routes")
             return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "No route found between these points.")
         }
-        val r0 = routes.getJSONObject(0)
 
-        val polyline = r0.optJSONObject("polyline")?.optString("encodedPolyline").orEmpty()
-        if (polyline.isEmpty()) {
+        val parsedRoutes = ArrayList<Route>(minOf(routes.length(), RouterSupport.MAX_ROUTE_OPTIONS))
+        for (ri in 0 until routes.length()) {
+            if (parsedRoutes.size >= RouterSupport.MAX_ROUTE_OPTIONS) break
+            val parsed = parseRoute(routes.getJSONObject(ri)) ?: continue
+            if (parsedRoutes.none { it.geometry == parsed.geometry }) {
+                parsedRoutes.add(parsed)
+            }
+        }
+        if (parsedRoutes.isEmpty()) {
             return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Route geometry is empty.")
+        }
+        return RouteOutcome.Success(
+            route = parsedRoutes.first(),
+            alternatives = parsedRoutes.drop(1),
+        )
+    }
+
+    private fun parseRoute(routeObj: JSONObject): Route? {
+        val polyline = routeObj.optJSONObject("polyline")?.optString("encodedPolyline").orEmpty()
+        if (polyline.isEmpty()) {
+            return null
         }
         val geometry = PolylineCodec.decode(polyline)
         if (geometry.size < 2) {
-            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Route geometry is empty.")
+            return null
         }
 
         val cum = RouterSupport.buildCumulative(geometry)
 
-        val legs = r0.optJSONArray("legs")
+        val legs = routeObj.optJSONArray("legs")
         var totalStaticSec = 0.0
         var totalTrafficSec = 0.0
         var totalDistMeters = 0.0
@@ -269,17 +288,17 @@ object GoogleRoutesRouter {
         }
 
         val finalMeters = if (totalDistMeters > 0.0) totalDistMeters else cum.last()
+        val summary = routeObj.optString("description").trim()
         AppLog.d(TAG) { "Parsed Route (Routes API): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
 
-        return RouteOutcome.Success(
-            Route(
-                geometry = geometry,
-                maneuvers = maneuvers,
-                totalMeters = finalMeters,
-                totalSeconds = totalTrafficSec,
-                staticSeconds = totalStaticSec,
-                cumulative = cum,
-            )
+        return Route(
+            geometry = geometry,
+            maneuvers = maneuvers,
+            totalMeters = finalMeters,
+            totalSeconds = totalTrafficSec,
+            staticSeconds = totalStaticSec,
+            cumulative = cum,
+            summary = summary,
         )
     }
 

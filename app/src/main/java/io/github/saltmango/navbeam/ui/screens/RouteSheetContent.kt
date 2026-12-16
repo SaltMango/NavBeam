@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.data.SavedRoute
+import io.github.saltmango.navbeam.nav.routing.Route
 import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
@@ -58,6 +59,7 @@ fun ColumnScope.RouteSheetContent(
     connStage: ConnStage = ConnStage.OFFLINE,
     travelMode: RouteTravelMode = RouteTravelMode.TWO_WHEELER,
     onTravelModeChange: (RouteTravelMode) -> Unit = {},
+    onSelectRouteOption: (Int) -> Unit = {},
     onOpenQuickSettings: () -> Unit,
     onClearDestination: () -> Unit,
     onSelectRecent: (SharedLocation) -> Unit,
@@ -402,6 +404,15 @@ fun ColumnScope.RouteSheetContent(
                 )
             }
 
+            if (!routing && routeState.routeOptions.size > 1) {
+                Spacer(Modifier.height(14.dp))
+                RouteOptionsSelector(
+                    options = routeState.routeOptions,
+                    selectedIndex = routeState.selectedRouteIndex,
+                    onSelect = onSelectRouteOption,
+                )
+            }
+
             if (!routing && !routeState.routeError.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -597,6 +608,91 @@ internal fun routeStartButtonLabel(
     routing -> "Routing..."
     connStage == ConnStage.CONNECTED || connStage == ConnStage.STREAMING -> "Start Navigation"
     else -> "Connect & Start"
+}
+
+@Composable
+private fun RouteOptionsSelector(
+    options: List<Route>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
+        NavBeamEyebrow(
+            text = "Route options (${options.size})",
+            modifier = Modifier.padding(bottom = 8.dp, start = 2.dp),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
+        ) {
+            options.forEachIndexed { idx, option ->
+                val selected = idx == selectedIndex
+                val totalMin = (option.totalSeconds / 60.0).toInt()
+                val durationLabel = if (totalMin >= 60) "${totalMin / 60}h ${totalMin % 60}m" else "${totalMin}m"
+                val km = option.totalMeters / 1000.0
+                val distLabel = if (km < 10.0) "%.1f km".format(km) else "%.0f km".format(km)
+                val tag = if (idx == 0) "Fastest" else "Alt $idx"
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(NavBeamTheme.shapes.tile)
+                        .background(if (selected) colors.primaryTint else colors.surf1)
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) colors.primary else colors.line,
+                            shape = NavBeamTheme.shapes.tile,
+                        )
+                        .clickable { onSelect(idx) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = tag.uppercase(),
+                        color = if (selected) colors.primary else colors.textLo,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistFamily,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = durationLabel,
+                        color = colors.textHi,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistMonoFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    Text(
+                        text = distLabel,
+                        color = colors.textMid,
+                        fontSize = 11.5.sp,
+                        fontFamily = GeistMonoFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 1.dp),
+                    )
+                    if (option.summary.isNotBlank()) {
+                        Text(
+                            text = option.summary,
+                            color = colors.textLo,
+                            fontSize = 10.5.sp,
+                            fontFamily = GeistFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 internal enum class ConnectStepStatus { PENDING, ACTIVE, DONE, ERROR }

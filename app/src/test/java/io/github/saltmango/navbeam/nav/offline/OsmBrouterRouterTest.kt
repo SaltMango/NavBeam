@@ -103,7 +103,7 @@ class OsmBrouterRouterTest {
         val noZoneRouter = OsmBrouterRouter(
             zoneStore = FakeZoneStore(emptySet()),
             profileFileProvider = { tempFolder.newFile("car-vario.brf") },
-            trackRunner = { _, _, _, _ -> error("should not execute") },
+            trackRunner = { _, _, _, _, _ -> error("should not execute") },
         )
         val noZoneOutcome = noZoneRouter.route(bengaluru, listOf(mysuru))
         assertEquals(RouteError.PROVIDER_UNAVAILABLE, (noZoneOutcome as RouteOutcome.Failure).error)
@@ -112,7 +112,7 @@ class OsmBrouterRouterTest {
         val missingRd5Router = OsmBrouterRouter(
             zoneStore = FakeZoneStore(setOf(southern), mapOf(southern.key to emptySegDir)),
             profileFileProvider = { tempFolder.newFile("car-vario2.brf") },
-            trackRunner = { _, _, _, _ -> error("should not execute") },
+            trackRunner = { _, _, _, _, _ -> error("should not execute") },
         )
         val missingRd5Outcome = missingRd5Router.route(bengaluru, listOf(mysuru))
         assertEquals(RouteError.PROVIDER_UNAVAILABLE, (missingRd5Outcome as RouteOutcome.Failure).error)
@@ -133,7 +133,7 @@ class OsmBrouterRouterTest {
         val router = OsmBrouterRouter(
             zoneStore = FakeZoneStore(setOf(southern), mapOf(southern.key to segDir)),
             profileFileProvider = { profileFile },
-            trackRunner = { _, _, waypoints, _ ->
+            trackRunner = { _, _, waypoints, _, _ ->
                 capturedWaypoints = waypoints
                 BrouterEngineOutcome.Success(
                     BrouterRawTrack(
@@ -212,8 +212,10 @@ class OsmBrouterRouterTest {
                     RouteTravelMode.CAR -> carProfile
                 }
             },
-            trackRunner = { _, profileFile, _, options ->
-                recorded += profileFile to options
+            trackRunner = { _, profileFile, _, options, altIdx ->
+                if (altIdx == 0) {
+                    recorded += profileFile to options
+                }
                 BrouterEngineOutcome.Success(
                     BrouterRawTrack(
                         geometry = listOf(bengaluru, mysuru),
@@ -358,5 +360,50 @@ class OsmBrouterRouterTest {
             0.01f,
         )
         assertFalse(evalWayCost("motorcycle.brf", defaultOpts, mapOf("route" to "ferry")) >= 10000f)
+    }
+
+    @Test
+    fun route_computesUpToThreeDistinctAlternativesForSingleStopAndOneForMultiStop() {
+        val southern = southernZone()
+        val segDir = tempFolder.newFolder("southern_segments_alt")
+        File(segDir, "E75_N10.rd5").writeText("rd5")
+        val profileFile = tempFolder.newFile("moto-alt.brf")
+
+        val requestedAltIndices = mutableListOf<Int>()
+        val router = OsmBrouterRouter(
+            zoneStore = FakeZoneStore(setOf(southern), mapOf(southern.key to segDir)),
+            profileFileProvider = { profileFile },
+            trackRunner = { _, _, _, _, altIdx ->
+                requestedAltIndices += altIdx
+                val via = when (altIdx) {
+                    0 -> GeoPoint(12.60, 77.10)
+                    1 -> GeoPoint(12.65, 77.15)
+                    else -> GeoPoint(12.70, 77.20)
+                }
+                BrouterEngineOutcome.Success(
+                    BrouterRawTrack(
+                        geometry = listOf(bengaluru, via, mysuru),
+                        hints = emptyList(),
+                        totalMeters = 10_000.0 + (altIdx * 1_000.0),
+                        totalSeconds = 900.0 + (altIdx * 120.0),
+                    )
+                )
+            },
+        )
+
+        val singleOutcome = router.route(bengaluru, listOf(mysuru)) as RouteOutcome.Success
+        assertEquals(listOf(0, 1, 2), requestedAltIndices)
+        assertEquals(3, singleOutcome.allRoutes.size)
+        assertEquals(10_000.0, singleOutcome.route.totalMeters, 0.01)
+        assertEquals(11_000.0, singleOutcome.alternatives[0].totalMeters, 0.01)
+        assertEquals(12_000.0, singleOutcome.alternatives[1].totalMeters, 0.01)
+
+        requestedAltIndices.clear()
+        val multiOutcome = router.route(
+            bengaluru,
+            listOf(GeoPoint(12.50, 77.00), mysuru),
+        ) as RouteOutcome.Success
+        assertEquals(listOf(0), requestedAltIndices)
+        assertEquals(1, multiOutcome.allRoutes.size)
     }
 }

@@ -17,11 +17,26 @@ enum class RouteError {
 }
 
 sealed class RouteOutcome {
-    data class Success(val route: Route) : RouteOutcome()
+    data class Success(
+        val route: Route,
+        val alternatives: List<Route> = emptyList(),
+    ) : RouteOutcome() {
+        /** Primary [route] at index 0 followed by up to 2 [alternatives]. */
+        val allRoutes: List<Route>
+            get() = buildList(1 + alternatives.size) {
+                add(route)
+                for (alt in alternatives) {
+                    if (size >= RouterSupport.MAX_ROUTE_OPTIONS) break
+                    add(alt)
+                }
+            }
+    }
+
     data class Failure(val error: RouteError, val message: String) : RouteOutcome()
 }
 
 internal object RouterSupport {
+    const val MAX_ROUTE_OPTIONS = 3
     const val MAX_ROUTE_RESPONSE_BYTES = 4 * 1024 * 1024
     const val MAX_ERROR_RESPONSE_BYTES = 64 * 1024
 

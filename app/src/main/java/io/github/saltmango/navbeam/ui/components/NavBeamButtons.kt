@@ -25,12 +25,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
@@ -270,6 +274,65 @@ fun NavBeamIconButton(
             .clickable(onClick = onClick),
     ) {
         Icon(icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+fun MapTravelModeToggle(
+    selected: RouteTravelMode,
+    onSelect: (RouteTravelMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = NavBeamTheme.colors
+    val shape = NavBeamTheme.shapes.iconButton
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .width(44.dp)
+            .shadow(
+                elevation = 4.dp,
+                shape = shape,
+                ambientColor = colors.shadow,
+                spotColor = colors.shadow,
+            )
+            .clip(shape)
+            .background(colors.surf1)
+            .border(1.dp, colors.line, shape),
+    ) {
+        RouteTravelMode.entries.forEachIndexed { index, mode ->
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.line),
+                )
+            }
+            val active = selected == mode
+            val icon = when (mode) {
+                RouteTravelMode.TWO_WHEELER -> NavBeamIcons.Motor
+                RouteTravelMode.CAR -> NavBeamIcons.Car
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .background(if (active) colors.primaryTint else colors.surf1)
+                    .semantics { this.selected = active }
+                    .clickable(
+                        role = Role.RadioButton,
+                        onClickLabel = mode.label,
+                    ) { onSelect(mode) },
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = mode.label,
+                    tint = if (active) colors.primary else colors.textMid,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
     }
 }
 

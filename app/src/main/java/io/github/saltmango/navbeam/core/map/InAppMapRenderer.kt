@@ -9,6 +9,7 @@ import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.nav.offline.InstalledZone
 import io.github.saltmango.navbeam.nav.offline.ZoneCoverageResult
 import io.github.saltmango.navbeam.nav.offline.ZoneKey
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.routing.SharedLocation
 
 /** Adapter between Compose and the selected phone map implementation. */
@@ -17,11 +18,20 @@ fun interface InAppMapRenderer {
     fun Render(preview: MapPreview, modifier: Modifier)
 }
 
+data class MapRouteOption(
+    val geometry: List<GeoPoint>,
+    val totalMeters: Double,
+    val totalSeconds: Double,
+)
+
 data class MapPreview(
     val routePoints: List<GeoPoint>,
     val hasLocationPermission: Boolean,
     val routeColor: Color,
     val routeWidth: Float,
+    val routeOptions: List<MapRouteOption> = emptyList(),
+    val selectedRouteIndex: Int = 0,
+    val onSelectRouteOption: ((Int) -> Unit)? = null,
     val riderLat: Double? = null,
     val riderLng: Double? = null,
     val dest: Pair<Double, Double>? = null,
@@ -29,6 +39,8 @@ data class MapPreview(
     val fitRoute: Boolean = false,
     val navMode: Boolean = false,
     val riderBearing: Float = 0f,
+    val travelMode: RouteTravelMode? = null,
+    val onTravelModeChange: ((RouteTravelMode) -> Unit)? = null,
     val onRequestCurrentLocation: ((onLocated: (Double, Double) -> Unit) -> Unit)? = null,
     val onMapClick: ((Double, Double) -> Unit)? = null,
     val bottomOverlayOffsetPx: (() -> Int)? = null,

@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.system.osm
 
 import android.graphics.Bitmap
+import android.graphics.RectF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,7 +77,7 @@ internal class OsmInAppMapRenderer(
         Box(modifier.fillMaxSize().background(colors.surf1)) {
             if (archives.isNotEmpty()) {
                 val map = mapViewContent(preview, MapContent(style, archives, preview.routePoints,
-                    preview.routeColor.toArgb(), preview.routeWidth))
+                    preview.routeColor.toArgb(), preview.routeWidth, includeAlternatives = true))
                 if (zoneCoverageIssue != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -116,21 +117,42 @@ internal class OsmInAppMapRenderer(
                     }
                 }
 
-                if (preview.hasLocationPermission && preview.onRequestCurrentLocation != null) {
+                val travelMode = preview.travelMode
+                val onTravelModeChange = preview.onTravelModeChange
+                val onRequestCurrentLocation = preview.onRequestCurrentLocation
+                val showTravelModeToggle =
+                    !preview.navMode && travelMode != null && onTravelModeChange != null
+                val showRecenterButton =
+                    preview.hasLocationPermission && onRequestCurrentLocation != null
+                if (showTravelModeToggle || showRecenterButton) {
                     val mapScope = rememberCoroutineScope()
-                    NavBeamIconButton(
-                        icon = NavBeamIcons.Recenter,
-                        onClick = {
-                            preview.onRequestCurrentLocation { lat, lng ->
-                                mapScope.launch(dispatchers.main) {
-                                    map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.0))
-                                }
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.BottomEnd)
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
                             .offset { IntOffset(0, -(preview.bottomOverlayOffsetPx?.invoke() ?: 0)) }
                             .padding(bottom = 12.dp, end = 16.dp),
-                    )
+                    ) {
+                        if (!preview.navMode && travelMode != null && onTravelModeChange != null) {
+                            MapTravelModeToggle(
+                                selected = travelMode,
+                                onSelect = onTravelModeChange,
+                            )
+                        }
+                        if (preview.hasLocationPermission && onRequestCurrentLocation != null) {
+                            NavBeamIconButton(
+                                icon = NavBeamIcons.Recenter,
+                                onClick = {
+                                    onRequestCurrentLocation { lat, lng ->
+                                        mapScope.launch(dispatchers.main) {
+                                            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.0))
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             } else {
                 Column(
@@ -250,7 +272,9 @@ internal class OsmInAppMapRenderer(
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val density = LocalDensity.current
         val tap = rememberUpdatedState(preview.onMapClick)
+        val selectAlt = rememberUpdatedState(preview.onSelectRouteOption)
         var map by remember(context, lifecycle) { mutableStateOf<MapLibreMap?>(null) }
+        val calloutMarkerRoutes = remember(context, lifecycle) { HashMap<Long, Int>() }
         val view = remember(context, lifecycle) {
             MapView(context, MapLibreMapOptions.createFromAttributes(context)
                 .textureMode(true).logoEnabled(false).attributionEnabled(false)).apply { onCreate(null) }
@@ -282,7 +306,35 @@ internal class OsmInAppMapRenderer(
             lifecycle.addObserver(observer)
             view.getMapAsync { ready ->
                 if (!destroyed) {
+                    ready.setOnMarkerClickListener { marker ->
+                        val routeIdx = calloutMarkerRoutes[marker.id]
+                        if (routeIdx != null) {
+                            selectAlt.value?.invoke(routeIdx)
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     ready.addOnMapClickListener { point ->
+                        val altHandler = selectAlt.value
+                        if (altHandler != null) {
+                            val screenPt = ready.projection.toScreenLocation(point)
+                            val slopPx = 24f * density.density
+                            val tapRect = RectF(
+                                screenPt.x - slopPx,
+                                screenPt.y - slopPx,
+                                screenPt.x + slopPx,
+                                screenPt.y + slopPx,
+                            )
+                            val hitIdx = ready.queryRenderedFeatures(tapRect, "route-alt-line")
+                                .firstOrNull()
+                                ?.getNumberProperty("routeIndex")
+                                ?.toInt()
+                            if (hitIdx != null) {
+                                altHandler(hitIdx)
+                                return@addOnMapClickListener true
+                            }
+                        }
                         tap.value?.invoke(point.latitude, point.longitude)
                         tap.value != null
                     }
@@ -308,24 +360,48 @@ internal class OsmInAppMapRenderer(
             }
         }
         val activeStyle = loadedStyle?.takeIf { it.isFullyLoaded }
-        LaunchedEffect(ready, activeStyle, content.route) {
+        LaunchedEffect(ready, activeStyle, content.route, preview.routeOptions, preview.selectedRouteIndex) {
             val styleObj = activeStyle ?: return@LaunchedEffect
-            val routeGeoJson = withContext(dispatchers.io) { styles.routeGeoJson(content.route) }
+            val (routeGeoJson, altGeoJson) = withContext(dispatchers.io) {
+                styles.routeGeoJson(content.route) to styles.alternativeRoutesGeoJson(
+                    routeOptions = preview.routeOptions.map { it.geometry },
+                    selectedIndex = preview.selectedRouteIndex,
+                )
+            }
+            styleObj.getSourceAs<GeoJsonSource>("route-alt")?.setGeoJson(altGeoJson)
             styleObj.getSourceAs<GeoJsonSource>("route")?.setGeoJson(routeGeoJson)
         }
         LaunchedEffect(ready, activeStyle, content.color, content.width) {
             val styleObj = activeStyle ?: return@LaunchedEffect
             val color = styles.routeLineColor(content.color)
+            val casingExpr = Expression.raw(styles.routeCasingWidthExpressionJson(content.width))
+            val lineExpr = Expression.raw(styles.routeLineWidthExpressionJson(content.width))
+            styleObj.getLayerAs<LineLayer>("route-alt-casing")?.setProperties(
+                PropertyFactory.lineWidth(casingExpr),
+            )
+            styleObj.getLayerAs<LineLayer>("route-alt-line")?.setProperties(
+                PropertyFactory.lineWidth(lineExpr),
+            )
             styleObj.getLayerAs<LineLayer>("route-casing")?.setProperties(
-                PropertyFactory.lineWidth(Expression.raw(styles.routeCasingWidthExpressionJson(content.width))),
+                PropertyFactory.lineWidth(casingExpr),
             )
             styleObj.getLayerAs<LineLayer>("route-line")?.setProperties(
                 PropertyFactory.lineColor(color),
-                PropertyFactory.lineWidth(Expression.raw(styles.routeLineWidthExpressionJson(content.width))),
+                PropertyFactory.lineWidth(lineExpr),
             )
         }
-        LaunchedEffect(ready, activeStyle, preview.routePoints, preview.stops, preview.dest) {
+        LaunchedEffect(
+            ready,
+            activeStyle,
+            preview.routePoints,
+            preview.stops,
+            preview.dest,
+            preview.routeOptions,
+            preview.selectedRouteIndex,
+            preview.routeColor,
+        ) {
             if (activeStyle == null) return@LaunchedEffect
+            calloutMarkerRoutes.clear()
             ready.annotations.toList().forEach { ready.removeAnnotation(it) }
             val icons = IconFactory.getInstance(context)
             for (marker in buildRouteMapMarkers(preview.routePoints, preview.stops, preview.dest)) {
@@ -336,13 +412,35 @@ internal class OsmInAppMapRenderer(
                 }
                 ready.addMarker(MarkerOptions().position(LatLng(marker.lat, marker.lng)).icon(icons.fromBitmap(bitmap)))
             }
+            if (preview.routeOptions.size > 1 && !preview.navMode) {
+                val accentArgb = preview.routeColor.toArgb()
+                val callouts = buildRouteCallouts(preview.routeOptions, preview.selectedRouteIndex)
+                for (callout in callouts) {
+                    val bmp = routeCalloutBitmap(
+                        durationText = callout.durationText,
+                        deltaText = callout.deltaText,
+                        selected = callout.selected,
+                        accentColor = accentArgb,
+                        density = density.density,
+                    )
+                    val added = ready.addMarker(
+                        MarkerOptions()
+                            .position(LatLng(callout.lat, callout.lng))
+                            .icon(icons.fromBitmap(bmp))
+                    )
+                    calloutMarkerRoutes[added.id] = callout.routeIndex
+                }
+            }
         }
         val top = preview.offlineZones?.topOverlayOverlapPx
             ?: with(density) { preview.viewportPadding.calculateTopPadding().roundToPx() }
         val bottom = preview.offlineZones?.settledBottomOverlapPx
             ?: with(density) { preview.viewportPadding.calculateBottomPadding().roundToPx() }
-        LaunchedEffect(ready, preview.routePoints, preview.dest, preview.navMode, preview.riderLat, preview.riderLng, top, bottom) {
-            val route = preview.routePoints
+        val fitPoints = remember(preview.routeOptions, preview.routePoints) {
+            if (preview.routeOptions.size > 1) preview.routeOptions.flatMap { it.geometry } else preview.routePoints
+        }
+        LaunchedEffect(ready, fitPoints, preview.dest, preview.navMode, preview.riderLat, preview.riderLng, top, bottom) {
+            val route = fitPoints
             val riderLat = preview.riderLat
             val riderLng = preview.riderLng
             val dest = preview.dest

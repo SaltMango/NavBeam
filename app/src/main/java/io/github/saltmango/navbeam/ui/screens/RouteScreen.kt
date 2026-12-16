@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.core.map.MapPreview
+import io.github.saltmango.navbeam.core.map.MapRouteOption
 import io.github.saltmango.navbeam.core.map.OfflineZonePreview
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.offline.ZoneKey
@@ -399,6 +400,7 @@ fun RouteScreen(
                             connStage = dashUi.stage,
                             travelMode = menuUi.routeOptions.travelMode,
                             onTravelModeChange = menuViewModel::setTravelMode,
+                            onSelectRouteOption = routeViewModel::selectRouteOption,
                             onOpenQuickSettings = { showQuickSettings = true },
                             onClearDestination = routeViewModel::clear,
                             onSelectRecent = routeViewModel::selectRecent,
@@ -442,6 +444,10 @@ fun RouteScreen(
                             .fillMaxSize()
                             .background(colors.surf1),
                     ) {
+                        val showFloatingTravelMode = shouldShowFloatingTravelModeToggle(
+                            providerMode = menuUi.mapProviderMode,
+                            activeApiKey = activeApiKey,
+                        )
                         NavBeamMap(
                             system = mapSystem,
                             configKey = activeApiKey,
@@ -449,10 +455,21 @@ fun RouteScreen(
                                 dest = dest?.let { it.lat to it.lng },
                                 stops = routeState.stops.mapNotNull { it.location },
                                 routePoints = routeState.route?.geometry.orEmpty(),
+                                routeOptions = routeState.routeOptions.map {
+                                    MapRouteOption(
+                                        geometry = it.geometry,
+                                        totalMeters = it.totalMeters,
+                                        totalSeconds = it.totalSeconds,
+                                    )
+                                },
+                                selectedRouteIndex = routeState.selectedRouteIndex,
+                                onSelectRouteOption = routeViewModel::selectRouteOption,
                                 hasLocationPermission = hasLocationPermission(),
                                 fitRoute = true,
                                 routeColor = currentRouteColor,
                                 routeWidth = menuUi.routeLineWidth,
+                                travelMode = if (showFloatingTravelMode) menuUi.routeOptions.travelMode else null,
+                                onTravelModeChange = if (showFloatingTravelMode) menuViewModel::setTravelMode else null,
                                 onRequestCurrentLocation = appViewModel::requestCurrentLocation,
                                 onMapClick = routeViewModel::selectLocationFromMap,
                                 bottomOverlayOffsetPx = sheetBottomOverlapPx,
@@ -819,3 +836,8 @@ private fun RouteMapSetupPlaceholderDarkPreview() {
         )
     }
 }
+
+internal fun shouldShowFloatingTravelModeToggle(
+    providerMode: MapProviderMode,
+    activeApiKey: String,
+): Boolean = !providerMode.requiresGoogleKey || activeApiKey.isNotBlank()

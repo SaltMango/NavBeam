@@ -78,7 +78,8 @@ object GoogleDirectionsRouter {
             .append("&traffic_model=best_guess")
             .append("&units=metric")
             .append("&language=en")
-            .append("&alternatives=false")
+            // Directions API only returns alternatives when no intermediate waypoints are set.
+            .append("&alternatives=").append(stops.size <= 1)
 
         val avoids = buildList {
             if (options.avoidTolls) add("tolls")
@@ -192,11 +193,28 @@ object GoogleDirectionsRouter {
         if (routes == null || routes.length() == 0) {
             return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Directions API returned no routes.")
         }
-        val r0 = routes.getJSONObject(0)
 
+        val parsedRoutes = ArrayList<Route>(minOf(routes.length(), RouterSupport.MAX_ROUTE_OPTIONS))
+        for (ri in 0 until routes.length()) {
+            if (parsedRoutes.size >= RouterSupport.MAX_ROUTE_OPTIONS) break
+            val parsed = parseRoute(routes.getJSONObject(ri)) ?: continue
+            if (parsedRoutes.none { it.geometry == parsed.geometry }) {
+                parsedRoutes.add(parsed)
+            }
+        }
+        if (parsedRoutes.isEmpty()) {
+            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Route geometry is empty.")
+        }
+        return RouteOutcome.Success(
+            route = parsedRoutes.first(),
+            alternatives = parsedRoutes.drop(1),
+        )
+    }
+
+    private fun parseRoute(routeObj: JSONObject): Route? {
         val geometry = ArrayList<GeoPoint>()
         val stepStartIndices = HashMap<Long, Int>()
-        val legs = r0.optJSONArray("legs")
+        val legs = routeObj.optJSONArray("legs")
         if (legs != null) {
             for (li in 0 until legs.length()) {
                 val leg = legs.getJSONObject(li)
@@ -226,13 +244,13 @@ object GoogleDirectionsRouter {
             }
         }
         if (geometry.isEmpty()) {
-            val overviewPolyline = r0.optJSONObject("overview_polyline")?.optString("points")
+            val overviewPolyline = routeObj.optJSONObject("overview_polyline")?.optString("points")
             if (!overviewPolyline.isNullOrEmpty()) {
                 geometry.addAll(PolylineCodec.decode(overviewPolyline))
             }
         }
         if (geometry.size < 2) {
-            return RouteOutcome.Failure(RouteError.ZERO_RESULTS, "Route geometry is empty.")
+            return null
         }
 
         val cum = RouterSupport.buildCumulative(geometry)
@@ -283,17 +301,17 @@ object GoogleDirectionsRouter {
         }
 
         val finalMeters = if (totalDistMeters > 0.0) totalDistMeters else cum.last()
+        val summary = routeObj.optString("summary").trim()
         AppLog.d(TAG) { "Parsed Route (Directions): totalMeters=$finalMeters. Maneuvers count=${maneuvers.size}" }
 
-        return RouteOutcome.Success(
-            Route(
-                geometry = geometry,
-                maneuvers = maneuvers,
-                totalMeters = finalMeters,
-                totalSeconds = totalTrafficSec,
-                staticSeconds = totalStaticSec,
-                cumulative = cum,
-            )
+        return Route(
+            geometry = geometry,
+            maneuvers = maneuvers,
+            totalMeters = finalMeters,
+            totalSeconds = totalTrafficSec,
+            staticSeconds = totalStaticSec,
+            cumulative = cum,
+            summary = summary,
         )
     }
 

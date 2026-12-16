@@ -1,7 +1,10 @@
 package io.github.saltmango.navbeam.ui.screens
 
+import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteConnectFlowTest {
@@ -119,5 +122,14 @@ class RouteConnectFlowTest {
             ),
             buildConnectSteps(ConnStage.ERROR, needsWifiOn = false, reachedAuth = true),
         )
+    }
+
+    @Test
+    fun shouldShowFloatingTravelModeToggle_returnsTrueForOsmAndConfiguredGoogleKeys() {
+        assertTrue(shouldShowFloatingTravelModeToggle(MapProviderMode.ROUTES, "routes-key"))
+        assertTrue(shouldShowFloatingTravelModeToggle(MapProviderMode.DIRECTIONS, "directions-key"))
+        assertTrue(shouldShowFloatingTravelModeToggle(MapProviderMode.OSM, ""))
+        assertFalse(shouldShowFloatingTravelModeToggle(MapProviderMode.ROUTES, "   "))
+        assertFalse(shouldShowFloatingTravelModeToggle(MapProviderMode.DIRECTIONS, ""))
     }
 }
