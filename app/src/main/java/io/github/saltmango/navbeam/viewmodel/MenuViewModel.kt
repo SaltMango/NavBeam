@@ -40,6 +40,7 @@ data class MenuUiState(
     val routeColorName: String = "Laser Purple",
     val customRouteColorHex: String = "#FF00FF",
     val routeLineWidth: Float = 8f,
+    val routeLineAnimated: Boolean = true,
     val routeOptions: RouteOptions = RouteOptions(),
     val voiceMode: VoiceMode = VoiceMode.TONE,
     val mediaAccessGranted: Boolean = false,
@@ -89,6 +90,8 @@ interface MenuSettingsPort {
     fun setCustomRouteColorHex(value: String)
     fun getRouteLineWidth(): Float
     fun setRouteLineWidth(value: Float)
+    fun isRouteLineAnimated(): Boolean = true
+    fun setRouteLineAnimated(value: Boolean) {}
     fun getRouteOptions(): RouteOptions = RouteOptions()
     fun setRouteOptions(options: RouteOptions) {}
     val voiceMode: StateFlow<VoiceMode>
@@ -157,6 +160,7 @@ class MenuViewModel(
             routeColorName = settings.getRouteColor(),
             customRouteColorHex = settings.getCustomRouteColorHex(),
             routeLineWidth = settings.getRouteLineWidth(),
+            routeLineAnimated = settings.isRouteLineAnimated(),
             routeOptions = settings.getRouteOptions(),
             voiceMode = settings.voiceMode.value,
             mediaAccessGranted = settings.isMediaAccessGranted(),
@@ -183,6 +187,7 @@ class MenuViewModel(
                 routeColorName = settings.getRouteColor(),
                 customRouteColorHex = settings.getCustomRouteColorHex(),
                 routeLineWidth = settings.getRouteLineWidth(),
+                routeLineAnimated = settings.isRouteLineAnimated(),
                 routeOptions = settings.getRouteOptions(),
                 voiceMode = settings.voiceMode.value,
                 mediaAccessGranted = settings.isMediaAccessGranted(),
@@ -360,6 +365,11 @@ class MenuViewModel(
     fun setRouteLineWidth(width: Float) {
         settings.setRouteLineWidth(width)
         _uiState.update { it.copy(routeLineWidth = width) }
+    }
+
+    fun setRouteLineAnimated(animated: Boolean) {
+        settings.setRouteLineAnimated(animated)
+        _uiState.update { it.copy(routeLineAnimated = animated) }
     }
 
     fun setAvoidTolls(avoid: Boolean) = updateRouteOptions { it.copy(avoidTolls = avoid) }

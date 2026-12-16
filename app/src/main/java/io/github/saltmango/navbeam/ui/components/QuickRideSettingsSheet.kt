@@ -78,6 +78,7 @@ fun QuickRideSettingsSheet(
     routeColorName: String,
     customRouteColorHex: String,
     routeLineWidth: Float,
+    routeLineAnimated: Boolean = true,
     showNavModeControl: Boolean,
     onNavModeChange: (String) -> Unit = {},
     onToggleHeadingUp: () -> Unit,
@@ -85,6 +86,7 @@ fun QuickRideSettingsSheet(
     onRouteColorSelect: (String) -> Unit,
     onCustomRouteColorSave: (String) -> Unit,
     onRouteLineWidthChange: (Float) -> Unit,
+    onRouteLineAnimatedChange: (Boolean) -> Unit = {},
     onKeepAwakeChange: (Boolean) -> Unit,
     routeOptions: RouteOptions = RouteOptions(),
     showRouteAvoidControls: Boolean = false,
@@ -174,6 +176,32 @@ fun QuickRideSettingsSheet(
                         onSelect = onNavModeChange,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onRouteLineAnimatedChange(!routeLineAnimated) }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Animated route arrows",
+                            color = colors.textHi,
+                            fontSize = 14.sp,
+                            fontFamily = GeistFamily,
+                        )
+                        Text(
+                            text = "Show moving direction arrows along the route",
+                            color = colors.textLo,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    NavBeamToggle(on = routeLineAnimated, onChange = onRouteLineAnimatedChange)
                 }
             }
 
@@ -298,6 +326,32 @@ fun QuickRideSettingsSheet(
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onRouteLineAnimatedChange(!routeLineAnimated) }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Animated route arrows",
+                            color = colors.textHi,
+                            fontSize = 14.sp,
+                            fontFamily = GeistFamily,
+                        )
+                        Text(
+                            text = "Show moving direction arrows along the route",
+                            color = colors.textLo,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    NavBeamToggle(on = routeLineAnimated, onChange = onRouteLineAnimatedChange)
                 }
             }
 

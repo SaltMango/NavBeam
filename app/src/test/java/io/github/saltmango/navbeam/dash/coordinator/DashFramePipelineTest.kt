@@ -29,6 +29,7 @@ import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.dash.render.CameraPosition
 import io.github.saltmango.navbeam.nav.engine.NavigationGpsStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -424,6 +425,94 @@ class DashFramePipelineTest {
         assertEquals(listOf("prepareFrame", "lockCanvas", "draw", "unlockCanvas"), events)
         pipeline.stopStreamPipeline()
         delegateRegistry.release()
+    }
+
+    @Test
+    fun buildDashMapFrame_propagatesRouteAnimatedAndPhaseWhenEnabled() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs() = 1_000L
+            override fun monotonicNanos() = 1_000_000_000L
+        }
+        val profile = DashTestProfiles.testProfile()
+        val registry = testMapRegistry(MapProviderMode.DIRECTIONS)
+        var animated = false
+        val pipeline = DashFramePipeline(
+            session = DashSession(backgroundScope, { profile }, dispatchers, clock),
+            activeMapSystem = registry.activeSystem,
+            cameraController = DefaultCameraController(clock),
+            frameStreamer = NoFrames,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            timeSource = clock,
+            profileProvider = { profile },
+            streamQualityProvider = { "Balanced" },
+            navModeProvider = { "Map" },
+            routeColorProvider = { 0 },
+            routeWidthProvider = { 8f },
+            routeAnimatedProvider = { animated },
+            customFpsProvider = { 4 },
+            customBitrateProvider = { 200 },
+            navigationStateProvider = { NavigationState() },
+            navigationRouteProvider = { null },
+            navSnapshotProvider = { NavCoordinatorSnapshot() },
+            locationProvider = { null },
+            lastKnownLocationProvider = { null },
+            incomingCallCallerProvider = { null },
+            userWantsProjectionProvider = { false },
+            onStartMediaForwarding = {},
+            onStopMediaForwarding = {},
+            onLocationProfileChanged = {},
+            onFollowModeChanged = {},
+            onZoomChanged = {},
+            onHeadingUpChanged = {},
+            onReconnectCounted = {},
+            onFatalStreamFailure = {},
+        )
+
+        val camPos = CameraPosition(
+            center = GeoPoint(12.97, 77.59),
+            heading = 0f,
+            zoom = 15,
+            panX = 0f,
+            panY = 0f,
+            followMode = true,
+        )
+
+        val disabledFrame = pipeline.buildDashMapFrame(
+            centerLat = 12.97,
+            centerLng = 77.59,
+            heading = 0f,
+            remainingM = null,
+            camPos = camPos,
+            locPresent = false,
+            navState = NavigationState(),
+            route = null,
+            snap = NavCoordinatorSnapshot(),
+        )
+        assertFalse(disabledFrame.routeAnimated)
+
+        animated = true
+        val enabledFrame = pipeline.buildDashMapFrame(
+            centerLat = 12.97,
+            centerLng = 77.59,
+            heading = 0f,
+            remainingM = null,
+            camPos = camPos,
+            locPresent = false,
+            navState = NavigationState(),
+            route = null,
+            snap = NavCoordinatorSnapshot(),
+            routeAnimPhase = 0.5f,
+        )
+        assertTrue(enabledFrame.routeAnimated)
+        assertEquals(0.5f, enabledFrame.routeAnimPhase, 0.001f)
+        registry.release()
     }
 
     private object NoFrames : FrameStreamer {

@@ -70,6 +70,8 @@ data class RenderState(
     val destLng: Double? = null,
     val routeColor: Int = 0,
     val routeWidth: Float = 8f,
+    val routeAnimated: Boolean = false,
+    val routeAnimPhaseBucket: Int = 0,
     val renderer: DashMapRenderer,
     val vectorState: VectorRenderState? = null,
     val displayShape: DisplayShape? = null,
@@ -115,6 +117,7 @@ class DashFramePipeline(
     private val navModeProvider: () -> String,
     private val routeColorProvider: () -> Int,
     private val routeWidthProvider: () -> Float,
+    private val routeAnimatedProvider: () -> Boolean = { true },
     private val customFpsProvider: (String) -> Int,
     private val customBitrateProvider: (String) -> Int,
     private val navigationStateProvider: () -> NavigationState,
@@ -590,6 +593,15 @@ class DashFramePipeline(
         val headingUp = cameraController.isHeadingUp() && loc != null
         val routeColor = routeColorProvider()
         val routeWidth = routeWidthProvider()
+        val routeAnimated = routeAnimatedProvider()
+        val animStepCount = 14
+        val animCycleMs = 1_400L
+        val routeAnimPhaseBucket = if (routeAnimated && !offline && (r?.geometry?.size ?: 0) >= 2) {
+            ((timeSource.wallTimeMs() % animCycleMs) * animStepCount / animCycleMs).toInt()
+        } else {
+            0
+        }
+        val routeAnimPhase = routeAnimPhaseBucket.toFloat() / animStepCount.toFloat()
         val style = mapStyleProvider()
         val shape = profileProvider().display.shape
         val caller = incomingCallCallerProvider()
@@ -634,6 +646,8 @@ class DashFramePipeline(
             destLng = dLng,
             routeColor = routeColor,
             routeWidth = routeWidth,
+            routeAnimated = routeAnimated,
+            routeAnimPhaseBucket = routeAnimPhaseBucket,
             renderer = system.dashRenderer,
             vectorState = vector,
             displayShape = shape,
@@ -667,6 +681,8 @@ class DashFramePipeline(
                 maneuverText = maneuverText,
                 routeColor = routeColor,
                 routeWidth = routeWidth,
+                routeAnimated = routeAnimated,
+                routeAnimPhase = routeAnimPhase,
                 caller = caller,
                 shape = shape,
                 style = style,
@@ -695,6 +711,8 @@ class DashFramePipeline(
         maneuverText: String? = null,
         routeColor: Int = routeColorProvider(),
         routeWidth: Float = routeWidthProvider(),
+        routeAnimated: Boolean = routeAnimatedProvider(),
+        routeAnimPhase: Float = 0f,
         caller: String? = incomingCallCallerProvider(),
         shape: DisplayShape? = profileProvider().display.shape,
         style: DashMapStyle = mapStyleProvider(),
@@ -739,6 +757,8 @@ class DashFramePipeline(
             gpsLost = navState.gps.gpsStatus == NavigationGpsStatus.LOST,
             routeColor = routeColor,
             routeWidth = routeWidth,
+            routeAnimated = routeAnimated,
+            routeAnimPhase = routeAnimPhase,
             incomingCallCaller = caller,
             displayShape = shape,
             mapStyle = style,

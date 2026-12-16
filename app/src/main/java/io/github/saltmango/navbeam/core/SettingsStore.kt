@@ -30,6 +30,7 @@ object SettingsStore {
     private const val KEY_ROUTE_COLOR = "route_color"
     private const val KEY_ROUTE_COLOR_CUSTOM = "route_color_custom"
     private const val KEY_ROUTE_WIDTH = "route_width"
+    private const val KEY_ROUTE_LINE_ANIMATED = "route_line_animated"
     private const val KEY_AVOID_TOLLS = "route_avoid_tolls"
     private const val KEY_AVOID_HIGHWAYS = "route_avoid_highways"
     private const val KEY_AVOID_FERRIES = "route_avoid_ferries"
@@ -227,6 +228,13 @@ object SettingsStore {
 
     fun setRouteLineWidth(context: Context, value: Float) {
         prefs(context).edit().putFloat(KEY_ROUTE_WIDTH, value).apply()
+    }
+
+    fun isRouteLineAnimated(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ROUTE_LINE_ANIMATED, true)
+
+    fun setRouteLineAnimated(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ROUTE_LINE_ANIMATED, value).apply()
     }
 
     internal fun getRouteOptions(store: KeyStore): RouteOptions = RouteOptions(

@@ -7,6 +7,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathDashPathEffect
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -71,6 +72,15 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val routeArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(232, 255, 255, 255)
+        style = Paint.Style.FILL
+    }
+    private var cachedArrowStrokeWidth = -1f
+    private var cachedArrowAdvance = 0f
+    private val cachedArrowPath = Path()
+    private var cachedArrowPhaseStep = -1
+    private var cachedArrowEffect: PathDashPathEffect? = null
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val standbyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 20f
@@ -300,6 +310,11 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             if (hasSegment) {
                 canvas.drawPath(routePath, routeCasing)
                 canvas.drawPath(routePath, routePaint)
+                if (f.routeAnimated) {
+                    val arrowEffect = ensureRouteArrowEffect(routePaint.strokeWidth, f.routeAnimPhase)
+                    routeArrowPaint.pathEffect = arrowEffect
+                    canvas.drawPath(routePath, routeArrowPaint)
+                }
             }
         }
 
@@ -513,5 +528,37 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             )
             canvas.drawBitmap(child, null, childDst, tilePaint)
         }
+    }
+
+    private fun ensureRouteArrowEffect(strokeWidth: Float, normPhase: Float): PathDashPathEffect {
+        if (strokeWidth != cachedArrowStrokeWidth || cachedArrowAdvance <= 0f) {
+            cachedArrowStrokeWidth = strokeWidth
+            cachedArrowAdvance = (strokeWidth * 2.4f).coerceAtLeast(18f)
+            cachedArrowPhaseStep = -1
+            val wing = (strokeWidth * 0.42f).coerceIn(3.5f, 9f)
+            val tip = wing * 0.65f
+            val thick = (strokeWidth * 0.24f).coerceIn(2f, 4.8f)
+            cachedArrowPath.reset()
+            cachedArrowPath.moveTo(tip, 0f)
+            cachedArrowPath.lineTo(-wing, wing)
+            cachedArrowPath.lineTo(-wing - thick, wing)
+            cachedArrowPath.lineTo(tip - thick, 0f)
+            cachedArrowPath.lineTo(-wing - thick, -wing)
+            cachedArrowPath.lineTo(-wing, -wing)
+            cachedArrowPath.close()
+        }
+        val clampedPhase = normPhase.coerceIn(0f, 1f)
+        val step = (clampedPhase * 16f).toInt().coerceIn(0, 15)
+        if (step != cachedArrowPhaseStep || cachedArrowEffect == null) {
+            cachedArrowPhaseStep = step
+            val phasePx = ((step / 16f) * cachedArrowAdvance) % cachedArrowAdvance
+            cachedArrowEffect = PathDashPathEffect(
+                cachedArrowPath,
+                cachedArrowAdvance,
+                phasePx,
+                PathDashPathEffect.Style.ROTATE,
+            )
+        }
+        return cachedArrowEffect!!
     }
 }

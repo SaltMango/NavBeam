@@ -405,8 +405,10 @@ class AppContainer(context: Context) {
             override fun setRouteColor(value: String) = SettingsStore.setRouteColor(appContext, value)
             override fun getCustomRouteColorHex(): String = SettingsStore.getCustomRouteColorHex(appContext)
             override fun setCustomRouteColorHex(value: String) = SettingsStore.setCustomRouteColorHex(appContext, value)
-            override fun getRouteLineWidth(): Float = SettingsStore.getRouteLineWidth(appContext)
+                override fun getRouteLineWidth(): Float = SettingsStore.getRouteLineWidth(appContext)
             override fun setRouteLineWidth(value: Float) = SettingsStore.setRouteLineWidth(appContext, value)
+            override fun isRouteLineAnimated(): Boolean = SettingsStore.isRouteLineAnimated(appContext)
+            override fun setRouteLineAnimated(value: Boolean) = SettingsStore.setRouteLineAnimated(appContext, value)
             override fun getRouteOptions(): RouteOptions = SettingsStore.getRouteOptions(appContext)
             override fun setRouteOptions(options: RouteOptions) = SettingsStore.setRouteOptions(appContext, options)
             override val voiceMode: StateFlow<VoiceMode> = voiceManager.mode
@@ -491,6 +493,7 @@ class AppContainer(context: Context) {
             },
             routeColorProvider = ::resolveRouteColorInt,
             routeWidthProvider = { SettingsStore.getRouteLineWidth(appContext) },
+            routeAnimatedProvider = { SettingsStore.isRouteLineAnimated(appContext) },
             customFpsProvider = { profile -> SettingsStore.getCustomFps(appContext, profile) },
             customBitrateProvider = { profile -> SettingsStore.getCustomBitrate(appContext, profile) },
             navigationStateProvider = { dashNavigationCoordinator.currentNavigationState() },

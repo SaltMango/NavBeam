@@ -38,6 +38,7 @@ import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.maplibre.android.annotations.IconFactory
@@ -52,9 +53,12 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import java.io.File
+
+private const val OSM_FLOW_LAYER_ID = "route-flow-layer"
 
 /** Presents the same local vector archives and styles on the phone. */
 @Suppress("DEPRECATION") // The SDK's built-in markers own their native map lifecycle.
@@ -360,6 +364,31 @@ internal class OsmInAppMapRenderer(
             }
         }
         val activeStyle = loadedStyle?.takeIf { it.isFullyLoaded }
+        var flowStyleReady by remember(ready, activeStyle) { mutableStateOf(false) }
+        LaunchedEffect(ready, activeStyle) {
+            val styleObj = activeStyle ?: return@LaunchedEffect
+            flowStyleReady = false
+            if (styleObj.getImage(osmFlowFrameId(0)) == null) {
+                val frames = withContext(dispatchers.default) { createOsmRoutePatternFrames() }
+                frames.forEachIndexed { idx, bmp ->
+                    styleObj.addImage(osmFlowFrameId(idx), bmp)
+                }
+            }
+            if (styleObj.getLayer(OSM_FLOW_LAYER_ID) == null) {
+                val flowLayer = LineLayer(OSM_FLOW_LAYER_ID, "route").withProperties(
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    PropertyFactory.linePattern(osmFlowFrameId(0)),
+                    PropertyFactory.visibility(Property.NONE),
+                )
+                if (styleObj.getLayer("route-line") != null) {
+                    styleObj.addLayerAbove(flowLayer, "route-line")
+                } else {
+                    styleObj.addLayer(flowLayer)
+                }
+            }
+            flowStyleReady = true
+        }
         LaunchedEffect(ready, activeStyle, content.route, preview.routeOptions, preview.selectedRouteIndex) {
             val styleObj = activeStyle ?: return@LaunchedEffect
             val (routeGeoJson, altGeoJson) = withContext(dispatchers.io) {
@@ -371,7 +400,7 @@ internal class OsmInAppMapRenderer(
             styleObj.getSourceAs<GeoJsonSource>("route-alt")?.setGeoJson(altGeoJson)
             styleObj.getSourceAs<GeoJsonSource>("route")?.setGeoJson(routeGeoJson)
         }
-        LaunchedEffect(ready, activeStyle, content.color, content.width) {
+        LaunchedEffect(ready, activeStyle, flowStyleReady, content.color, content.width) {
             val styleObj = activeStyle ?: return@LaunchedEffect
             val color = styles.routeLineColor(content.color)
             val casingExpr = Expression.raw(styles.routeCasingWidthExpressionJson(content.width))
@@ -389,6 +418,31 @@ internal class OsmInAppMapRenderer(
                 PropertyFactory.lineColor(color),
                 PropertyFactory.lineWidth(lineExpr),
             )
+            if (flowStyleReady) {
+                styleObj.getLayerAs<LineLayer>(OSM_FLOW_LAYER_ID)?.setProperties(
+                    PropertyFactory.lineWidth(lineExpr),
+                )
+            }
+        }
+        LaunchedEffect(ready, activeStyle, flowStyleReady, preview.routeAnimated, preview.routePoints) {
+            val styleObj = activeStyle ?: return@LaunchedEffect
+            if (!flowStyleReady) return@LaunchedEffect
+            val flowLayer = styleObj.getLayerAs<LineLayer>(OSM_FLOW_LAYER_ID) ?: return@LaunchedEffect
+            if (!preview.routeAnimated || preview.routePoints.size < 2) {
+                flowLayer.setProperties(PropertyFactory.visibility(Property.NONE))
+                return@LaunchedEffect
+            }
+            flowLayer.setProperties(PropertyFactory.visibility(Property.VISIBLE))
+            var lastFrame = -1
+            while (isActive) {
+                withFrameNanos { frameNanos ->
+                    val nextFrame = routeFlowFrameIndex(frameNanos / 1_000_000L)
+                    if (nextFrame != lastFrame) {
+                        lastFrame = nextFrame
+                        flowLayer.setProperties(PropertyFactory.linePattern(osmFlowFrameId(nextFrame)))
+                    }
+                }
+            }
         }
         LaunchedEffect(
             ready,

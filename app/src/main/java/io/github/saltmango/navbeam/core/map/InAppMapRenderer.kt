@@ -29,6 +29,7 @@ data class MapPreview(
     val hasLocationPermission: Boolean,
     val routeColor: Color,
     val routeWidth: Float,
+    val routeAnimated: Boolean = false,
     val routeOptions: List<MapRouteOption> = emptyList(),
     val selectedRouteIndex: Int = 0,
     val onSelectRouteOption: ((Int) -> Unit)? = null,

@@ -50,12 +50,15 @@ import io.github.saltmango.navbeam.ui.components.ROUTE_DEST_PIN_TIP_Y_FRACTION
 import io.github.saltmango.navbeam.ui.components.RouteMarkerKind
 import io.github.saltmango.navbeam.ui.components.buildRouteCallouts
 import io.github.saltmango.navbeam.ui.components.buildRouteMapMarkers
+import io.github.saltmango.navbeam.ui.components.createGoogleRouteTextureFrames
 import io.github.saltmango.navbeam.ui.components.routeCalloutBitmap
 import io.github.saltmango.navbeam.ui.components.routeDestPinBitmap
+import io.github.saltmango.navbeam.ui.components.routeFlowFrameIndex
 import io.github.saltmango.navbeam.ui.components.routeStartDotBitmap
 import io.github.saltmango.navbeam.ui.components.routeStopBadgeBitmap
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.round
 
@@ -86,6 +89,7 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     val riderBearing = preview.riderBearing
     val routeColor = preview.routeColor
     val routeWidth = preview.routeWidth
+    val routeAnimated = preview.routeAnimated
     val onRequestCurrentLocation = preview.onRequestCurrentLocation
     val onMapClick = preview.onMapClick
     val bottomOverlayOffsetPx = preview.bottomOverlayOffsetPx
@@ -167,6 +171,7 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     }
 
     var mapsReady by remember(mapsContext) { mutableStateOf(false) }
+    var latestRendererReady by remember(mapsContext) { mutableStateOf(false) }
     var isMapLoaded by remember(mapsContext) { mutableStateOf(false) }
     var riderIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
     var startIcon by remember { mutableStateOf<BitmapDescriptor?>(null) }
@@ -174,7 +179,8 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
 
     LaunchedEffect(mapsContext) {
         MapsKeyManager.applyKey(mapsContext, currentKey)
-        MapsInitializer.initialize(mapsContext, MapsInitializer.Renderer.LATEST) {
+        MapsInitializer.initialize(mapsContext, MapsInitializer.Renderer.LATEST) { renderer ->
+            latestRendererReady = renderer == MapsInitializer.Renderer.LATEST
             mapsReady = true
         }
         mapsReady = true
@@ -201,6 +207,46 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     }
 
     val density = LocalDensity.current.density
+    val flowTextureDescriptors = remember(mapsReady, mapsContext) {
+        if (!mapsReady) emptyList()
+        else createGoogleRouteTextureFrames().map { bmp ->
+            BitmapDescriptorFactory.fromBitmap(bmp)
+        }
+    }
+    val flowSpanFrames = remember(flowTextureDescriptors, routePoints.size) {
+        if (flowTextureDescriptors.isEmpty() || routePoints.size < 2) {
+            emptyList()
+        } else {
+            val segments = routePoints.size.toDouble()
+            flowTextureDescriptors.map { descriptor ->
+                listOf(
+                    StyleSpan(
+                        StrokeStyle.transparentColorBuilder()
+                            .stamp(TextureStyle.newBuilder(descriptor).build())
+                            .build(),
+                        segments,
+                    ),
+                )
+            }
+        }
+    }
+    var flowFrameIndex by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(mapsReady, latestRendererReady, isMapLoaded, routeAnimated, flowSpanFrames) {
+        if (!mapsReady || !latestRendererReady || !isMapLoaded || !routeAnimated || flowSpanFrames.isEmpty()) {
+            flowFrameIndex = 0
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                val next = routeFlowFrameIndex(frameNanos / 1_000_000L)
+                if (next != flowFrameIndex) {
+                    flowFrameIndex = next
+                }
+            }
+        }
+    }
+
     Box(modifier = modifier.background(colors.surf1)) {
         if (mapsReady) {
             CompositionLocalProvider(LocalContext provides mapsContext) {
@@ -256,13 +302,24 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
                     }
                     Polyline(
                         points = primaryPts,
-                        color = routeColor.copy(alpha = if (routeOptions.size > 1) 0.90f else 0.65f),
+                        color = routeColor.copy(alpha = if (routeOptions.size > 1) 0.90f else 0.72f),
                         width = dynamicRouteWidth,
                         jointType = JointType.ROUND,
                         startCap = RoundCap(),
                         endCap = RoundCap(),
                         zIndex = 1f,
                     )
+                    if (routeAnimated && latestRendererReady && flowSpanFrames.isNotEmpty()) {
+                        Polyline(
+                            points = primaryPts,
+                            spans = flowSpanFrames[flowFrameIndex.coerceIn(0, flowSpanFrames.lastIndex)],
+                            width = dynamicRouteWidth,
+                            jointType = JointType.ROUND,
+                            startCap = RoundCap(),
+                            endCap = RoundCap(),
+                            zIndex = 1.1f,
+                        )
+                    }
                 }
             }
 

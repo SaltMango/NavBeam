@@ -58,6 +58,8 @@ data class DashMapFrame(
     val gpsLost: Boolean = false,
     val routeColor: Int? = null,
     val routeWidth: Float? = null,
+    val routeAnimated: Boolean = false,
+    val routeAnimPhase: Float = 0f,
     val incomingCallCaller: String? = null,
     val displayShape: DisplayShape? = null,
     val mapStyle: DashMapStyle = DashMapStyle.Day,

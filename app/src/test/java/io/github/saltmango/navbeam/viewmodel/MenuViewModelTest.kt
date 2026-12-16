@@ -132,8 +132,11 @@ class MenuViewModelTest {
         override fun setRouteColor(value: String) { routeColorState = value }
         override fun getCustomRouteColorHex(): String = customColorState
         override fun setCustomRouteColorHex(value: String) { customColorState = value }
+        private var routeAnimatedState = true
         override fun getRouteLineWidth(): Float = routeWidthState
         override fun setRouteLineWidth(value: Float) { routeWidthState = value }
+        override fun isRouteLineAnimated(): Boolean = routeAnimatedState
+        override fun setRouteLineAnimated(value: Boolean) { routeAnimatedState = value }
         private var storedRouteOptions = RouteOptions()
         override fun getRouteOptions(): RouteOptions = storedRouteOptions
         override fun setRouteOptions(options: RouteOptions) { storedRouteOptions = options }
@@ -445,5 +448,29 @@ class MenuViewModelTest {
         )
         assertEquals(expected, settings.getRouteOptions())
         assertEquals(expected, vm.uiState.value.routeOptions)
+    }
+
+    @Test
+    fun routeLineAnimatedPersistsThroughMenuRefresh() {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        assertTrue(vm.uiState.value.routeLineAnimated)
+
+        vm.setRouteLineAnimated(false)
+        assertFalse(vm.uiState.value.routeLineAnimated)
+        assertFalse(settings.isRouteLineAnimated())
+
+        vm.refreshState()
+        assertFalse(vm.uiState.value.routeLineAnimated)
+
+        vm.setRouteLineAnimated(true)
+        assertTrue(vm.uiState.value.routeLineAnimated)
+        assertTrue(settings.isRouteLineAnimated())
     }
 }
