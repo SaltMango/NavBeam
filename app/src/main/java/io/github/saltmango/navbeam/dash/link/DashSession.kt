@@ -57,7 +57,7 @@ class DashSession(
         DashSocket(net, netCfg, protoCfg, dispatchers)
     },
     private val phoneStatusProvider: () -> DashCommands.PhoneStatus? = { null },
-    private val callerEnabledProvider: () -> Boolean = { true },
+    private val callerEnabledProvider: () -> Boolean = { false },
     private val callCardEnabledProvider: () -> Boolean = { false },
 ) {
     companion object {

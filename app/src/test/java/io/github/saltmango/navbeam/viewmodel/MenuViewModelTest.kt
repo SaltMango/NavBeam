@@ -66,7 +66,7 @@ class MenuViewModelTest {
         var keepAwakeState = true
         var joystickCallAnswerState = false
         var dashPhoneStatusState = true
-        var dashCallerState = true
+        var dashCallerState = false
         var dashCallCardState = false
         var unitsState = "Kilometres"
         var bikeNameState = "Himalayan"

@@ -29,7 +29,7 @@ data class MenuUiState(
     val keepAwake: Boolean = true,
     val joystickCallAnswer: Boolean = false,
     val dashPhoneStatus: Boolean = true,
-    val dashCaller: Boolean = true,
+    val dashCaller: Boolean = false,
     val dashCallCard: Boolean = false,
     val dashStyle: DashStylePreference = DashStylePreference.Auto,
     val units: String = "Kilometres",

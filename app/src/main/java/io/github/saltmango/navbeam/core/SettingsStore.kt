@@ -215,7 +215,7 @@ object SettingsStore {
 
     /** Send caller ID state and name to the dash when a call is active. */
     fun getDashCallerEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_DASH_CALLER, true)
+        prefs(context).getBoolean(KEY_DASH_CALLER, false)
 
     fun setDashCallerEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_DASH_CALLER, value).apply()

@@ -341,21 +341,6 @@ fun MenuScreen(
 
             NavBeamSection("Alerts & Media") {
                 NavBeamRow(
-                    icon = NavBeamIcons.Zap,
-                    title = "Now playing & calls on dash",
-                    sub = if (uiState.mediaAccessGranted) "Enabled · song info + caller shown while riding"
-                    else "Optional · show song info & caller on dash",
-                    trailingContent = {
-                        NavBeamChip(
-                            label = if (uiState.mediaAccessGranted) "On" else "Enable",
-                            tone = if (uiState.mediaAccessGranted) ChipTone.Primary else ChipTone.Off,
-                            dot = true,
-                        )
-                    },
-                    onClick = menuViewModel::requestNotificationAccessSettings,
-                )
-                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
-                NavBeamRow(
                     icon = NavBeamIcons.Bt,
                     title = "Answer calls from joystick",
                     sub = when {
@@ -388,11 +373,17 @@ fun MenuScreen(
                 NavBeamRow(
                     icon = NavBeamIcons.Bt,
                     title = "Who’s calling",
-                    sub = if (uiState.dashCaller) "Enabled · caller name sent to the dash during calls"
-                    else "Disabled · hide incoming call info on the dash",
+                    sub = when {
+                        uiState.dashCaller && uiState.mediaAccessGranted -> "Enabled · caller name sent to the dash during calls"
+                        uiState.dashCaller -> "Enabled · requires notification access"
+                        else -> "Disabled · hide incoming call info on the dash"
+                    },
                     trailingContent = {
                         NavBeamToggle(uiState.dashCaller) { enabled ->
                             menuViewModel.setDashCaller(enabled)
+                            if (enabled && !uiState.mediaAccessGranted) {
+                                menuViewModel.requestNotificationAccessSettings()
+                            }
                         }
                     },
                 )
