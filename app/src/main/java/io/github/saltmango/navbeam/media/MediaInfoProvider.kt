@@ -76,6 +76,18 @@ class MediaInfoProvider(private val context: Context) {
     fun skipNext(): Boolean = runCatching { controller?.transportControls?.skipToNext() != null }.getOrDefault(false)
     fun skipPrevious(): Boolean = runCatching { controller?.transportControls?.skipToPrevious() != null }.getOrDefault(false)
 
+    /** Toggle play/pause on the active media session. */
+    fun togglePlayPause(): Boolean = runCatching {
+        val c = controller ?: return false
+        val state = c.playbackState?.state
+        if (state == PlaybackState.STATE_PLAYING) {
+            c.transportControls.pause()
+        } else {
+            c.transportControls.play()
+        }
+        true
+    }.getOrDefault(false)
+
     /** Bind to the top active session (the one currently driving playback). */
     private fun bind(list: List<MediaController>?) {
         val top = list?.firstOrNull()

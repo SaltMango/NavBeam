@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.dash.coordinator.JoystickBindings
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.nav.offline.InstalledZone
@@ -31,6 +32,8 @@ data class MenuUiState(
     val dashPhoneStatus: Boolean = true,
     val dashCaller: Boolean = false,
     val dashCallCard: Boolean = false,
+    val dashJoystick: JoystickBindings = JoystickBindings.DEFAULT,
+    val dashActionEcho: Boolean = true,
     val dashStyle: DashStylePreference = DashStylePreference.Auto,
     val units: String = "Kilometres",
     val bikeName: String = "My Bike",
@@ -78,6 +81,10 @@ interface MenuSettingsPort {
     fun setDashCallerEnabled(value: Boolean)
     fun getDashCallCardEnabled(): Boolean
     fun setDashCallCardEnabled(value: Boolean)
+    fun getDashJoystickBindings(): String = ""
+    fun setDashJoystickBindings(value: String) {}
+    fun getDashActionEchoEnabled(): Boolean = true
+    fun setDashActionEchoEnabled(value: Boolean) {}
     fun getDashStyle(): DashStylePreference
     fun setDashStyle(value: DashStylePreference)
     fun getUnits(): String
@@ -162,6 +169,8 @@ class MenuViewModel(
             dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
             dashCaller = settings.getDashCallerEnabled(),
             dashCallCard = settings.getDashCallCardEnabled(),
+            dashJoystick = JoystickBindings.decode(settings.getDashJoystickBindings()),
+            dashActionEcho = settings.getDashActionEchoEnabled(),
             dashStyle = settings.getDashStyle(),
             units = settings.getUnits(),
             bikeName = settings.getBikeName().ifBlank { "My Bike" },
@@ -192,6 +201,8 @@ class MenuViewModel(
                 dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
                 dashCaller = settings.getDashCallerEnabled(),
                 dashCallCard = settings.getDashCallCardEnabled(),
+                dashJoystick = JoystickBindings.decode(settings.getDashJoystickBindings()),
+                dashActionEcho = settings.getDashActionEchoEnabled(),
                 dashStyle = settings.getDashStyle(),
                 units = settings.getUnits(),
                 bikeName = settings.getBikeName().ifBlank { "My Bike" },
@@ -256,6 +267,22 @@ class MenuViewModel(
     fun setDashCallCard(enabled: Boolean) {
         settings.setDashCallCardEnabled(enabled)
         _uiState.update { it.copy(dashCallCard = enabled) }
+    }
+
+    fun setDashJoystickBinding(slot: JoystickBindings.Slot, action: JoystickBindings.Action) {
+        val updated = _uiState.value.dashJoystick.with(slot, action)
+        settings.setDashJoystickBindings(updated.encode())
+        _uiState.update { it.copy(dashJoystick = updated) }
+    }
+
+    fun resetDashJoystickBindings() {
+        settings.setDashJoystickBindings("")
+        _uiState.update { it.copy(dashJoystick = JoystickBindings.DEFAULT) }
+    }
+
+    fun setDashActionEcho(enabled: Boolean) {
+        settings.setDashActionEchoEnabled(enabled)
+        _uiState.update { it.copy(dashActionEcho = enabled) }
     }
 
     fun setUnits(units: String) {

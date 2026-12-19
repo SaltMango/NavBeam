@@ -184,6 +184,7 @@ class AppContainer(context: Context) {
             },
             callerEnabledProvider = { SettingsStore.getDashCallerEnabled(appContext) },
             callCardEnabledProvider = { SettingsStore.getDashCallCardEnabled(appContext) },
+            actionEchoEnabledProvider = { SettingsStore.getDashActionEchoEnabled(appContext) },
         )
     }
 
@@ -392,6 +393,12 @@ class AppContainer(context: Context) {
             override fun getDashCallCardEnabled(): Boolean = SettingsStore.getDashCallCardEnabled(appContext)
             override fun setDashCallCardEnabled(value: Boolean) =
                 SettingsStore.setDashCallCardEnabled(appContext, value)
+            override fun getDashJoystickBindings(): String = SettingsStore.getDashJoystickBindings(appContext)
+            override fun setDashJoystickBindings(value: String) =
+                SettingsStore.setDashJoystickBindings(appContext, value)
+            override fun getDashActionEchoEnabled(): Boolean = SettingsStore.getDashActionEchoEnabled(appContext)
+            override fun setDashActionEchoEnabled(value: Boolean) =
+                SettingsStore.setDashActionEchoEnabled(appContext, value)
             override fun getUnits(): String = SettingsStore.getUnits(appContext)
             override fun setUnits(value: String) = SettingsStore.setUnits(appContext, value)
             override fun getBikeName(): String = SettingsStore.getBikeName(appContext)
@@ -463,6 +470,16 @@ class AppContainer(context: Context) {
             profileProvider = { DashProfileRepository.activeProfile.value },
             hasNotificationAccess = { MediaInfoProvider.isAccessGranted(appContext) },
             joystickCallAnswerEnabled = { SettingsStore.getJoystickCallAnswerEnabled(appContext) },
+            joystickBindingsProvider = {
+                io.github.saltmango.navbeam.dash.coordinator.JoystickBindings.decode(
+                    SettingsStore.getDashJoystickBindings(appContext),
+                )
+            },
+            onVolumeAdjust = { step ->
+                val audio = appContext.getSystemService(android.media.AudioManager::class.java)
+                val dir = if (step >= 0) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER
+                runCatching { audio?.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir, 0) }
+            },
             dispatchers = appDispatchers,
             scope = applicationScope,
         )

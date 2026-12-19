@@ -72,6 +72,7 @@ sealed class Screen(val route: String) {
     object Route : Screen("route")
     object Dash : Screen("dash")
     object Menu : Screen("menu")
+    object Joystick : Screen("joystick")
     object Rides : Screen("rides")
     object OfflineMaps : Screen("offline_maps?zone={zone}") {
         fun createRoute(zoneId: String? = null): String =
@@ -394,11 +395,19 @@ fun AppNavigation(
                             onNavigate = { dest ->
                                 when (dest) {
                                     "rides" -> navController.navigate(Screen.Rides.route)
+                                    "joystick" -> navController.navigate(Screen.Joystick.route)
                                     "dash" -> navigateTab(Screen.Dash.route)
                                     "profile_setup" -> navController.navigate(Screen.ProfileSetup.route)
                                     "offline_maps" -> navController.navigate(Screen.OfflineMaps.createRoute())
                                 }
                             },
+                        )
+                    }
+
+                    composable(Screen.Joystick.route) {
+                        JoystickScreen(
+                            menuViewModel = menuViewModel,
+                            onBack = { navController.popBackStack() },
                         )
                     }
 

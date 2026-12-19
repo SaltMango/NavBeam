@@ -59,9 +59,12 @@ class DashSession(
     private val phoneStatusProvider: () -> DashCommands.PhoneStatus? = { null },
     private val callerEnabledProvider: () -> Boolean = { false },
     private val callCardEnabledProvider: () -> Boolean = { false },
+    private val actionEchoEnabledProvider: () -> Boolean = { true },
 ) {
     companion object {
         private const val TAG = "DashSession"
+        const val ACTION_ECHO_MS = 1_500L
+        const val ACTION_ECHO_MAX_LEN = 32
     }
 
     private val activeProfile: DashProfile get() = profileProvider()
@@ -107,6 +110,8 @@ class DashSession(
     @Volatile private var npArtist = ""
     @Volatile private var caller: String? = null
     @Volatile private var callState: DashCommands.CallState = DashCommands.CallState.NONE
+    @Volatile private var echoText: String? = null
+    @Volatile private var echoUntilMs: Long = 0L
 
     @Volatile private var navSnapshot: NavInfoSnapshot = NavInfoSnapshot()
 
@@ -162,10 +167,27 @@ class DashSession(
         )
     }
 
+    /** Temporarily show the triggered joystick action name in the dash route-card title. */
+    fun showActionEcho(label: String, durationMs: Long = ACTION_ECHO_MS) {
+        if (!actionEchoEnabledProvider()) return
+        val clean = label.trim().take(ACTION_ECHO_MAX_LEN)
+        if (clean.isEmpty()) return
+        echoText = clean
+        echoUntilMs = timeSource.wallTimeMs() + durationMs
+        if (isNavigationRunning()) {
+            scope.launch(dispatchers.networking) {
+                socket?.send(liveRouteCard(projectionOn = videoProjectionEnabled))
+            }
+        }
+    }
+
+    private fun effectiveDestinationName(): String =
+        echoText?.takeIf { timeSource.wallTimeMs() < echoUntilMs } ?: destinationName
+
     private fun liveRouteCard(projectionOn: Boolean): ByteArray =
         DashNavFormatter.buildRouteCardPacket(
             profile = activeProfile,
-            destinationName = destinationName,
+            destinationName = effectiveDestinationName(),
             snapshot = navSnapshot,
             projectionOn = projectionOn,
             forceUnknownManeuver = debugOptions.forceUnknownManeuver,
@@ -665,7 +687,7 @@ class DashSession(
             var cachedPkt: ByteArray? = null
             while (isActive && _state.value == DashState.STREAMING) {
                 val profile = activeProfile
-                val dest = destinationName
+                val dest = effectiveDestinationName()
                 val snap = navSnapshot
                 val proj = videoProjectionEnabled
                 val existing = cachedPkt

@@ -341,6 +341,25 @@ fun MenuScreen(
 
             NavBeamSection("Alerts & Media") {
                 NavBeamRow(
+                    icon = NavBeamIcons.Dash,
+                    title = "Dash joystick",
+                    sub = "What each handlebar tap does",
+                    onClick = { onNavigate("joystick") },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Dash,
+                    title = "Action name on the dash",
+                    sub = if (uiState.dashActionEcho) "Enabled · briefly shows each joystick action on the dash"
+                    else "Disabled · keep the route title unchanged on taps",
+                    trailingContent = {
+                        NavBeamToggle(uiState.dashActionEcho) { enabled ->
+                            menuViewModel.setDashActionEcho(enabled)
+                        }
+                    },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
                     icon = NavBeamIcons.Bt,
                     title = "Answer calls from joystick",
                     sub = when {

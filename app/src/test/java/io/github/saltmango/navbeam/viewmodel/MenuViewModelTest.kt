@@ -68,6 +68,7 @@ class MenuViewModelTest {
         var dashPhoneStatusState = true
         var dashCallerState = false
         var dashCallCardState = false
+        var dashActionEchoState = true
         var unitsState = "Kilometres"
         var bikeNameState = "Himalayan"
         var modeState = MapProviderMode.DIRECTIONS
@@ -110,6 +111,8 @@ class MenuViewModelTest {
         override fun setDashCallerEnabled(value: Boolean) { dashCallerState = value }
         override fun getDashCallCardEnabled(): Boolean = dashCallCardState
         override fun setDashCallCardEnabled(value: Boolean) { dashCallCardState = value }
+        override fun getDashActionEchoEnabled(): Boolean = dashActionEchoState
+        override fun setDashActionEchoEnabled(value: Boolean) { dashActionEchoState = value }
         override fun getUnits(): String = unitsState
         override fun setUnits(value: String) { unitsState = value }
         override fun getBikeName(): String = bikeNameState

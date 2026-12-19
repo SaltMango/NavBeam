@@ -23,6 +23,8 @@ class DashHardwareInputBridge(
     private val profileProvider: () -> DashProfile,
     private val hasNotificationAccess: () -> Boolean,
     private val joystickCallAnswerEnabled: () -> Boolean,
+    private val joystickBindingsProvider: () -> JoystickBindings = { JoystickBindings.DEFAULT },
+    private val onVolumeAdjust: (Int) -> Unit = {},
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val scope: CoroutineScope,
 ) {
@@ -43,10 +45,6 @@ class DashHardwareInputBridge(
 
             val btnAnswer = inputs["callAnswer"] ?: -1
             val btnReject = inputs["callReject"] ?: -1
-            val btnZoomIn = inputs["mapZoomIn"] ?: -1
-            val btnZoomOut = inputs["mapZoomOut"] ?: -1
-            val btnNext = inputs["mediaNext"] ?: -1
-            val btnPrev = inputs["mediaPrev"] ?: -1
 
             val allowCallAnswer = joystickCallAnswerEnabled()
             val label = when {
@@ -66,29 +64,53 @@ class DashHardwareInputBridge(
                     endCall(call)
                     "Call ended"
                 }
-                !ringing && code == btnZoomIn -> {
-                    onZoomIn()
-                    "Zoom in (map)"
+                else -> {
+                    val slot = JoystickBindings.slotForCode(code, inputs)
+                    if (slot == null || JoystickBindings.isLocked(slot)) {
+                        "code 0x${code.toString(16).uppercase()}"
+                    } else {
+                        when (joystickBindingsProvider()[slot]) {
+                            JoystickBindings.Action.NOTHING -> "Nothing"
+                            JoystickBindings.Action.ZOOM_IN -> {
+                                onZoomIn()
+                                "Zoom in (map)"
+                            }
+                            JoystickBindings.Action.ZOOM_OUT -> {
+                                onZoomOut()
+                                "Zoom out (map)"
+                            }
+                            JoystickBindings.Action.NEXT_SONG -> {
+                                mediaInfo.skipNext()
+                                "Next track"
+                            }
+                            JoystickBindings.Action.PREVIOUS_SONG -> {
+                                mediaInfo.skipPrevious()
+                                "Previous track"
+                            }
+                            JoystickBindings.Action.PLAY_PAUSE -> {
+                                mediaInfo.togglePlayPause()
+                                "Play / Pause"
+                            }
+                            JoystickBindings.Action.VOLUME_UP -> {
+                                onVolumeAdjust(1)
+                                "Volume up"
+                            }
+                            JoystickBindings.Action.VOLUME_DOWN -> {
+                                onVolumeAdjust(-1)
+                                "Volume down"
+                            }
+                        }
+                    }
                 }
-                !ringing && code == btnZoomOut -> {
-                    onZoomOut()
-                    "Zoom out (map)"
-                }
-                !ringing && code == btnNext -> {
-                    mediaInfo.skipNext()
-                    "Next track"
-                }
-                !ringing && code == btnPrev -> {
-                    mediaInfo.skipPrevious()
-                    "Previous track"
-                }
-                else -> "code 0x${code.toString(16).uppercase()}"
             }
 
             AppLog.diag(
                 "button",
                 "0x%02X (ringing=%b active=%b) -> %s".format(code, ringing, active, label),
             )
+            if (label != "Nothing" && label != "Call answer disabled" && !label.startsWith("code 0x")) {
+                session.showActionEcho(label)
+            }
             onButtonLabel(label)
         }
     }

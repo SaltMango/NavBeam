@@ -29,6 +29,8 @@ object SettingsStore {
     private const val KEY_DASH_PHONE_STATUS = "dash_phone_status"
     private const val KEY_DASH_CALLER = "dash_caller"
     private const val KEY_DASH_CALL_CARD = "dash_call_card"
+    private const val KEY_DASH_JOYSTICK = "dash_joystick"
+    private const val KEY_DASH_ACTION_ECHO = "dash_action_echo"
     private const val KEY_BIKE_NAME = "bike_name"
     private const val KEY_ROUTE_COLOR = "route_color"
     private const val KEY_ROUTE_COLOR_CUSTOM = "route_color_custom"
@@ -227,6 +229,22 @@ object SettingsStore {
 
     fun setDashCallCardEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_DASH_CALL_CARD, value).apply()
+    }
+
+    /** Encoded custom handlebar joystick mapping (empty = defaults). */
+    fun getDashJoystickBindings(context: Context): String =
+        prefs(context).getString(KEY_DASH_JOYSTICK, "") ?: ""
+
+    fun setDashJoystickBindings(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_DASH_JOYSTICK, value).apply()
+    }
+
+    /** Temporarily show the triggered joystick action name in the dash route-card title. */
+    fun getDashActionEchoEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DASH_ACTION_ECHO, true)
+
+    fun setDashActionEchoEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DASH_ACTION_ECHO, value).apply()
     }
 
     fun getBikeName(context: Context): String =
