@@ -108,7 +108,7 @@ class DashHardwareInputBridge(
             launch {
                 CallInfoProvider.incomingCall.collect { call ->
                     AppLog.diag("media", "call observed: active=${call != null}")
-                    session.updateCall(call?.caller)
+                    session.updateCall(call?.caller, call?.incoming ?: true)
                 }
             }
         }

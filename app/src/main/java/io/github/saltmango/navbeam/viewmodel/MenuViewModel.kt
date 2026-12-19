@@ -28,6 +28,8 @@ data class MenuUiState(
     val screenOff: Boolean = true,
     val keepAwake: Boolean = true,
     val joystickCallAnswer: Boolean = false,
+    val dashPhoneStatus: Boolean = true,
+    val dashCallCard: Boolean = false,
     val dashStyle: DashStylePreference = DashStylePreference.Auto,
     val units: String = "Kilometres",
     val bikeName: String = "My Bike",
@@ -69,6 +71,10 @@ interface MenuSettingsPort {
     fun setKeepAwake(value: Boolean)
     fun getJoystickCallAnswerEnabled(): Boolean
     fun setJoystickCallAnswerEnabled(value: Boolean)
+    fun getDashPhoneStatusEnabled(): Boolean
+    fun setDashPhoneStatusEnabled(value: Boolean)
+    fun getDashCallCardEnabled(): Boolean
+    fun setDashCallCardEnabled(value: Boolean)
     fun getDashStyle(): DashStylePreference
     fun setDashStyle(value: DashStylePreference)
     fun getUnits(): String
@@ -150,6 +156,8 @@ class MenuViewModel(
             screenOff = settings.getScreenOff(),
             keepAwake = settings.getKeepAwake(),
             joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
+            dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
+            dashCallCard = settings.getDashCallCardEnabled(),
             dashStyle = settings.getDashStyle(),
             units = settings.getUnits(),
             bikeName = settings.getBikeName().ifBlank { "My Bike" },
@@ -177,6 +185,8 @@ class MenuViewModel(
                 screenOff = settings.getScreenOff(),
                 keepAwake = settings.getKeepAwake(),
                 joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
+                dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
+                dashCallCard = settings.getDashCallCardEnabled(),
                 dashStyle = settings.getDashStyle(),
                 units = settings.getUnits(),
                 bikeName = settings.getBikeName().ifBlank { "My Bike" },
@@ -226,6 +236,16 @@ class MenuViewModel(
     fun setJoystickCallAnswer(enabled: Boolean) {
         settings.setJoystickCallAnswerEnabled(enabled)
         _uiState.update { it.copy(joystickCallAnswer = enabled) }
+    }
+
+    fun setDashPhoneStatus(enabled: Boolean) {
+        settings.setDashPhoneStatusEnabled(enabled)
+        _uiState.update { it.copy(dashPhoneStatus = enabled) }
+    }
+
+    fun setDashCallCard(enabled: Boolean) {
+        settings.setDashCallCardEnabled(enabled)
+        _uiState.update { it.copy(dashCallCard = enabled) }
     }
 
     fun setUnits(units: String) {

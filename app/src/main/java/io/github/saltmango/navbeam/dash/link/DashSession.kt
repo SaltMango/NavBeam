@@ -56,6 +56,8 @@ class DashSession(
     private val socketFactory: (Network?, NetworkConfig, ProtocolConfig) -> DashTransport = { net, netCfg, protoCfg ->
         DashSocket(net, netCfg, protoCfg, dispatchers)
     },
+    private val phoneStatusProvider: () -> DashCommands.PhoneStatus? = { null },
+    private val callCardEnabledProvider: () -> Boolean = { false },
 ) {
     companion object {
         private const val TAG = "DashSession"
@@ -103,6 +105,7 @@ class DashSession(
     @Volatile private var npAlbum = ""
     @Volatile private var npArtist = ""
     @Volatile private var caller: String? = null
+    @Volatile private var callState: DashCommands.CallState = DashCommands.CallState.NONE
 
     @Volatile private var navSnapshot: NavInfoSnapshot = NavInfoSnapshot()
 
@@ -116,9 +119,15 @@ class DashSession(
         npArtist = artist
     }
 
-    /** Push the current incoming-call caller name (null clears it). */
-    fun updateCall(callerName: String?) {
-        caller = callerName?.takeIf { it.isNotBlank() }
+    /** Push the current call caller name and state (null clears it). */
+    fun updateCall(callerName: String?, incoming: Boolean = true) {
+        val clean = callerName?.takeIf { it.isNotBlank() }
+        caller = clean
+        callState = when {
+            clean == null -> DashCommands.CallState.NONE
+            incoming -> DashCommands.CallState.RINGING
+            else -> DashCommands.CallState.IN_CALL
+        }
     }
 
     /** Reset nav glyph back to DEPART when loading a fresh route before the first GPS fix arrives. */
@@ -578,7 +587,10 @@ class DashSession(
             var n = 0
             while (isActive) {
                 val profile = activeProfile
-                runCatching { sock.send(DashCommands.heartbeat(profile)) }
+                runCatching {
+                    val effectiveCallState = if (callCardEnabledProvider()) DashCommands.CallState.NONE else callState
+                    sock.send(DashCommands.heartbeat(profile, status = phoneStatusProvider(), callState = effectiveCallState))
+                }
                 if (n++ % 30 == 0) runCatching { sock.send(DashCommands.timeSync(profile)) }
                 val now = timeSource.wallTimeMs()
                 if ((_state.value == DashState.STREAMING || _state.value == DashState.CONNECTED) &&
@@ -732,16 +744,21 @@ class DashSession(
             var cachedNpPkt: ByteArray? = null
             while (isActive && _state.value == DashState.STREAMING) {
                 val profile = activeProfile
-                val c = caller
+                val c = if (callCardEnabledProvider()) null else caller
+                val cs = callState
                 when {
                     c != null -> {
-                        runCatching { socket?.send(DashCommands.callNotify(profile, c)) }
+                        runCatching { socket?.send(DashCommands.callState(profile, cs)) }
+                        runCatching { socket?.send(DashCommands.callStateAfter(profile)) }
+                        runCatching { socket?.send(DashCommands.callNotify(profile, c, auth?.sessionKey)) }
                         if (!loggedCall) {
                             loggedCall = true
-                            AppLog.diag("media", "TX call card (active)")
+                            AppLog.diag("media", "TX call card (active, state=$cs, encrypted=${auth?.sessionKey != null})")
                         }
                     }
                     prevCaller != null -> {
+                        runCatching { socket?.send(DashCommands.callState(profile, DashCommands.CallState.NONE)) }
+                        runCatching { socket?.send(DashCommands.callStateAfter(profile)) }
                         runCatching { socket?.send(DashCommands.callClear(profile)) }
                         loggedCall = false
                     }

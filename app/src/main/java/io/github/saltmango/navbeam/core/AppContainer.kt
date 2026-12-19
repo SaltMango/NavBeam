@@ -173,11 +173,16 @@ class AppContainer(context: Context) {
     }
 
     val dashSession: DashSession by lazy {
+        val phoneStatusReader = io.github.saltmango.navbeam.dash.link.PhoneStatusReader(appContext)
         DashSession(
             scope = applicationScope,
             profileProvider = { DashProfileRepository.activeProfile.value },
             dispatchers = appDispatchers,
             timeSource = timeSource,
+            phoneStatusProvider = {
+                if (SettingsStore.getDashPhoneStatusEnabled(appContext)) phoneStatusReader.read() else null
+            },
+            callCardEnabledProvider = { SettingsStore.getDashCallCardEnabled(appContext) },
         )
     }
 
@@ -377,6 +382,12 @@ class AppContainer(context: Context) {
             override fun getJoystickCallAnswerEnabled(): Boolean = SettingsStore.getJoystickCallAnswerEnabled(appContext)
             override fun setJoystickCallAnswerEnabled(value: Boolean) =
                 SettingsStore.setJoystickCallAnswerEnabled(appContext, value)
+            override fun getDashPhoneStatusEnabled(): Boolean = SettingsStore.getDashPhoneStatusEnabled(appContext)
+            override fun setDashPhoneStatusEnabled(value: Boolean) =
+                SettingsStore.setDashPhoneStatusEnabled(appContext, value)
+            override fun getDashCallCardEnabled(): Boolean = SettingsStore.getDashCallCardEnabled(appContext)
+            override fun setDashCallCardEnabled(value: Boolean) =
+                SettingsStore.setDashCallCardEnabled(appContext, value)
             override fun getUnits(): String = SettingsStore.getUnits(appContext)
             override fun setUnits(value: String) = SettingsStore.setUnits(appContext, value)
             override fun getBikeName(): String = SettingsStore.getBikeName(appContext)
@@ -501,7 +512,13 @@ class AppContainer(context: Context) {
             navSnapshotProvider = { dashNavigationCoordinator.state.value },
             locationProvider = { locationTracker.location.value?.toNavigationLocation() },
             lastKnownLocationProvider = { locationTracker.lastKnown()?.toNavigationLocation() },
-            incomingCallCallerProvider = { dashHardwareInputBridge.currentIncomingCallCaller() },
+            incomingCallCallerProvider = {
+                if (SettingsStore.getDashCallCardEnabled(appContext)) {
+                    dashHardwareInputBridge.currentIncomingCallCaller()
+                } else {
+                    null
+                }
+            },
             userWantsProjectionProvider = { dashConnectionCoordinator.userWantsProjection },
             onStartMediaForwarding = { dashHardwareInputBridge.startMediaForwarding(dashSession) },
             onStopMediaForwarding = { dashHardwareInputBridge.stopMediaForwarding(dashSession) },

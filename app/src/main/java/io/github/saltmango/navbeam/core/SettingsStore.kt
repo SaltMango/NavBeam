@@ -26,6 +26,8 @@ object SettingsStore {
     private const val KEY_DIRECTIONS_API_KEY = "directions_api_key_enc"
     private const val KEY_ROUTES_API_KEY = "routes_api_key_enc"
     private const val KEY_JOYSTICK_CALL_ANSWER = "joystick_call_answer"
+    private const val KEY_DASH_PHONE_STATUS = "dash_phone_status"
+    private const val KEY_DASH_CALL_CARD = "dash_call_card"
     private const val KEY_BIKE_NAME = "bike_name"
     private const val KEY_ROUTE_COLOR = "route_color"
     private const val KEY_ROUTE_COLOR_CUSTOM = "route_color_custom"
@@ -200,6 +202,22 @@ object SettingsStore {
 
     fun setJoystickCallAnswerEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_JOYSTICK_CALL_ANSWER, value).apply()
+    }
+
+    /** Send live phone state (battery, charging, GPS, signal, volume) on the dash heartbeat. */
+    fun getDashPhoneStatusEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DASH_PHONE_STATUS, true)
+
+    fun setDashPhoneStatusEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DASH_PHONE_STATUS, value).apply()
+    }
+
+    /** Show incoming call banner over the streamed map instead of the native dash call popup. */
+    fun getDashCallCardEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DASH_CALL_CARD, false)
+
+    fun setDashCallCardEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DASH_CALL_CARD, value).apply()
     }
 
     fun getBikeName(context: Context): String =

@@ -372,6 +372,30 @@ fun MenuScreen(
                         }
                     },
                 )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Gauge,
+                    title = "Phone status on dash",
+                    sub = if (uiState.dashPhoneStatus) "Enabled · live battery, charging, GPS, signal & volume"
+                    else "Disabled · dash shows static placeholder values",
+                    trailingContent = {
+                        NavBeamToggle(uiState.dashPhoneStatus) { enabled ->
+                            menuViewModel.setDashPhoneStatus(enabled)
+                        }
+                    },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Bt,
+                    title = "Call notice on the dash",
+                    sub = if (uiState.dashCallCard) "Enabled · compact call banner over the map"
+                    else "Disabled · native full-screen dash call popup",
+                    trailingContent = {
+                        NavBeamToggle(uiState.dashCallCard) { enabled ->
+                            menuViewModel.setDashCallCard(enabled)
+                        }
+                    },
+                )
             }
 
             NavBeamSection("Map & dash style", contentPadding = 14.dp) {
