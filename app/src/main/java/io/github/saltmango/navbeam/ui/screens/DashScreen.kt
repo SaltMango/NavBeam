@@ -5,13 +5,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -20,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -47,6 +44,9 @@ import io.github.saltmango.navbeam.viewmodel.GpsStatus
 import io.github.saltmango.navbeam.viewmodel.MenuViewModel
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -64,13 +64,20 @@ fun DashScreen(
     val mapSystem by routeViewModel.activeMapSystem.collectAsState()
     val context = LocalContext.current
     val colors = NavBeamTheme.colors
-    val infiniteTransition = rememberInfiniteTransition(label = "dash-effects")
 
     val isCircle = activeProfile.display.shape == DisplayShape.CIRCLE
-    val bezelShape = if (isCircle) CircleShape else RoundedCornerShape(24.dp)
-    val haloShape = if (isCircle) CircleShape else RoundedCornerShape(28.dp)
 
     var showQuickSettings by remember { mutableStateOf(false) }
+    var showRawFrame by remember { mutableStateOf(false) }
+    var clockText by remember {
+        mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            delay(30_000L)
+        }
+    }
 
     val currentRouteColor = remember(menuUi.routeColorName, menuUi.customRouteColorHex) {
         resolveRouteColor(menuUi.routeColorName, menuUi.customRouteColorHex, colors.routeFallback)
@@ -284,10 +291,10 @@ fun DashScreen(
                 }
 
                 Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (ui.maneuver != null) {
+                    if (ui.maneuver != null && (!isCircle || showRawFrame)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -312,110 +319,111 @@ fun DashScreen(
                             )
                         }
                     } else {
-                        Spacer(Modifier.height(36.dp))
+                        Spacer(Modifier.height(8.dp))
                     }
 
-                    Spacer(Modifier.weight(1f))
-
-                    Box(contentAlignment = Alignment.Center) {
-                        val haloAlpha by infiniteTransition.animateFloat(
-                            0.15f,
-                            0.35f,
-                            animationSpec = infiniteRepeatable(tween(2500, easing = LinearEasing), RepeatMode.Reverse),
-                            label = "vh",
-                        )
-                        Box(
-                            Modifier
-                                .size(250.dp)
-                                .clip(haloShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        listOf(
-                                            if (streaming) colors.primaryGlow.copy(alpha = haloAlpha) else colors.line3.copy(alpha = 0.1f),
-                                            Color.Transparent,
-                                        )
+                    DashClusterPreview(
+                        displayShape = activeProfile.display.shape,
+                        displayWidth = activeProfile.display.width,
+                        displayHeight = activeProfile.display.height,
+                        stage = ui.stage,
+                        gpsStatus = ui.gpsStatus,
+                        thermal = ui.thermal,
+                        mapZoom = ui.mapZoom,
+                        maneuver = if (ui.offRoute) "Rerouting…" else ui.maneuver,
+                        remainingKm = ui.remainingKm,
+                        nextTurnDistanceM = ui.nextTurnDistanceM,
+                        clockText = clockText,
+                        showRawFrame = showRawFrame,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
+                        if (ui.navMode == "Arrow") {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = NavBeamIcons.Navi,
+                                        contentDescription = null,
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(56.dp),
                                     )
-                                ),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(236.dp)
-                                .clip(bezelShape)
-                                .background(colors.bg0)
-                                .border(5.dp, Brush.linearGradient(listOf(colors.dashBezelOuter, colors.dashBezelInner)), bezelShape)
-                                .border(1.dp, colors.line2, bezelShape)
-                                .border(1.dp, if (streaming) colors.primary.copy(alpha = 0.8f) else Color.Transparent, bezelShape),
-                        ) {
-                            if (ui.navMode == "Arrow") {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                        modifier = Modifier.padding(24.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = NavBeamIcons.Navi,
-                                            contentDescription = null,
-                                            tint = colors.primary,
-                                            modifier = Modifier.size(56.dp),
-                                        )
-                                        Spacer(Modifier.height(12.dp))
-                                        ui.nextTurnDistanceM?.let { dist ->
-                                            val formatted = if (dist < 1000) "${dist.toInt()} m" else "%.1f km".format(dist / 1000.0)
-                                            Text(
-                                                text = formatted,
-                                                color = colors.textHi,
-                                                fontSize = 28.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                fontFamily = GeistMonoFamily,
-                                            )
-                                            Spacer(Modifier.height(6.dp))
-                                        }
+                                    Spacer(Modifier.height(12.dp))
+                                    ui.nextTurnDistanceM?.let { dist ->
+                                        val formatted = if (dist < 1000) "${dist.toInt()} m" else "%.1f km".format(dist / 1000.0)
                                         Text(
-                                            text = ui.maneuver ?: "Follow route",
-                                            color = colors.textHi,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 2,
+                                            text = formatted,
+                                            color = Color.White,
+                                            fontSize = 28.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = GeistMonoFamily,
                                         )
+                                        Spacer(Modifier.height(6.dp))
                                     }
+                                    Text(
+                                        text = ui.maneuver ?: "Follow route",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                    )
                                 }
-                            } else if (streaming && previewFrame != null) {
-                                val previewBitmap = previewFrame!!
-                                val imageBitmap = remember(previewBitmap) { previewBitmap.asImageBitmap() }
-                                Image(
-                                    bitmap = imageBitmap,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else if (streaming) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("Preparing view…", color = colors.textLo, fontSize = 12.sp, fontFamily = GeistMonoFamily)
-                                }
-                            } else if (menuUi.hasRequiredMapsKey) {
-                                NavBeamMap(
-                                    system = mapSystem,
-                                    configKey = menuUi.activeApiKey,
-                                    preview = MapPreview(
-                                        riderLat = ui.riderLat,
-                                        riderLng = ui.riderLng,
-                                        dest = ui.destLatLng,
-                                        routePoints = ui.routePoints,
-                                        hasLocationPermission = hasEssentialPermissions(),
-                                        routeColor = currentRouteColor,
-                                        routeWidth = menuUi.routeLineWidth,
-                                        routeAnimated = menuUi.routeLineAnimated,
-                                        onRequestCurrentLocation = appViewModel::requestCurrentLocation,
-                                    ),
-                                    modifier = Modifier.fillMaxSize(),
+                            }
+                        } else if (streaming && previewFrame != null) {
+                            val previewBitmap = previewFrame!!
+                            val imageBitmap = remember(previewBitmap) { previewBitmap.asImageBitmap() }
+                            Image(
+                                bitmap = imageBitmap,
+                                contentDescription = "Live dash stream preview",
+                                contentScale = if (isCircle && !showRawFrame) ContentScale.Crop else ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else if (streaming) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Preparing view…", color = Color(0xFF94A3B8), fontSize = 12.sp, fontFamily = GeistMonoFamily)
+                            }
+                        } else if (menuUi.hasRequiredMapsKey) {
+                            NavBeamMap(
+                                system = mapSystem,
+                                configKey = menuUi.activeApiKey,
+                                preview = MapPreview(
+                                    riderLat = ui.riderLat,
+                                    riderLng = ui.riderLng,
+                                    dest = ui.destLatLng,
+                                    routePoints = ui.routePoints,
+                                    hasLocationPermission = hasEssentialPermissions(),
+                                    routeColor = currentRouteColor,
+                                    routeWidth = menuUi.routeLineWidth,
+                                    routeAnimated = menuUi.routeLineAnimated,
+                                    onRequestCurrentLocation = appViewModel::requestCurrentLocation,
+                                ),
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Waiting for map…",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                    fontFamily = GeistMonoFamily,
                                 )
                             }
                         }
                     }
 
-                    Spacer(Modifier.weight(1f))
+                    if (isCircle) {
+                        ClusterMaskToggle(
+                            showRawFrame = showRawFrame,
+                            onSelectRaw = { showRawFrame = it },
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
 
                     if (ui.remainingKm != null || ui.etaMinutes != null) {
                         Row(
