@@ -110,33 +110,42 @@ object MotionProfileEvaluator {
 
         if (isTurnNear) {
             return when (quality) {
-                "Max" -> maxBps
+                "Max" -> 600_000
+                "RE Stock" -> 614_400
                 "Custom" -> customBitrateKbps("CORNERING") * 1000
-                else -> activeBps
+                else -> 600_000
             }
         }
 
         return when (profile) {
             MotionProfile.HIGHWAY -> when (quality) {
                 "Max" -> maxBps
+                "Smooth" -> 400_000
+                "RE Stock" -> 204_800
                 "Battery Saver" -> idleBps
                 "Custom" -> customBitrateKbps("HIGHWAY") * 1000
                 else -> activeBps
             }
             MotionProfile.CITY -> when (quality) {
                 "Max" -> maxCityBps
+                "Smooth" -> 400_000
+                "RE Stock" -> 204_800
                 "Battery Saver" -> idleBps
                 "Custom" -> customBitrateKbps("CITY") * 1000
-                else -> cityBps
+                else -> activeBps
             }
             MotionProfile.SLOW -> when (quality) {
                 "Max" -> activeBps
+                "Smooth" -> 400_000
+                "RE Stock" -> 102_400
                 "Battery Saver" -> idleBps
                 "Custom" -> customBitrateKbps("SLOW") * 1000
                 else -> idleBps
             }
             MotionProfile.STOPPED -> when (quality) {
                 "Max" -> cityBps
+                "Smooth" -> 400_000
+                "RE Stock" -> 102_400
                 "Battery Saver" -> idleBps
                 "Custom" -> customBitrateKbps("STOPPED") * 1000
                 else -> idleBps
@@ -167,9 +176,10 @@ object MotionProfileEvaluator {
         }
         if (isTurnNear) {
             return when (quality) {
-                "Max" -> maxFastMs
+                "Max" -> 125L
+                "RE Stock" -> 250L
                 "Custom" -> (1000L / customFps("CORNERING").coerceAtLeast(1)).coerceIn(100L, 2000L)
-                else -> activeMs
+                else -> 167L
             }
         }
         return when (quality) {
@@ -178,6 +188,14 @@ object MotionProfileEvaluator {
                 MotionProfile.CITY -> maxCityMs
                 MotionProfile.SLOW -> activeMs
                 MotionProfile.STOPPED, MotionProfile.DISCONNECTED -> idleMs
+            }
+            "Smooth" -> when (profile) {
+                MotionProfile.HIGHWAY, MotionProfile.CITY -> 167L
+                MotionProfile.SLOW, MotionProfile.STOPPED, MotionProfile.DISCONNECTED -> 333L
+            }
+            "RE Stock" -> when (profile) {
+                MotionProfile.HIGHWAY, MotionProfile.CITY -> 250L
+                MotionProfile.SLOW, MotionProfile.STOPPED, MotionProfile.DISCONNECTED -> 500L
             }
             "Battery Saver" -> when (profile) {
                 MotionProfile.HIGHWAY -> idleMs
@@ -193,7 +211,7 @@ object MotionProfileEvaluator {
             }
             else -> when (profile) {
                 MotionProfile.HIGHWAY -> activeMs
-                MotionProfile.CITY -> cityMs
+                MotionProfile.CITY -> activeMs
                 MotionProfile.SLOW -> idleMs
                 MotionProfile.STOPPED, MotionProfile.DISCONNECTED -> stoppedMs
             }

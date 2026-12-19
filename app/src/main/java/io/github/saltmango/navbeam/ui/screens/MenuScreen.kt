@@ -233,6 +233,8 @@ fun MenuScreen(
                         title = "Stream quality",
                         sub = when (dashUi.streamQuality) {
                             "Max" -> "Max · maximum performance"
+                            "Smooth" -> "Smooth · 6 fps / 3 fps @ 400 kbps"
+                            "RE Stock" -> "RE Stock · official APK values"
                             "Battery Saver" -> "Battery Saver · saves power"
                             "Custom" -> "Custom · tap to configure"
                             else -> "Balanced · default"

@@ -224,7 +224,7 @@ fun QuickRideSettingsSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     NavBeamEyebrow("Stream Quality")
                     NavBeamSegmentedControl(
-                        options = listOf("Max", "Balanced", "Battery Saver", "Custom"),
+                        options = listOf("Max", "Smooth", "Balanced", "RE Stock", "Battery Saver", "Custom"),
                         selected = streamQuality,
                         onSelect = onStreamQualityChange,
                         modifier = Modifier.fillMaxWidth(),
