@@ -151,6 +151,14 @@ internal class MapLibreDashRenderer(
         pill(canvas, gps, h - inset - 57f, circle, 15f)
         pill(canvas, OsmAttribution.DASH_BADGE, h - inset - 27f, circle, 14f)
         if (files.isEmpty()) pill(canvas, "Offline map required", h * .40f, circle, 20f)
+        val fuelLabel = when {
+            frame.fuelRangeText != null && frame.lowFuel -> "LOW · ${frame.fuelRangeText}"
+            frame.fuelRangeText != null -> frame.fuelRangeText
+            frame.lowFuel -> "LOW FUEL"
+            else -> null
+        }
+        frame.speedText?.let { pill(canvas, it, h - inset - 111f, circle, 16f) }
+        fuelLabel?.let { pill(canvas, it, h - inset - 84f, circle, 15f) }
         frame.incomingCallCaller?.let { pill(canvas, "Incoming call · $it", h * .50f, circle, 22f) }
         if (circle) {
             val size = w.toLong() shl 32 or h.toLong()

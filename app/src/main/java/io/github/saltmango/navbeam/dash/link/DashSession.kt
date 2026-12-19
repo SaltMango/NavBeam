@@ -94,6 +94,13 @@ class DashSession(
 
     var onButton: ((Byte) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
+    var onLowFuel: (() -> Unit)? = null
+
+    private val _lowFuel = MutableStateFlow(false)
+    val lowFuel = _lowFuel.asStateFlow()
+
+    private val _fuelRangeKm = MutableStateFlow<Int?>(null)
+    val fuelRangeKm = _fuelRangeKm.asStateFlow()
 
     @Volatile var destinationName: String = "NavBeam"
 
@@ -387,6 +394,8 @@ class DashSession(
             it.close()
         }
         socket = null
+        _lowFuel.value = false
+        _fuelRangeKm.value = null
         _state.value = DashState.IDLE
         AppLog.i(TAG) { "Disconnected" }
     }
@@ -585,6 +594,28 @@ class DashSession(
                 continue
             }
             if (tlv.type == cmd.telemetryPlainType) {
+                if (tlv.sub == 0x05 && tlv.value.isNotEmpty()) {
+                    val active = when (tlv.value[0].toInt() and 0xFF) {
+                        0x55 -> true
+                        0xAA -> false
+                        else -> null
+                    }
+                    if (active != null) {
+                        val wasLow = _lowFuel.value
+                        _lowFuel.value = active
+                        AppLog.i(TAG) { "DASH FUEL lowFuel=$active (0C:05=0x%02X)".format(tlv.value[0].toInt() and 0xFF) }
+                        if (active && !wasLow) {
+                            scope.launch(dispatchers.main) { onLowFuel?.invoke() }
+                        }
+                    }
+                    continue
+                }
+                if (tlv.sub == 0x07 && tlv.value.size == 2) {
+                    val km = ((tlv.value[0].toInt() and 0xFF) shl 8) or (tlv.value[1].toInt() and 0xFF)
+                    _fuelRangeKm.value = km
+                    AppLog.i(TAG) { "DASH FUEL rangeKm=$km (0C:07)" }
+                    continue
+                }
                 AppLog.i(TAG) {
                     "DASH TELEMETRY sub=0x%02X (%dB) val=%s"
                         .format(tlv.sub, tlv.value.size, tlv.value.toHexFull())

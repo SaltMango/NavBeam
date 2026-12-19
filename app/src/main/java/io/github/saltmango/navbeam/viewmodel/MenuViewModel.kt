@@ -30,6 +30,8 @@ data class MenuUiState(
     val keepAwake: Boolean = true,
     val joystickCallAnswer: Boolean = false,
     val dashPhoneStatus: Boolean = true,
+    val showFuelRangeOnDash: Boolean = false,
+    val showGpsSpeedOnDash: Boolean = false,
     val dashCaller: Boolean = false,
     val dashCallCard: Boolean = false,
     val dashJoystick: JoystickBindings = JoystickBindings.DEFAULT,
@@ -77,6 +79,10 @@ interface MenuSettingsPort {
     fun setJoystickCallAnswerEnabled(value: Boolean)
     fun getDashPhoneStatusEnabled(): Boolean
     fun setDashPhoneStatusEnabled(value: Boolean)
+    fun getShowFuelRangeOnDash(): Boolean = false
+    fun setShowFuelRangeOnDash(value: Boolean) {}
+    fun getShowGpsSpeedOnDash(): Boolean = false
+    fun setShowGpsSpeedOnDash(value: Boolean) {}
     fun getDashCallerEnabled(): Boolean
     fun setDashCallerEnabled(value: Boolean)
     fun getDashCallCardEnabled(): Boolean
@@ -167,6 +173,8 @@ class MenuViewModel(
             keepAwake = settings.getKeepAwake(),
             joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
             dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
+            showFuelRangeOnDash = settings.getShowFuelRangeOnDash(),
+            showGpsSpeedOnDash = settings.getShowGpsSpeedOnDash(),
             dashCaller = settings.getDashCallerEnabled(),
             dashCallCard = settings.getDashCallCardEnabled(),
             dashJoystick = JoystickBindings.decode(settings.getDashJoystickBindings()),
@@ -199,6 +207,8 @@ class MenuViewModel(
                 keepAwake = settings.getKeepAwake(),
                 joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
                 dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
+                showFuelRangeOnDash = settings.getShowFuelRangeOnDash(),
+                showGpsSpeedOnDash = settings.getShowGpsSpeedOnDash(),
                 dashCaller = settings.getDashCallerEnabled(),
                 dashCallCard = settings.getDashCallCardEnabled(),
                 dashJoystick = JoystickBindings.decode(settings.getDashJoystickBindings()),
@@ -257,6 +267,16 @@ class MenuViewModel(
     fun setDashPhoneStatus(enabled: Boolean) {
         settings.setDashPhoneStatusEnabled(enabled)
         _uiState.update { it.copy(dashPhoneStatus = enabled) }
+    }
+
+    fun setShowFuelRangeOnDash(enabled: Boolean) {
+        settings.setShowFuelRangeOnDash(enabled)
+        _uiState.update { it.copy(showFuelRangeOnDash = enabled) }
+    }
+
+    fun setShowGpsSpeedOnDash(enabled: Boolean) {
+        settings.setShowGpsSpeedOnDash(enabled)
+        _uiState.update { it.copy(showGpsSpeedOnDash = enabled) }
     }
 
     fun setDashCaller(enabled: Boolean) {

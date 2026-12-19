@@ -172,6 +172,9 @@ class AppContainer(context: Context) {
         DashWifiManager(appContext, applicationScope, appDispatchers)
     }
 
+    private val _nearbyGasStations = kotlinx.coroutines.flow.MutableStateFlow<List<io.github.saltmango.navbeam.nav.data.PlacePrediction>>(emptyList())
+    val nearbyGasStations: StateFlow<List<io.github.saltmango.navbeam.nav.data.PlacePrediction>> = _nearbyGasStations
+
     val dashSession: DashSession by lazy {
         val phoneStatusReader = io.github.saltmango.navbeam.dash.link.PhoneStatusReader(appContext)
         DashSession(
@@ -185,7 +188,20 @@ class AppContainer(context: Context) {
             callerEnabledProvider = { SettingsStore.getDashCallerEnabled(appContext) },
             callCardEnabledProvider = { SettingsStore.getDashCallCardEnabled(appContext) },
             actionEchoEnabledProvider = { SettingsStore.getDashActionEchoEnabled(appContext) },
-        )
+        ).also { session ->
+            session.onLowFuel = {
+                AppLog.i("Fuel") { "Low-fuel reminder (0C:05=55) — searching nearby gas stations" }
+                applicationScope.launch(appDispatchers.io) {
+                    val result = runCatching {
+                        mapSystems.activeSystem.value.search.searchPredictions("gas station")
+                    }.getOrNull()
+                    if (result is io.github.saltmango.navbeam.nav.data.PlacesSearchResult.Success) {
+                        _nearbyGasStations.value = result.predictions
+                        AppLog.i("Fuel") { "Found ${result.predictions.size} nearby gas station result(s)" }
+                    }
+                }
+            }
+        }
     }
 
     val cameraController: CameraController by lazy { DefaultCameraController(timeSource) }
@@ -387,6 +403,12 @@ class AppContainer(context: Context) {
             override fun getDashPhoneStatusEnabled(): Boolean = SettingsStore.getDashPhoneStatusEnabled(appContext)
             override fun setDashPhoneStatusEnabled(value: Boolean) =
                 SettingsStore.setDashPhoneStatusEnabled(appContext, value)
+            override fun getShowFuelRangeOnDash(): Boolean = SettingsStore.getShowFuelRangeOnDash(appContext)
+            override fun setShowFuelRangeOnDash(value: Boolean) =
+                SettingsStore.setShowFuelRangeOnDash(appContext, value)
+            override fun getShowGpsSpeedOnDash(): Boolean = SettingsStore.getShowGpsSpeedOnDash(appContext)
+            override fun setShowGpsSpeedOnDash(value: Boolean) =
+                SettingsStore.setShowGpsSpeedOnDash(appContext, value)
             override fun getDashCallerEnabled(): Boolean = SettingsStore.getDashCallerEnabled(appContext)
             override fun setDashCallerEnabled(value: Boolean) =
                 SettingsStore.setDashCallerEnabled(appContext, value)
@@ -536,6 +558,34 @@ class AppContainer(context: Context) {
             incomingCallCallerProvider = {
                 if (SettingsStore.getDashCallerEnabled(appContext) && SettingsStore.getDashCallCardEnabled(appContext)) {
                     dashHardwareInputBridge.currentIncomingCallCaller()
+                } else {
+                    null
+                }
+            },
+            fuelRangeTextProvider = {
+                if (SettingsStore.getShowFuelRangeOnDash(appContext)) {
+                    dashSession.fuelRangeKm.value?.let { km ->
+                        if (SettingsStore.getUnits(appContext) == "Miles") {
+                            "Range ${Math.round(km * 0.621371)} mi"
+                        } else {
+                            "Range $km km"
+                        }
+                    }
+                } else {
+                    null
+                }
+            },
+            lowFuelProvider = { dashSession.lowFuel.value },
+            speedTextProvider = {
+                if (SettingsStore.getShowGpsSpeedOnDash(appContext)) {
+                    locationTracker.location.value?.toNavigationLocation()?.speedMps?.let { mps ->
+                        val v = mps.coerceAtLeast(0f)
+                        if (SettingsStore.getUnits(appContext) == "Miles") {
+                            "${Math.round(v * 2.23694f)} mph"
+                        } else {
+                            "${Math.round(v * 3.6f)} km/h"
+                        }
+                    }
                 } else {
                     null
                 }

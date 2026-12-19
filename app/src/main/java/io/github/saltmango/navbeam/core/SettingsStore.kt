@@ -27,6 +27,8 @@ object SettingsStore {
     private const val KEY_ROUTES_API_KEY = "routes_api_key_enc"
     private const val KEY_JOYSTICK_CALL_ANSWER = "joystick_call_answer"
     private const val KEY_DASH_PHONE_STATUS = "dash_phone_status"
+    private const val KEY_SHOW_FUEL_RANGE_ON_DASH = "show_fuel_range_on_dash"
+    private const val KEY_SHOW_GPS_SPEED_ON_DASH = "show_gps_speed_on_dash"
     private const val KEY_DASH_CALLER = "dash_caller"
     private const val KEY_DASH_CALL_CARD = "dash_call_card"
     private const val KEY_DASH_JOYSTICK = "dash_joystick"
@@ -213,6 +215,22 @@ object SettingsStore {
 
     fun setDashPhoneStatusEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_DASH_PHONE_STATUS, value).apply()
+    }
+
+    /** Show live fuel range (DTE, 0C:07) from the dash on the streamed map. */
+    fun getShowFuelRangeOnDash(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_FUEL_RANGE_ON_DASH, false)
+
+    fun setShowFuelRangeOnDash(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_FUEL_RANGE_ON_DASH, value).apply()
+    }
+
+    /** Show live GPS speed badge on the streamed dash map. */
+    fun getShowGpsSpeedOnDash(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_GPS_SPEED_ON_DASH, false)
+
+    fun setShowGpsSpeedOnDash(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_GPS_SPEED_ON_DASH, value).apply()
     }
 
     /** Send caller ID state and name to the dash when a call is active. */

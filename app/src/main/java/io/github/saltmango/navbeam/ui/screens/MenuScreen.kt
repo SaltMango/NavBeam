@@ -392,6 +392,30 @@ fun MenuScreen(
                 )
                 NavBeamDivider(Modifier.padding(horizontal = 6.dp))
                 NavBeamRow(
+                    icon = NavBeamIcons.Gauge,
+                    title = "Fuel range on dash map",
+                    sub = if (uiState.showFuelRangeOnDash) "Enabled · shows DTE range from dash (0C:07) on the map"
+                    else "Disabled · hide fuel range badge on the dash map",
+                    trailingContent = {
+                        NavBeamToggle(uiState.showFuelRangeOnDash) { enabled ->
+                            menuViewModel.setShowFuelRangeOnDash(enabled)
+                        }
+                    },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Gauge,
+                    title = "GPS speed on dash map",
+                    sub = if (uiState.showGpsSpeedOnDash) "Enabled · shows live GPS speed badge on the map"
+                    else "Disabled · hide GPS speed badge on the dash map",
+                    trailingContent = {
+                        NavBeamToggle(uiState.showGpsSpeedOnDash) { enabled ->
+                            menuViewModel.setShowGpsSpeedOnDash(enabled)
+                        }
+                    },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
                     icon = NavBeamIcons.Bt,
                     title = "Who’s calling",
                     sub = when {

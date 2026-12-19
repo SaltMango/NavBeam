@@ -61,6 +61,9 @@ data class DashMapFrame(
     val routeAnimated: Boolean = false,
     val routeAnimPhase: Float = 0f,
     val incomingCallCaller: String? = null,
+    val fuelRangeText: String? = null,
+    val lowFuel: Boolean = false,
+    val speedText: String? = null,
     val displayShape: DisplayShape? = null,
     val mapStyle: DashMapStyle = DashMapStyle.Day,
 )

@@ -83,6 +83,9 @@ data class RenderState(
     val rendererRevision: Long = 0L,
     val recalculating: Boolean = false,
     val incomingCallCaller: String? = null,
+    val fuelRangeText: String? = null,
+    val lowFuel: Boolean = false,
+    val speedText: String? = null,
 )
 
 data class VectorRenderState(
@@ -98,6 +101,9 @@ data class VectorRenderState(
     val arrival: Long,
     val recalculating: Boolean,
     val caller: String?,
+    val fuelRangeText: String? = null,
+    val lowFuel: Boolean = false,
+    val speedText: String? = null,
 )
 
 /**
@@ -126,6 +132,9 @@ class DashFramePipeline(
     private val locationProvider: () -> NavigationLocation?,
     private val lastKnownLocationProvider: () -> NavigationLocation?,
     private val incomingCallCallerProvider: () -> String?,
+    private val fuelRangeTextProvider: () -> String? = { null },
+    private val lowFuelProvider: () -> Boolean = { false },
+    private val speedTextProvider: () -> String? = { null },
     private val userWantsProjectionProvider: () -> Boolean,
     private val onStartMediaForwarding: () -> Unit,
     private val onStopMediaForwarding: () -> Unit,
@@ -605,6 +614,9 @@ class DashFramePipeline(
         val style = mapStyleProvider()
         val shape = profileProvider().display.shape
         val caller = incomingCallCallerProvider()
+        val fuelRangeText = fuelRangeTextProvider()
+        val lowFuel = lowFuelProvider()
+        val speedText = speedTextProvider()
         val rendererRevision = system.dashRenderer.revision
         val etaMinuteBucket = if (navState.progress.etaArrivalMs > 0L) {
             navState.progress.etaArrivalMs / 60_000L
@@ -629,6 +641,9 @@ class DashFramePipeline(
             arrival = etaMinuteBucket,
             recalculating = snap.recalculating,
             caller = caller,
+            fuelRangeText = fuelRangeText,
+            lowFuel = lowFuel,
+            speedText = speedText,
         ) else null
         val newState = RenderState(
             centerLatBucket = (Mercator.latToTileY(camPos.center.lat, 19) * 25.6).toLong(),
@@ -659,6 +674,9 @@ class DashFramePipeline(
             rendererRevision = rendererRevision,
             recalculating = snap.recalculating,
             incomingCallCaller = caller,
+            fuelRangeText = fuelRangeText,
+            lowFuel = lowFuel,
+            speedText = speedText,
         )
         val contentChanged = newState != previousRenderState
 
@@ -714,6 +732,9 @@ class DashFramePipeline(
         routeAnimated: Boolean = routeAnimatedProvider(),
         routeAnimPhase: Float = 0f,
         caller: String? = incomingCallCallerProvider(),
+        fuelRangeText: String? = fuelRangeTextProvider(),
+        lowFuel: Boolean = lowFuelProvider(),
+        speedText: String? = speedTextProvider(),
         shape: DisplayShape? = profileProvider().display.shape,
         style: DashMapStyle = mapStyleProvider(),
     ): DashMapFrame {
@@ -760,6 +781,9 @@ class DashFramePipeline(
             routeAnimated = routeAnimated,
             routeAnimPhase = routeAnimPhase,
             incomingCallCaller = caller,
+            fuelRangeText = fuelRangeText,
+            lowFuel = lowFuel,
+            speedText = speedText,
             displayShape = shape,
             mapStyle = style,
         )

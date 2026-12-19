@@ -460,6 +460,37 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             canvas.drawText(msg, (w - textBounds.width()) / 2f, h / 2f, standbyPaint)
         }
 
+        f.speedText?.let { speed ->
+            val cy = if (isCircle) h - bezelInset - 48f else h - 52f
+            val cx = if (isCircle) w / 2f else 56f
+            val maxHalf = hudHalfWidth(w, h, cy - 11f, cy + 11f, isCircle)
+            val textW = callOverlaySub.measureText(speed)
+            val half = minOf(textW / 2f + 10f, maxHalf).coerceAtLeast(24f)
+            pillRect.set(cx - half, cy - 11f, cx + half, cy + 11f)
+            callOverlayBg.color = 0xCC111827.toInt()
+            canvas.drawRoundRect(pillRect, 8f, 8f, callOverlayBg)
+            callOverlayBg.color = Color.argb(230, 12, 14, 18)
+            canvas.drawText(speed, cx, cy + 4f, callOverlaySub)
+        }
+
+        val fuelLabel = when {
+            f.fuelRangeText != null && f.lowFuel -> "LOW · ${f.fuelRangeText}"
+            f.fuelRangeText != null -> f.fuelRangeText
+            f.lowFuel -> "LOW FUEL"
+            else -> null
+        }
+        if (fuelLabel != null) {
+            val cy = if (isCircle) h - bezelInset - 22f else h - 26f
+            val maxHalf = hudHalfWidth(w, h, cy - 11f, cy + 11f, isCircle)
+            val textW = callOverlaySub.measureText(fuelLabel)
+            val half = minOf(textW / 2f + 10f, maxHalf).coerceAtLeast(24f)
+            pillRect.set(w / 2f - half, cy - 11f, w / 2f + half, cy + 11f)
+            callOverlayBg.color = if (f.lowFuel) 0xDDD32F2F.toInt() else 0xCC111827.toInt()
+            canvas.drawRoundRect(pillRect, 8f, 8f, callOverlayBg)
+            callOverlayBg.color = Color.argb(230, 12, 14, 18)
+            canvas.drawText(fuelLabel, w / 2f, cy + 4f, callOverlaySub)
+        }
+
         f.incomingCallCaller?.let { caller ->
             val cxp = w / 2f
             val cyp = h / 2f

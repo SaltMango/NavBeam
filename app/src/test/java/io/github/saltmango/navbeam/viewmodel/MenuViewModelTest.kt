@@ -66,6 +66,8 @@ class MenuViewModelTest {
         var keepAwakeState = true
         var joystickCallAnswerState = false
         var dashPhoneStatusState = true
+        var showFuelRangeOnDashState = false
+        var showGpsSpeedOnDashState = false
         var dashCallerState = false
         var dashCallCardState = false
         var dashActionEchoState = true
@@ -107,6 +109,10 @@ class MenuViewModelTest {
         override fun setJoystickCallAnswerEnabled(value: Boolean) { joystickCallAnswerState = value }
         override fun getDashPhoneStatusEnabled(): Boolean = dashPhoneStatusState
         override fun setDashPhoneStatusEnabled(value: Boolean) { dashPhoneStatusState = value }
+        override fun getShowFuelRangeOnDash(): Boolean = showFuelRangeOnDashState
+        override fun setShowFuelRangeOnDash(value: Boolean) { showFuelRangeOnDashState = value }
+        override fun getShowGpsSpeedOnDash(): Boolean = showGpsSpeedOnDashState
+        override fun setShowGpsSpeedOnDash(value: Boolean) { showGpsSpeedOnDashState = value }
         override fun getDashCallerEnabled(): Boolean = dashCallerState
         override fun setDashCallerEnabled(value: Boolean) { dashCallerState = value }
         override fun getDashCallCardEnabled(): Boolean = dashCallCardState
