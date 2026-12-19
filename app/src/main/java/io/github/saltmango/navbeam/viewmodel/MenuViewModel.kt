@@ -29,6 +29,7 @@ data class MenuUiState(
     val keepAwake: Boolean = true,
     val joystickCallAnswer: Boolean = false,
     val dashPhoneStatus: Boolean = true,
+    val dashCaller: Boolean = true,
     val dashCallCard: Boolean = false,
     val dashStyle: DashStylePreference = DashStylePreference.Auto,
     val units: String = "Kilometres",
@@ -73,6 +74,8 @@ interface MenuSettingsPort {
     fun setJoystickCallAnswerEnabled(value: Boolean)
     fun getDashPhoneStatusEnabled(): Boolean
     fun setDashPhoneStatusEnabled(value: Boolean)
+    fun getDashCallerEnabled(): Boolean
+    fun setDashCallerEnabled(value: Boolean)
     fun getDashCallCardEnabled(): Boolean
     fun setDashCallCardEnabled(value: Boolean)
     fun getDashStyle(): DashStylePreference
@@ -157,6 +160,7 @@ class MenuViewModel(
             keepAwake = settings.getKeepAwake(),
             joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
             dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
+            dashCaller = settings.getDashCallerEnabled(),
             dashCallCard = settings.getDashCallCardEnabled(),
             dashStyle = settings.getDashStyle(),
             units = settings.getUnits(),
@@ -186,6 +190,7 @@ class MenuViewModel(
                 keepAwake = settings.getKeepAwake(),
                 joystickCallAnswer = settings.getJoystickCallAnswerEnabled(),
                 dashPhoneStatus = settings.getDashPhoneStatusEnabled(),
+                dashCaller = settings.getDashCallerEnabled(),
                 dashCallCard = settings.getDashCallCardEnabled(),
                 dashStyle = settings.getDashStyle(),
                 units = settings.getUnits(),
@@ -241,6 +246,11 @@ class MenuViewModel(
     fun setDashPhoneStatus(enabled: Boolean) {
         settings.setDashPhoneStatusEnabled(enabled)
         _uiState.update { it.copy(dashPhoneStatus = enabled) }
+    }
+
+    fun setDashCaller(enabled: Boolean) {
+        settings.setDashCallerEnabled(enabled)
+        _uiState.update { it.copy(dashCaller = enabled) }
     }
 
     fun setDashCallCard(enabled: Boolean) {

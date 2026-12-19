@@ -182,6 +182,7 @@ class AppContainer(context: Context) {
             phoneStatusProvider = {
                 if (SettingsStore.getDashPhoneStatusEnabled(appContext)) phoneStatusReader.read() else null
             },
+            callerEnabledProvider = { SettingsStore.getDashCallerEnabled(appContext) },
             callCardEnabledProvider = { SettingsStore.getDashCallCardEnabled(appContext) },
         )
     }
@@ -385,6 +386,9 @@ class AppContainer(context: Context) {
             override fun getDashPhoneStatusEnabled(): Boolean = SettingsStore.getDashPhoneStatusEnabled(appContext)
             override fun setDashPhoneStatusEnabled(value: Boolean) =
                 SettingsStore.setDashPhoneStatusEnabled(appContext, value)
+            override fun getDashCallerEnabled(): Boolean = SettingsStore.getDashCallerEnabled(appContext)
+            override fun setDashCallerEnabled(value: Boolean) =
+                SettingsStore.setDashCallerEnabled(appContext, value)
             override fun getDashCallCardEnabled(): Boolean = SettingsStore.getDashCallCardEnabled(appContext)
             override fun setDashCallCardEnabled(value: Boolean) =
                 SettingsStore.setDashCallCardEnabled(appContext, value)
@@ -513,7 +517,7 @@ class AppContainer(context: Context) {
             locationProvider = { locationTracker.location.value?.toNavigationLocation() },
             lastKnownLocationProvider = { locationTracker.lastKnown()?.toNavigationLocation() },
             incomingCallCallerProvider = {
-                if (SettingsStore.getDashCallCardEnabled(appContext)) {
+                if (SettingsStore.getDashCallerEnabled(appContext) && SettingsStore.getDashCallCardEnabled(appContext)) {
                     dashHardwareInputBridge.currentIncomingCallCaller()
                 } else {
                     null

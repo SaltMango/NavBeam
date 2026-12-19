@@ -57,6 +57,7 @@ class DashSession(
         DashSocket(net, netCfg, protoCfg, dispatchers)
     },
     private val phoneStatusProvider: () -> DashCommands.PhoneStatus? = { null },
+    private val callerEnabledProvider: () -> Boolean = { true },
     private val callCardEnabledProvider: () -> Boolean = { false },
 ) {
     companion object {
@@ -588,7 +589,11 @@ class DashSession(
             while (isActive) {
                 val profile = activeProfile
                 runCatching {
-                    val effectiveCallState = if (callCardEnabledProvider()) DashCommands.CallState.NONE else callState
+                    val effectiveCallState = if (!callerEnabledProvider() || callCardEnabledProvider()) {
+                        DashCommands.CallState.NONE
+                    } else {
+                        callState
+                    }
                     sock.send(DashCommands.heartbeat(profile, status = phoneStatusProvider(), callState = effectiveCallState))
                 }
                 if (n++ % 30 == 0) runCatching { sock.send(DashCommands.timeSync(profile)) }
@@ -744,7 +749,7 @@ class DashSession(
             var cachedNpPkt: ByteArray? = null
             while (isActive && _state.value == DashState.STREAMING) {
                 val profile = activeProfile
-                val c = if (callCardEnabledProvider()) null else caller
+                val c = if (!callerEnabledProvider() || callCardEnabledProvider()) null else caller
                 val cs = callState
                 when {
                     c != null -> {

@@ -27,6 +27,7 @@ object SettingsStore {
     private const val KEY_ROUTES_API_KEY = "routes_api_key_enc"
     private const val KEY_JOYSTICK_CALL_ANSWER = "joystick_call_answer"
     private const val KEY_DASH_PHONE_STATUS = "dash_phone_status"
+    private const val KEY_DASH_CALLER = "dash_caller"
     private const val KEY_DASH_CALL_CARD = "dash_call_card"
     private const val KEY_BIKE_NAME = "bike_name"
     private const val KEY_ROUTE_COLOR = "route_color"
@@ -210,6 +211,14 @@ object SettingsStore {
 
     fun setDashPhoneStatusEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_DASH_PHONE_STATUS, value).apply()
+    }
+
+    /** Send caller ID state and name to the dash when a call is active. */
+    fun getDashCallerEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DASH_CALLER, true)
+
+    fun setDashCallerEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DASH_CALLER, value).apply()
     }
 
     /** Show incoming call banner over the streamed map instead of the native dash call popup. */

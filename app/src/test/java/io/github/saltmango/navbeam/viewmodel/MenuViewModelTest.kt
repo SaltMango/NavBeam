@@ -66,6 +66,7 @@ class MenuViewModelTest {
         var keepAwakeState = true
         var joystickCallAnswerState = false
         var dashPhoneStatusState = true
+        var dashCallerState = true
         var dashCallCardState = false
         var unitsState = "Kilometres"
         var bikeNameState = "Himalayan"
@@ -105,6 +106,8 @@ class MenuViewModelTest {
         override fun setJoystickCallAnswerEnabled(value: Boolean) { joystickCallAnswerState = value }
         override fun getDashPhoneStatusEnabled(): Boolean = dashPhoneStatusState
         override fun setDashPhoneStatusEnabled(value: Boolean) { dashPhoneStatusState = value }
+        override fun getDashCallerEnabled(): Boolean = dashCallerState
+        override fun setDashCallerEnabled(value: Boolean) { dashCallerState = value }
         override fun getDashCallCardEnabled(): Boolean = dashCallCardState
         override fun setDashCallCardEnabled(value: Boolean) { dashCallCardState = value }
         override fun getUnits(): String = unitsState

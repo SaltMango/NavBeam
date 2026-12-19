@@ -387,6 +387,18 @@ fun MenuScreen(
                 NavBeamDivider(Modifier.padding(horizontal = 6.dp))
                 NavBeamRow(
                     icon = NavBeamIcons.Bt,
+                    title = "Who’s calling",
+                    sub = if (uiState.dashCaller) "Enabled · caller name sent to the dash during calls"
+                    else "Disabled · hide incoming call info on the dash",
+                    trailingContent = {
+                        NavBeamToggle(uiState.dashCaller) { enabled ->
+                            menuViewModel.setDashCaller(enabled)
+                        }
+                    },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Bt,
                     title = "Call notice on the dash",
                     sub = if (uiState.dashCallCard) "Enabled · compact call banner over the map"
                     else "Disabled · native full-screen dash call popup",
