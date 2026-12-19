@@ -273,13 +273,20 @@ object GoogleRoutesRouter {
                         val maneuverToken = navInstr?.optString("maneuver") ?: ""
                         val instruction = navInstr?.optString("instructions") ?: ""
 
+                        val type = ManeuverType.fromGoogle(maneuverToken, instruction)
+                        val roundaboutExit = if (type.isRoundabout) {
+                            navInstr?.optInt("roundaboutTurnNumber")?.takeIf { it > 0 }
+                                ?: step.optInt("roundaboutTurnNumber").takeIf { it > 0 }
+                                ?: ManeuverType.parseRoundaboutExit(instruction).takeIf { it > 0 }
+                        } else null
+
                         maneuvers.add(
                             Maneuver(
-                                type = ManeuverType.fromGoogle(maneuverToken, instruction),
+                                type = type,
                                 instruction = instruction,
                                 location = p,
                                 cumulativeMeters = RouterSupport.nearestCumulative(p, geometry, cum),
-                                rawGoogleManeuver = maneuverToken.takeIf { it.isNotEmpty() },
+                                roundaboutExit = roundaboutExit,
                             )
                         )
                     }

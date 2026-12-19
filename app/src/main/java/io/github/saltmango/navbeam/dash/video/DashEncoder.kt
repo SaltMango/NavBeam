@@ -31,7 +31,7 @@ class DashEncoder(
         const val ENCODER_RELEASE_TIMEOUT_MS = 15_000L
 
         private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
-        private const val I_FRAME_INTERVAL_SEC = 2
+        private const val I_FRAME_INTERVAL_SEC = 1
         private const val TAG = "DashEncoder"
     }
 

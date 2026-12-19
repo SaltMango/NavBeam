@@ -1,6 +1,5 @@
 package io.github.saltmango.navbeam.nav.voice
 
-import io.github.saltmango.navbeam.dash.protocol.ManeuverDashMapper
 import io.github.saltmango.navbeam.nav.routing.Maneuver
 import io.github.saltmango.navbeam.nav.routing.ManeuverType
 import java.util.Locale
@@ -14,26 +13,32 @@ object VoicePhraseFormatter {
         "In ${roundDist(distanceM)}, ${turnPhrase(maneuver)}"
 
     fun turnPhrase(maneuver: Maneuver): String {
-        if (maneuver.type == ManeuverType.ARRIVE) {
+        if (maneuver.type.isArrive) {
             return "you have arrived"
         }
 
         val action = when (maneuver.type) {
-            ManeuverType.TURN_LEFT -> "turn left"
-            ManeuverType.TURN_RIGHT -> "turn right"
-            ManeuverType.SLIGHT_LEFT -> "keep left"
-            ManeuverType.SLIGHT_RIGHT -> "keep right"
-            ManeuverType.SHARP_LEFT -> "sharp left"
-            ManeuverType.SHARP_RIGHT -> "sharp right"
-            ManeuverType.UTURN -> "make a U-turn"
-            ManeuverType.ROUNDABOUT -> {
-                val exit = ManeuverDashMapper.roundaboutExit(maneuver)
+            ManeuverType.TURN_LEFT, ManeuverType.ON_RAMP_LEFT, ManeuverType.OFF_RAMP_LEFT -> "turn left"
+            ManeuverType.TURN_RIGHT, ManeuverType.ON_RAMP_RIGHT, ManeuverType.OFF_RAMP_RIGHT -> "turn right"
+            ManeuverType.SLIGHT_LEFT, ManeuverType.ON_RAMP_SLIGHT_LEFT, ManeuverType.OFF_RAMP_SLIGHT_LEFT -> "slight left"
+            ManeuverType.SLIGHT_RIGHT, ManeuverType.ON_RAMP_SLIGHT_RIGHT, ManeuverType.OFF_RAMP_SLIGHT_RIGHT -> "slight right"
+            ManeuverType.KEEP_LEFT, ManeuverType.TURN_KEEP_LEFT, ManeuverType.ON_RAMP_KEEP_LEFT, ManeuverType.OFF_RAMP_KEEP_LEFT, ManeuverType.FORK_LEFT -> "keep left"
+            ManeuverType.KEEP_RIGHT, ManeuverType.TURN_KEEP_RIGHT, ManeuverType.ON_RAMP_KEEP_RIGHT, ManeuverType.OFF_RAMP_KEEP_RIGHT, ManeuverType.FORK_RIGHT -> "keep right"
+            ManeuverType.SHARP_LEFT, ManeuverType.ON_RAMP_SHARP_LEFT, ManeuverType.OFF_RAMP_SHARP_LEFT -> "sharp left"
+            ManeuverType.SHARP_RIGHT, ManeuverType.ON_RAMP_SHARP_RIGHT, ManeuverType.OFF_RAMP_SHARP_RIGHT -> "sharp right"
+            ManeuverType.MERGE_LEFT -> "merge left"
+            ManeuverType.MERGE_RIGHT -> "merge right"
+            ManeuverType.MERGE_UNSPECIFIED -> "merge"
+            ManeuverType.UTURN, ManeuverType.UTURN_COUNTERCLOCKWISE -> "make a U-turn"
+            ManeuverType.ROUNDABOUT, ManeuverType.ROUNDABOUT_COUNTERCLOCKWISE -> {
+                val exit = maneuver.roundaboutExit ?: ManeuverType.parseRoundaboutExit(maneuver.instruction)
                 if (exit in 1..9) {
                     "take the ${ordinal(exit)} exit at the roundabout"
                 } else {
                     "enter the roundabout"
                 }
             }
+            ManeuverType.FERRY_BOAT, ManeuverType.FERRY_TRAIN -> "board the ferry"
             else -> "continue straight"
         }
 

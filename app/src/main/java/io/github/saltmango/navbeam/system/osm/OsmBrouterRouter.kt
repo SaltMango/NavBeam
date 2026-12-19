@@ -202,18 +202,23 @@ class OsmBrouterRouter internal constructor(
                 5 -> ManeuverType.TURN_RIGHT to "Turn right"
                 6 -> ManeuverType.SLIGHT_RIGHT to "Turn slight right"
                 7 -> ManeuverType.SHARP_RIGHT to "Turn sharp right"
-                8 -> ManeuverType.SLIGHT_LEFT to "Keep left"
-                9 -> ManeuverType.SLIGHT_RIGHT to "Keep right"
+                8 -> ManeuverType.KEEP_LEFT to "Keep left"
+                9 -> ManeuverType.KEEP_RIGHT to "Keep right"
                 10, 11, 15 -> ManeuverType.UTURN to "Make a U-turn"
                 12 -> ManeuverType.CONTINUE to "Stay on route"
-                13, 14 -> ManeuverType.ROUNDABOUT to if (cleanExit > 0) {
+                13 -> ManeuverType.ROUNDABOUT to if (cleanExit > 0) {
+                    "Take exit $cleanExit at the roundabout"
+                } else {
+                    "Enter the roundabout"
+                }
+                14 -> ManeuverType.ROUNDABOUT_COUNTERCLOCKWISE to if (cleanExit > 0) {
                     "Take exit $cleanExit at the roundabout"
                 } else {
                     "Enter the roundabout"
                 }
                 16 -> ManeuverType.CONTINUE to "Head toward destination"
-                17 -> ManeuverType.SLIGHT_LEFT to "Take exit on the left"
-                18 -> ManeuverType.SLIGHT_RIGHT to "Take exit on the right"
+                17 -> ManeuverType.OFF_RAMP_LEFT to "Take exit on the left"
+                18 -> ManeuverType.OFF_RAMP_RIGHT to "Take exit on the right"
                 100 -> ManeuverType.ARRIVE to "Arrive at destination"
                 else -> ManeuverType.CONTINUE to "Continue"
             }
@@ -251,12 +256,14 @@ class OsmBrouterRouter internal constructor(
                 if (hint.nodeIndex !in indexMap.indices) continue
                 val mappedIdx = indexMap[hint.nodeIndex]
                 val (type, instruction) = mapVoiceHintCommandToManeuver(hint.cmdIndex, hint.exitNumber)
+                val roundaboutExit = if (type.isRoundabout) abs(hint.exitNumber).takeIf { it > 0 } else null
                 maneuvers.add(
                     Maneuver(
                         type = type,
                         instruction = instruction,
                         location = deduplicated[mappedIdx],
                         cumulativeMeters = cum[mappedIdx],
+                        roundaboutExit = roundaboutExit,
                     )
                 )
             }

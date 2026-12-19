@@ -88,8 +88,20 @@ class OsmBrouterRouterTest {
             OsmBrouterRouter.mapVoiceHintCommandToManeuver(15, 0),
         )
         assertEquals(
-            ManeuverType.ROUNDABOUT to "Take exit 3 at the roundabout",
+            ManeuverType.ROUNDABOUT_COUNTERCLOCKWISE to "Take exit 3 at the roundabout",
             OsmBrouterRouter.mapVoiceHintCommandToManeuver(14, -3),
+        )
+        assertEquals(
+            ManeuverType.ROUNDABOUT to "Take exit 2 at the roundabout",
+            OsmBrouterRouter.mapVoiceHintCommandToManeuver(13, 2),
+        )
+        assertEquals(
+            ManeuverType.KEEP_LEFT to "Keep left",
+            OsmBrouterRouter.mapVoiceHintCommandToManeuver(8, 0),
+        )
+        assertEquals(
+            ManeuverType.OFF_RAMP_RIGHT to "Take exit on the right",
+            OsmBrouterRouter.mapVoiceHintCommandToManeuver(18, 0),
         )
         assertEquals(
             ManeuverType.ARRIVE to "Arrive at destination",

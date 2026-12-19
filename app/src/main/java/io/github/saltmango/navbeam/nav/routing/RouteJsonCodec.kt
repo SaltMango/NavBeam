@@ -39,7 +39,7 @@ object RouteJsonCodec {
                 mObj.put("lat", m.location.lat)
                 mObj.put("lng", m.location.lng)
                 mObj.put("cumulativeMeters", m.cumulativeMeters)
-                m.rawGoogleManeuver?.let { mObj.put("rawGoogleManeuver", it) }
+                m.roundaboutExit?.let { mObj.put("roundaboutExit", it) }
                 manArray.put(mObj)
             }
             root.put("maneuvers", manArray)
@@ -92,7 +92,9 @@ object RouteJsonCodec {
                     if (!isValidCoord(lat, lng)) return null
                     val cumulativeMeters = obj.optDouble("cumulativeMeters", 0.0)
                     if (!cumulativeMeters.isFinite() || cumulativeMeters < 0.0) return null
-                    val rawGoogle = if (obj.has("rawGoogleManeuver")) obj.getString("rawGoogleManeuver") else null
+                    val roundaboutExit = if (obj.has("roundaboutExit") && !obj.isNull("roundaboutExit")) {
+                        obj.optInt("roundaboutExit").takeIf { it > 0 }
+                    } else null
 
                     manList.add(
                         Maneuver(
@@ -100,7 +102,7 @@ object RouteJsonCodec {
                             instruction = instruction,
                             location = GeoPoint(lat, lng),
                             cumulativeMeters = cumulativeMeters,
-                            rawGoogleManeuver = rawGoogle,
+                            roundaboutExit = roundaboutExit,
                         )
                     )
                 }

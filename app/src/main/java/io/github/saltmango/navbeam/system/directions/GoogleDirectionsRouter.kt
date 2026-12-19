@@ -280,6 +280,10 @@ object GoogleDirectionsRouter {
                         val maneuverToken = step.optString("maneuver")
                         val instruction = stripHtml(step.optString("html_instructions"))
                         val type = ManeuverType.fromGoogle(maneuverToken, instruction)
+                        val roundaboutExit = if (type.isRoundabout) {
+                            step.optInt("roundaboutTurnNumber").takeIf { it > 0 }
+                                ?: ManeuverType.parseRoundaboutExit(instruction).takeIf { it > 0 }
+                        } else null
                         val stepIdx = stepStartIndices[(li.toLong() shl 32) or (si.toLong() and 0xFFFF_FFFFL)]
                         val cumMeters = if (stepIdx != null && stepIdx in cum.indices) {
                             cum[stepIdx]
@@ -292,7 +296,7 @@ object GoogleDirectionsRouter {
                                 instruction = instruction,
                                 location = p,
                                 cumulativeMeters = cumMeters,
-                                rawGoogleManeuver = maneuverToken.takeIf { it.isNotEmpty() },
+                                roundaboutExit = roundaboutExit,
                             )
                         )
                     }

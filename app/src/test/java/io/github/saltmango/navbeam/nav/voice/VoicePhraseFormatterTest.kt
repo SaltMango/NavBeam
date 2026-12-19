@@ -30,7 +30,7 @@ class VoicePhraseFormatterTest {
             instruction = "At the roundabout, take the 2nd exit onto Outer Ring Rd",
             location = pt,
             cumulativeMeters = 450.0,
-            rawGoogleManeuver = "roundabout-right",
+            roundaboutExit = 2,
         )
         assertEquals(
             "take the 2nd exit at the roundabout onto Outer Ring Rd",

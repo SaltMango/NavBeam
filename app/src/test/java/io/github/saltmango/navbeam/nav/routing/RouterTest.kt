@@ -127,7 +127,6 @@ class RouterTest {
 
         assertEquals(ManeuverType.TURN_RIGHT, route.maneuvers[1].type)
         assertEquals("Turn right toward 'Park'", route.maneuvers[1].instruction)
-        assertEquals("turn-right", route.maneuvers[1].rawGoogleManeuver)
         assertTrue(route.maneuvers[1].cumulativeMeters > 0.0)
     }
 
@@ -237,7 +236,6 @@ class RouterTest {
         assertEquals(110.0, route.staticSeconds, 0.01)
         assertEquals(1, route.maneuvers.size)
         assertEquals(ManeuverType.TURN_LEFT, route.maneuvers[0].type)
-        assertEquals("TURN_LEFT", route.maneuvers[0].rawGoogleManeuver)
     }
 
     @Test

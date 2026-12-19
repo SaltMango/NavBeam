@@ -607,9 +607,9 @@ class DashSession(
         val secM = state.maneuver.secondaryManeuver
         AppLog.d(TAG) {
             "Navigation Update: " +
-                "Primary: {type=${nextM?.type}, raw=${nextM?.rawGoogleManeuver}, instr=\"${nextM?.instruction}\"} -> dashCode=0x%02X (dist=${formatted.primaryDist}). "
+                "Primary: {type=${nextM?.type}, exit=${nextM?.roundaboutExit}, instr=\"${nextM?.instruction}\"} -> dashCode=0x%02X (dist=${formatted.primaryDist}). "
                     .format(formatted.maneuver) +
-                "Secondary: {type=${secM?.type}, raw=${secM?.rawGoogleManeuver}, instr=\"${secM?.instruction}\"} -> dashCode=0x%02X (dist=${formatted.secondaryDist}, unit=${formatted.secondaryUnit})"
+                "Secondary: {type=${secM?.type}, exit=${secM?.roundaboutExit}, instr=\"${secM?.instruction}\"} -> dashCode=0x%02X (dist=${formatted.secondaryDist}, unit=${formatted.secondaryUnit})"
                     .format(formatted.secondaryManeuver)
         }
         navSnapshot = formatted

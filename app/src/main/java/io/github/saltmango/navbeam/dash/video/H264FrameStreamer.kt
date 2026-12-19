@@ -29,8 +29,8 @@ class H264FrameStreamer(
 
     companion object {
         private const val TAG = "H264FrameStreamer"
-        private const val DEFAULT_INTER_PACKET_PACE_NANOS = 200_000L
-        private const val PACE_AFTER_PACKETS = 3
+        private const val DEFAULT_INTER_PACKET_PACE_NANOS = 1_500_000L
+        private const val PACE_AFTER_PACKETS = 1
     }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.encoder)

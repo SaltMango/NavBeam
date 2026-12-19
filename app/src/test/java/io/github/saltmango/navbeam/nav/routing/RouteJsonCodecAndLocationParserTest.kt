@@ -18,6 +18,7 @@ class RouteJsonCodecAndLocationParserTest {
             geometry = listOf(p1, p2),
             maneuvers = listOf(
                 Maneuver(ManeuverType.DEPART, "Head north", p1, 0.0),
+                Maneuver(ManeuverType.ROUNDABOUT_COUNTERCLOCKWISE, "Take exit 3 at the roundabout", p1, 250.0, roundaboutExit = 3),
                 Maneuver(ManeuverType.ARRIVE, "Arrive", p2, 600.0),
             ),
             totalMeters = 600.0,
@@ -30,7 +31,9 @@ class RouteJsonCodecAndLocationParserTest {
         val parsed = RouteJsonCodec.fromJson(json)
         assertNotNull(parsed)
         assertEquals(2, parsed!!.geometry.size)
-        assertEquals(2, parsed.maneuvers.size)
+        assertEquals(3, parsed.maneuvers.size)
+        assertEquals(ManeuverType.ROUNDABOUT_COUNTERCLOCKWISE, parsed.maneuvers[1].type)
+        assertEquals(3, parsed.maneuvers[1].roundaboutExit)
         assertEquals(600.0, parsed.totalMeters, 0.01)
     }
 
