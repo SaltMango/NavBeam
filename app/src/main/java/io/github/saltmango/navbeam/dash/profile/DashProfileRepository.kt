@@ -25,17 +25,20 @@ data class DashProfileSummary(
 )
 
 /**
- * Loads, validates, selects, atomically saves, and deletes user hardware profiles
+ * Loads, validates, selects, atomically saves, and deletes hardware profiles
  * in app-private storage, exposing the active selection via [StateFlow].
+ * On first run with no user profiles present, seeds the bundled default profile once
+ * so it behaves like a normal deletable profile.
  */
 object DashProfileRepository {
     private const val TAG = "DashProfileRepository"
     private const val PREFS_NAME = "navbeam_profiles"
     private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
+    private const val KEY_BUNDLED_SEEDED = "bundled_profile_seeded"
+    const val DEFAULT_PROFILE_ASSET = "profiles/standard_k1g.json"
     private val ID_REGEX = Regex("^[a-z0-9_-]{1,32}$")
 
-    private lateinit var appContext: Context
-    private lateinit var prefs: SharedPreferences
+    private var prefs: SharedPreferences? = null
     private lateinit var profilesDir: File
 
     private val profilesMap = mutableMapOf<String, DashProfile>()
@@ -48,17 +51,58 @@ object DashProfileRepository {
 
     @Synchronized
     fun init(context: Context) {
-        appContext = context.applicationContext
-        prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        profilesDir = File(appContext.filesDir, "dash_profiles").apply { mkdirs() }
+        val appContext = context.applicationContext
+        val sharedPrefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sharedPrefs
+        val dir = File(appContext.filesDir, "dash_profiles").apply { mkdirs() }
+        configure(
+            dir = dir,
+            bundledSeeded = sharedPrefs.getBoolean(KEY_BUNDLED_SEEDED, false),
+            bundledStream = { appContext.assets.open(DEFAULT_PROFILE_ASSET) },
+            savedId = sharedPrefs.getString(KEY_ACTIVE_PROFILE_ID, null),
+            onMarkSeeded = { sharedPrefs.edit().putBoolean(KEY_BUNDLED_SEEDED, true).apply() },
+        )
+    }
 
+    private fun loadBundledProfile(openStream: () -> InputStream): DashProfile? =
+        runCatching {
+            openStream().use { stream ->
+                DashProfileJsonCodec.fromStream(stream).getOrThrow()
+            }
+        }.onFailure { e ->
+            AppLog.e(TAG, "Failed to load bundled default profile $DEFAULT_PROFILE_ASSET", e)
+        }.getOrNull()
+
+    private fun configure(
+        dir: File,
+        bundledSeeded: Boolean,
+        bundledStream: (() -> InputStream)?,
+        savedId: String?,
+        onMarkSeeded: () -> Unit,
+    ) {
+        profilesDir = dir
         reloadProfiles()
 
-        val savedId = prefs.getString(KEY_ACTIVE_PROFILE_ID, null)
+        if (!bundledSeeded) {
+            val hasExistingProfiles = profilesMap.isNotEmpty() ||
+                dir.listFiles { f -> f.isFile && f.extension == "json" }?.isNotEmpty() == true
+            if (hasExistingProfiles) {
+                onMarkSeeded()
+            } else if (bundledStream != null) {
+                val seededProfile = loadBundledProfile(bundledStream)
+                if (seededProfile != null && saveAndActivate(seededProfile).isSuccess) {
+                    onMarkSeeded()
+                    return
+                }
+            }
+        }
+
         if (savedId != null && profilesMap.containsKey(savedId)) {
             selectProfile(savedId)
         } else if (profilesMap.isNotEmpty()) {
             selectProfile(profilesMap.keys.first())
+        } else {
+            _activeProfile.value = DashProfile()
         }
     }
 
@@ -76,6 +120,8 @@ object DashProfileRepository {
                         AppLog.e(TAG, "Failed to load profile ${file.name}", e)
                     }
                 }
+            }.onFailure { e ->
+                AppLog.e(TAG, "Failed to read profile ${file.name}", e)
             }
         }
 
@@ -105,9 +151,7 @@ object DashProfileRepository {
     fun selectProfile(id: String): Boolean {
         val target = profilesMap[id] ?: return false
         _activeProfile.value = target
-        if (::prefs.isInitialized) {
-            prefs.edit().putString(KEY_ACTIVE_PROFILE_ID, target.id).apply()
-        }
+        prefs?.edit()?.putString(KEY_ACTIVE_PROFILE_ID, target.id)?.apply()
         return true
     }
 
@@ -173,9 +217,7 @@ object DashProfileRepository {
                     selectProfile(next.id)
                 } else {
                     _activeProfile.value = DashProfile()
-                    if (::prefs.isInitialized) {
-                        prefs.edit().remove(KEY_ACTIVE_PROFILE_ID).apply()
-                    }
+                    prefs?.edit()?.remove(KEY_ACTIVE_PROFILE_ID)?.apply()
                 }
             }
             return true
@@ -184,6 +226,36 @@ object DashProfileRepository {
     }
 
     fun hasProfile(): Boolean = _activeProfile.value.id.isNotBlank()
+
+    @androidx.annotation.VisibleForTesting
+    internal fun configureForTest(
+        profilesDir: File,
+        bundledSeeded: Boolean = false,
+        bundledStream: (() -> InputStream)? = null,
+        savedId: String? = null,
+        onMarkSeeded: () -> Unit = {},
+    ) {
+        synchronized(this) {
+            prefs = null
+            configure(
+                dir = profilesDir,
+                bundledSeeded = bundledSeeded,
+                bundledStream = bundledStream,
+                savedId = savedId,
+                onMarkSeeded = onMarkSeeded,
+            )
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTest() {
+        synchronized(this) {
+            prefs = null
+            profilesMap.clear()
+            _activeProfile.value = DashProfile()
+            _availableProfiles.value = emptyList()
+        }
+    }
 
     @androidx.annotation.VisibleForTesting
     internal fun setActiveProfileForTest(profile: DashProfile) {
