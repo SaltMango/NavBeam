@@ -38,6 +38,13 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Answer / reject the live call from the dash joystick (TelecomManager). Runtime-granted. -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- Optional: Gemini / voice assistant mic forwarding when enabled on the Android Auto tab. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Detect Android Auto installation & version for the Android Auto tab -->
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+    </queries>
 
     <!-- Backups disabled to keep local ride/route data strictly on-device. -->
     <application

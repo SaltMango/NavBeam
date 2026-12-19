@@ -25,6 +25,9 @@ class DashHardwareInputBridge(
     private val joystickCallAnswerEnabled: () -> Boolean,
     private val joystickBindingsProvider: () -> JoystickBindings = { JoystickBindings.DEFAULT },
     private val onVolumeAdjust: (Int) -> Unit = {},
+    private val aaActiveProvider: () -> Boolean = { false },
+    private val onAaScroll: (Int) -> Unit = {},
+    private val onAaKey: (Int) -> Unit = {},
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val scope: CoroutineScope,
 ) {
@@ -68,6 +71,29 @@ class DashHardwareInputBridge(
                     val slot = JoystickBindings.slotForCode(code, inputs)
                     if (slot == null || JoystickBindings.isLocked(slot)) {
                         "code 0x${code.toString(16).uppercase()}"
+                    } else if (aaActiveProvider()) {
+                        when (slot.control) {
+                            JoystickBindings.Control.LEFT -> {
+                                onAaScroll(-1)
+                                "AA Previous"
+                            }
+                            JoystickBindings.Control.RIGHT -> {
+                                onAaScroll(1)
+                                "AA Next"
+                            }
+                            JoystickBindings.Control.UP -> {
+                                onAaKey(io.github.saltmango.navbeam.aa.ServiceDiscoveryResponse.KEY_HOME)
+                                "AA Home"
+                            }
+                            JoystickBindings.Control.DOWN -> {
+                                onAaKey(io.github.saltmango.navbeam.aa.ServiceDiscoveryResponse.KEY_BACK)
+                                "AA Back"
+                            }
+                            JoystickBindings.Control.CENTER -> {
+                                onAaKey(io.github.saltmango.navbeam.aa.ServiceDiscoveryResponse.KEY_ENTER)
+                                "AA Select"
+                            }
+                        }
                     } else {
                         when (joystickBindingsProvider()[slot]) {
                             JoystickBindings.Action.NOTHING -> "Nothing"

@@ -29,6 +29,22 @@ object SettingsStore {
     private const val KEY_DASH_PHONE_STATUS = "dash_phone_status"
     private const val KEY_SHOW_FUEL_RANGE_ON_DASH = "show_fuel_range_on_dash"
     private const val KEY_SHOW_GPS_SPEED_ON_DASH = "show_gps_speed_on_dash"
+    private const val KEY_AA_DENSITY = "aa_density"
+    private const val KEY_AA_MOTORCYCLE = "aa_motorcycle"
+    private const val KEY_AA_NAV_CHANNEL = "aa_nav_channel"
+    private const val KEY_AA_MEDIA_CHANNEL = "aa_media_channel"
+    private const val KEY_AA_PHONE_CHANNEL = "aa_phone_channel"
+    private const val KEY_AA_HOST = "aa_host"
+    private const val KEY_AA_PORT = "aa_port"
+    private const val KEY_AA_DASH_MASK = "aa_dash_mask"
+    private const val KEY_AA_TOUCH_ENABLED = "aa_touch_enabled"
+    private const val KEY_AA_MARGINS_MODE = "aa_margins_mode"
+    private const val KEY_AA_ICON_BAR_POSITION = "aa_icon_bar_position"
+    private const val KEY_AA_AUDIO_FORWARDING = "aa_audio_forwarding"
+    private const val KEY_AA_GEMINI_MIC = "aa_gemini_mic"
+    private const val KEY_AA_FIT_SCALE = "aa_fit_scale"
+    private const val KEY_AA_FIT_OFFSET_X = "aa_fit_offset_x"
+    private const val KEY_AA_FIT_OFFSET_Y = "aa_fit_offset_y"
     private const val KEY_DASH_CALLER = "dash_caller"
     private const val KEY_DASH_CALL_CARD = "dash_call_card"
     private const val KEY_DASH_JOYSTICK = "dash_joystick"
@@ -231,6 +247,132 @@ object SettingsStore {
 
     fun setShowGpsSpeedOnDash(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_SHOW_GPS_SPEED_ON_DASH, value).apply()
+    }
+
+    // ── Android Auto preferences ──────────────────────────────────────────
+
+    fun getAaDensity(context: Context): Int =
+        prefs(context).getInt(KEY_AA_DENSITY, 160).coerceIn(100, 320)
+
+    fun setAaDensity(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_AA_DENSITY, value.coerceIn(100, 320)).apply()
+    }
+
+    /** Where Android Auto places the app-icon dock (BOTTOM, LEFT, or RIGHT). */
+    fun getAaIconBarPosition(context: Context): io.github.saltmango.navbeam.aa.AaIconBarPosition {
+        val raw = prefs(context).getString(KEY_AA_ICON_BAR_POSITION, null)
+        return io.github.saltmango.navbeam.aa.AaIconBarPosition.entries.firstOrNull { it.name == raw }
+            ?: io.github.saltmango.navbeam.aa.AaIconBarPosition.BOTTOM
+    }
+
+    fun setAaIconBarPosition(context: Context, value: io.github.saltmango.navbeam.aa.AaIconBarPosition) {
+        prefs(context).edit().putString(KEY_AA_ICON_BAR_POSITION, value.name).apply()
+    }
+
+    fun getAaMotorcycle(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_MOTORCYCLE, true)
+
+    fun setAaMotorcycle(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_MOTORCYCLE, value).apply()
+    }
+
+    fun getAaNavChannel(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_NAV_CHANNEL, true)
+
+    fun setAaNavChannel(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_NAV_CHANNEL, value).apply()
+    }
+
+    fun getAaMediaChannel(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_MEDIA_CHANNEL, true)
+
+    fun setAaMediaChannel(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_MEDIA_CHANNEL, value).apply()
+    }
+
+    fun getAaPhoneChannel(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_PHONE_CHANNEL, true)
+
+    fun setAaPhoneChannel(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_PHONE_CHANNEL, value).apply()
+    }
+
+    fun getAaHost(context: Context): String =
+        prefs(context).getString(KEY_AA_HOST, "127.0.0.1")?.ifBlank { "127.0.0.1" } ?: "127.0.0.1"
+
+    fun setAaHost(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_AA_HOST, value.trim().ifBlank { "127.0.0.1" }).apply()
+    }
+
+    fun getAaPort(context: Context): Int =
+        prefs(context).getInt(KEY_AA_PORT, 5277).coerceIn(1, 65535)
+
+    fun setAaPort(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_AA_PORT, value.coerceIn(1, 65535)).apply()
+    }
+
+    /** Darken areas outside the round K1G dash bezel in the Android Auto screen preview. */
+    fun getAaDashMask(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_DASH_MASK, true)
+
+    fun setAaDashMask(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_DASH_MASK, value).apply()
+    }
+
+    /** Allow tapping the Android Auto screen preview on the phone (false = view only). */
+    fun getAaTouchEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_TOUCH_ENABLED, false)
+
+    fun setAaTouchEnabled(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_TOUCH_ENABLED, value).apply()
+    }
+
+    /** Aspect-ratio framing mode for Android Auto margins ("NONE", "CIRCLE", "WIDE", "SQUARE"). */
+    fun getAaMarginsMode(context: Context): String =
+        prefs(context).getString(KEY_AA_MARGINS_MODE, "NONE") ?: "NONE"
+
+    fun setAaMarginsMode(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_AA_MARGINS_MODE, value).apply()
+    }
+
+    /** Forward Android Auto media/guidance audio sinks. */
+    fun getAaAudioForwarding(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_AUDIO_FORWARDING, false)
+
+    fun setAaAudioForwarding(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_AUDIO_FORWARDING, value).apply()
+    }
+
+    /** Enable Gemini / voice assistant microphone forwarding (requires RECORD_AUDIO). */
+    fun getAaGeminiMic(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_GEMINI_MIC, false)
+
+    fun setAaGeminiMic(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_GEMINI_MIC, value).apply()
+    }
+
+    /** Preview/fit zoom percentage (80..140, default 100). */
+    fun getAaFitScale(context: Context): Int =
+        prefs(context).getInt(KEY_AA_FIT_SCALE, 100).coerceIn(80, 140)
+
+    fun setAaFitScale(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_AA_FIT_SCALE, value.coerceIn(80, 140)).apply()
+    }
+
+    /** Horizontal preview/fit offset in px (-60..60, default 0). */
+    fun getAaFitOffsetX(context: Context): Int =
+        prefs(context).getInt(KEY_AA_FIT_OFFSET_X, 0).coerceIn(-60, 60)
+
+    fun setAaFitOffsetX(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_AA_FIT_OFFSET_X, value.coerceIn(-60, 60)).apply()
+    }
+
+    /** Vertical preview/fit offset in px (-60..60, default 0). */
+    fun getAaFitOffsetY(context: Context): Int =
+        prefs(context).getInt(KEY_AA_FIT_OFFSET_Y, 0).coerceIn(-60, 60)
+
+    fun setAaFitOffsetY(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_AA_FIT_OFFSET_Y, value.coerceIn(-60, 60)).apply()
     }
 
     /** Send caller ID state and name to the dash when a call is active. */

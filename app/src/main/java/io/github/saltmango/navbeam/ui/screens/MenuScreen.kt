@@ -55,7 +55,34 @@ fun MenuScreen(
     var showCustomConfigDialog by remember { mutableStateOf(false) }
     var showBikeNameDialog by remember { mutableStateOf(false) }
     var showMapProviderSheet by remember { mutableStateOf(false) }
+    var showJoystickSheet by remember { mutableStateOf(false) }
     var showAttributionDialog by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    fun answerGranted() = ContextCompat.checkSelfPermission(
+        ctx,
+        Manifest.permission.ANSWER_PHONE_CALLS,
+    ) == PackageManager.PERMISSION_GRANTED
+    var callAnswerGranted by remember { mutableStateOf(answerGranted()) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                menuViewModel.refreshState()
+                callAnswerGranted = answerGranted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    val callPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        callAnswerGranted = it
+    }
+    val toggleCallAnswer: (Boolean) -> Unit = { enabled ->
+        menuViewModel.setJoystickCallAnswer(enabled)
+        if (enabled && !callAnswerGranted) {
+            callPermLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
+        }
+    }
 
     LaunchedEffect(Unit) {
         menuViewModel.refreshState()
@@ -321,32 +348,18 @@ fun MenuScreen(
                 )
             }
 
-            val lifecycleOwner = LocalLifecycleOwner.current
-            fun answerGranted() = ContextCompat.checkSelfPermission(
-                ctx,
-                Manifest.permission.ANSWER_PHONE_CALLS,
-            ) == PackageManager.PERMISSION_GRANTED
-            var callAnswerGranted by remember { mutableStateOf(answerGranted()) }
-            DisposableEffect(lifecycleOwner) {
-                val obs = LifecycleEventObserver { _, e ->
-                    if (e == Lifecycle.Event.ON_RESUME) {
-                        menuViewModel.refreshState()
-                        callAnswerGranted = answerGranted()
-                    }
-                }
-                lifecycleOwner.lifecycle.addObserver(obs)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-            }
-            val callPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-                callAnswerGranted = it
+            val customJoystickCount = remember(uiState.dashJoystick) {
+                countCustomJoystickBindings(uiState.dashJoystick)
             }
 
             NavBeamSection("Alerts & Media") {
                 NavBeamRow(
                     icon = NavBeamIcons.Dash,
                     title = "Dash joystick",
-                    sub = "What each handlebar tap does",
-                    onClick = { onNavigate("joystick") },
+                    sub = if (customJoystickCount == 0) "Default layout · tap to customize"
+                    else "$customJoystickCount custom ${if (customJoystickCount == 1) "binding" else "bindings"} · tap to customize",
+                    trailingIcon = true,
+                    onClick = { showJoystickSheet = true },
                 )
                 NavBeamDivider(Modifier.padding(horizontal = 6.dp))
                 NavBeamRow(
@@ -365,17 +378,12 @@ fun MenuScreen(
                     icon = NavBeamIcons.Bt,
                     title = "Answer calls from joystick",
                     sub = when {
-                        uiState.joystickCallAnswer && callAnswerGranted -> "Enabled · UP answers, DOWN rejects"
+                        uiState.joystickCallAnswer && callAnswerGranted -> "Enabled · Up answers, Down rejects"
                         uiState.joystickCallAnswer -> "Enabled via dialer notification · grant phone permission for fallback"
                         else -> "Disabled · enable to answer incoming calls from the dash"
                     },
                     trailingContent = {
-                        NavBeamToggle(uiState.joystickCallAnswer) { enabled ->
-                            menuViewModel.setJoystickCallAnswer(enabled)
-                            if (enabled && !callAnswerGranted) {
-                                callPermLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
-                            }
-                        }
+                        NavBeamToggle(uiState.joystickCallAnswer, onChange = toggleCallAnswer)
                     },
                 )
                 NavBeamDivider(Modifier.padding(horizontal = 6.dp))
@@ -394,7 +402,7 @@ fun MenuScreen(
                 NavBeamRow(
                     icon = NavBeamIcons.Gauge,
                     title = "Fuel range on dash map",
-                    sub = if (uiState.showFuelRangeOnDash) "Enabled · shows DTE range from dash (0C:07) on the map"
+                    sub = if (uiState.showFuelRangeOnDash) "Enabled · shows DTE range from the dash on the map"
                     else "Disabled · hide fuel range badge on the dash map",
                     trailingContent = {
                         NavBeamToggle(uiState.showFuelRangeOnDash) { enabled ->
@@ -648,6 +656,18 @@ fun MenuScreen(
                 menuViewModel.clearApiKeyVerifyError()
                 showMapProviderSheet = false
             },
+        )
+    }
+
+    if (showJoystickSheet) {
+        DashJoystickBottomSheet(
+            bindings = uiState.dashJoystick,
+            callAnswerEnabled = uiState.joystickCallAnswer,
+            callAnswerGranted = callAnswerGranted,
+            onSetBinding = menuViewModel::setDashJoystickBinding,
+            onReset = menuViewModel::resetDashJoystickBindings,
+            onToggleCallAnswer = toggleCallAnswer,
+            onDismiss = { showJoystickSheet = false },
         )
     }
 

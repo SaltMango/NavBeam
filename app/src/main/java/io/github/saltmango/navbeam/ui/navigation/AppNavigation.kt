@@ -70,9 +70,10 @@ sealed class Screen(val route: String) {
     object ProfileSetup : Screen("profile_setup")
     object Home : Screen("home")
     object Route : Screen("route")
+    object AndroidAuto : Screen("android_auto")
+    object AndroidAutoPreview : Screen("android_auto_preview")
     object Dash : Screen("dash")
     object Menu : Screen("menu")
-    object Joystick : Screen("joystick")
     object Rides : Screen("rides")
     object OfflineMaps : Screen("offline_maps?zone={zone}") {
         fun createRoute(zoneId: String? = null): String =
@@ -85,6 +86,7 @@ private data class NavTab(val screen: Screen, val icon: ImageVector, val label: 
 private val bottomTabs = listOf(
     NavTab(Screen.Home, NavBeamIcons.Home, "Home"),
     NavTab(Screen.Route, Icons.Outlined.Directions, "Route"),
+    NavTab(Screen.AndroidAuto, NavBeamIcons.Dash, "Auto"),
     NavTab(Screen.Menu, NavBeamIcons.Gear, "Menu"),
 )
 
@@ -93,6 +95,7 @@ fun AppNavigation(
     appViewModel: AppViewModel = viewModel(factory = NavBeamViewModelFactory),
     dashViewModel: DashViewModel = viewModel(factory = NavBeamViewModelFactory),
     routeViewModel: RouteViewModel = viewModel(factory = NavBeamViewModelFactory),
+    androidAutoViewModel: io.github.saltmango.navbeam.viewmodel.AndroidAutoViewModel = viewModel(factory = NavBeamViewModelFactory),
     ridesViewModel: RidesViewModel = viewModel(factory = NavBeamViewModelFactory),
     profileSetupViewModel: ProfileSetupViewModel = viewModel(factory = NavBeamViewModelFactory),
     menuViewModel: MenuViewModel = viewModel(factory = NavBeamViewModelFactory),
@@ -395,7 +398,6 @@ fun AppNavigation(
                             onNavigate = { dest ->
                                 when (dest) {
                                     "rides" -> navController.navigate(Screen.Rides.route)
-                                    "joystick" -> navController.navigate(Screen.Joystick.route)
                                     "dash" -> navigateTab(Screen.Dash.route)
                                     "profile_setup" -> navController.navigate(Screen.ProfileSetup.route)
                                     "offline_maps" -> navController.navigate(Screen.OfflineMaps.createRoute())
@@ -404,9 +406,16 @@ fun AppNavigation(
                         )
                     }
 
-                    composable(Screen.Joystick.route) {
-                        JoystickScreen(
-                            menuViewModel = menuViewModel,
+                    composable(Screen.AndroidAuto.route) {
+                        AndroidAutoScreen(
+                            viewModel = androidAutoViewModel,
+                            onOpenPreview = { navController.navigate(Screen.AndroidAutoPreview.route) },
+                        )
+                    }
+
+                    composable(Screen.AndroidAutoPreview.route) {
+                        AndroidAutoPreviewScreen(
+                            viewModel = androidAutoViewModel,
                             onBack = { navController.popBackStack() },
                         )
                     }

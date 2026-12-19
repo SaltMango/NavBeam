@@ -129,6 +129,8 @@ dependencies {
     implementation(libs.brouter.core)
     implementation(libs.brouter.mapaccess)
     implementation(libs.maplibre)
+    implementation(libs.protobuf.java)
+    implementation(libs.conscrypt.android)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.kotlinx.coroutines.test)

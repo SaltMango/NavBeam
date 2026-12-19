@@ -9,3 +9,10 @@
 -keep class btools.expressions.** { *; }
 -keep class btools.mapaccess.** { *; }
 -dontwarn btools.**
+
+# Android Auto (Conscrypt TLS + protobuf generated messages)
+-keep class org.conscrypt.** { *; }
+-dontwarn org.conscrypt.**
+-keep class io.github.saltmango.navbeam.aa.proto.** { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageV3 { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessage { *; }

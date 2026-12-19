@@ -206,6 +206,80 @@ class AppContainer(context: Context) {
 
     val cameraController: CameraController by lazy { DefaultCameraController(timeSource) }
     val frameStreamer: H264FrameStreamer by lazy { H264FrameStreamer(appDispatchers, timeSource) }
+
+    val aaController: io.github.saltmango.navbeam.aa.AaController by lazy {
+        val logger = object : io.github.saltmango.navbeam.aa.AaLogger {
+            override fun d(tag: String, message: String) { AppLog.d(tag) { message } }
+            override fun i(tag: String, message: String) { AppLog.i(tag) { message } }
+            override fun w(tag: String, message: String, error: Throwable?) { AppLog.w(tag, message) }
+            override fun e(tag: String, message: String, error: Throwable?) { AppLog.e(tag, message, error) }
+        }
+        val settings = object : io.github.saltmango.navbeam.aa.AaSettingsPort {
+            override fun loadConfig() = io.github.saltmango.navbeam.aa.AaSessionConfig(
+                host = SettingsStore.getAaHost(appContext),
+                port = SettingsStore.getAaPort(appContext),
+                density = SettingsStore.getAaDensity(appContext),
+                motorcycle = SettingsStore.getAaMotorcycle(appContext),
+                navChannel = SettingsStore.getAaNavChannel(appContext),
+                mediaChannel = SettingsStore.getAaMediaChannel(appContext),
+                phoneChannel = SettingsStore.getAaPhoneChannel(appContext),
+                dashMask = SettingsStore.getAaDashMask(appContext),
+                touchEnabled = SettingsStore.getAaTouchEnabled(appContext),
+                marginsMode = SettingsStore.getAaMarginsMode(appContext),
+                iconBarPosition = SettingsStore.getAaIconBarPosition(appContext),
+                audioForwarding = SettingsStore.getAaAudioForwarding(appContext),
+                geminiMic = SettingsStore.getAaGeminiMic(appContext),
+                fitScalePercent = SettingsStore.getAaFitScale(appContext),
+                fitOffsetX = SettingsStore.getAaFitOffsetX(appContext),
+                fitOffsetY = SettingsStore.getAaFitOffsetY(appContext),
+            )
+        }
+        val navSink = object : io.github.saltmango.navbeam.aa.AaNavSink {
+            override fun onNavigationUpdate(update: io.github.saltmango.navbeam.aa.AaNavUpdate) {
+                dashSession.updateNavInfo(
+                    maneuver = update.maneuverCode,
+                    primaryDist = update.distanceMeters,
+                    primaryUnit = update.distanceUnit,
+                    totalDist = 0,
+                    totalUnit = update.distanceUnit,
+                    etaHHMM = null,
+                )
+            }
+            override fun onNavigationStopped() {
+                dashSession.resetNavForNewRoute()
+            }
+        }
+        val mediaSink = object : io.github.saltmango.navbeam.aa.AaMediaSink {
+            override fun onNowPlaying(update: io.github.saltmango.navbeam.aa.AaMediaUpdate) {
+                dashSession.updateNowPlaying(update.title, update.album, update.artist)
+            }
+        }
+        val callSink = object : io.github.saltmango.navbeam.aa.AaCallSink {
+            override fun onCallUpdate(update: io.github.saltmango.navbeam.aa.AaCallUpdate) {
+                dashSession.updateCall(update.callerName, update.incoming)
+            }
+        }
+        val videoSink = object : io.github.saltmango.navbeam.aa.AaVideoOutputSink {
+            override fun onVideoStarted(width: Int, height: Int) {
+                AppLog.i("AndroidAuto") { "AA video active (${width}x${height})" }
+            }
+            override fun onVideoStopped() {
+                AppLog.i("AndroidAuto") { "AA video stopped" }
+            }
+        }
+        io.github.saltmango.navbeam.aa.AaController(
+            context = appContext,
+            scope = applicationScope,
+            ports = io.github.saltmango.navbeam.aa.AaHostPorts(
+                logger = logger,
+                settings = settings,
+                navSink = navSink,
+                mediaSink = mediaSink,
+                callSink = callSink,
+                videoSink = videoSink,
+            ),
+        )
+    }
     val navigationEngine: NavigationEngine by lazy { DefaultNavigationEngine(timeSource) }
 
     val dashSettingsPort: DashSettingsPort by lazy {
@@ -502,6 +576,9 @@ class AppContainer(context: Context) {
                 val dir = if (step >= 0) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER
                 runCatching { audio?.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir, 0) }
             },
+            aaActiveProvider = { aaController.isProjecting() },
+            onAaScroll = { delta -> aaController.sendScroll(delta) },
+            onAaKey = { key -> aaController.sendKey(key) },
             dispatchers = appDispatchers,
             scope = applicationScope,
         )

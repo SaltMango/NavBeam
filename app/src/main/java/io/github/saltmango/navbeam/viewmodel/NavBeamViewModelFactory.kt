@@ -88,6 +88,14 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
     initializer {
         val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
         val container = app.container
+        AndroidAutoViewModel(
+            appContext = app.applicationContext,
+            controller = container.aaController,
+        )
+    }
+    initializer {
+        val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
+        val container = app.container
         RidesViewModel(
             repo = container.rideRepository,
             dispatchers = container.appDispatchers,
