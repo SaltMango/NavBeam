@@ -20,7 +20,7 @@ object Channel {
     const val ID_PHONE = 12
     const val ID_WIFI = 13
 
-    /** The assistant's voice sink (an experiment): a number of REau's own, no other service uses it. */
+    /** The assistant's voice sink (an experiment): a custom channel id, no other service uses it. */
     const val ID_SPE = 14
 
     fun name(channel: Int): String = when (channel) {

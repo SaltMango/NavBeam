@@ -12,7 +12,7 @@ import android.util.Log
  * forwarded to [sink] — which the app points at its diagnostics log — prefixed with the `[AA]` stage tag.
  */
 object AaLog {
-    const val TAG = "REauAA"
+    const val TAG = "NavBeamAA"
 
     /** Flip to true for very chatty per-message logging during bring-up debugging. */
     @Volatile var LOG_VERBOSE = false

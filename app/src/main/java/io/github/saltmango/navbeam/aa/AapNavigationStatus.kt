@@ -4,7 +4,7 @@
 // Navigation-status (instrument cluster) channel support, following the message flow of
 // headunit-revived (AGPLv3): aap/AapNavigation.kt, trimmed to a data feed — no notifications.
 //
-// Copied into REau from MOTO-HUB: apps/android/app/src/main/java/io/motohub/android/aa/AapNavigationStatus.kt, commit
+// Copied from MOTO-HUB: apps/android/app/src/main/java/io/motohub/android/aa/AapNavigationStatus.kt, commit
 // 725a541. Changes: package; the snapshots go to the [onGuidance] function given to the class instead of MOTO-HUB's
 // process-wide AaNavigationGuidance object (its Snapshot is NavGuidance.kt here); detekt suppressions (the file keeps
 // its origin's name, the dispatcher its origin's length). The parsing of the messages and the legacy-turn table are
@@ -163,7 +163,7 @@ internal class AapControlNavigation(private val onGuidance: (NavGuidance) -> Uni
 
     /**
      * The legacy roundabout with an exit: its side is the driving side, so a stated one gives the direction (left: clockwise, right: counterclockwise).
-     * With no side said (absent or UNSPECIFIED) the direction is not said either: the plain "enter" type, which REau draws by the driving side it knows.
+     * With no side said (absent or UNSPECIFIED) the direction is not said either: the plain "enter" type, which NavBeam draws by the driving side it knows.
      */
     private fun legacyRoundabout(detail: NavigationStatus.NextTurnDetail): Int {
         return when {

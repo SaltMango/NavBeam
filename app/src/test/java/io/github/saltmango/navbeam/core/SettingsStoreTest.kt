@@ -1,5 +1,10 @@
 package io.github.saltmango.navbeam.core
 
+import io.github.saltmango.navbeam.aa.AaFitDefaults
+import io.github.saltmango.navbeam.aa.AaFitMode
+import io.github.saltmango.navbeam.aa.AaFitParams
+import io.github.saltmango.navbeam.aa.AaInfoRingConfig
+import io.github.saltmango.navbeam.aa.AaRingData
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.system.google_shared.MapsKeyManager
@@ -133,5 +138,47 @@ class SettingsStoreTest {
         assertEquals(RouteTravelMode.TWO_WHEELER, RouteTravelMode.fromPref("unknown"))
         assertEquals(RouteTravelMode.CAR, RouteTravelMode.fromLabel("Car"))
         assertEquals(RouteTravelMode.TWO_WHEELER, RouteTravelMode.fromLabel("Two-Wheeler"))
+    }
+
+    @Test
+    fun settingsStore_persistsIndependentAaNavAndAppsFitsAndInfoRing() {
+        val store = FakeKeyStore()
+
+        val initial = SettingsStore.loadAaSessionConfig(store)
+        assertEquals(AaFitDefaults.DEFAULT_DENSITY, initial.density)
+        assertEquals(AaFitDefaults.DEFAULT_NAV_FIT, initial.navFit)
+        assertEquals(AaFitDefaults.DEFAULT_APPS_FIT, initial.appsFit)
+        assertEquals(AaInfoRingConfig(), initial.infoRing)
+
+        // Unsupported densities fall back to 180
+        SettingsStore.setAaDensity(store, 120)
+        assertEquals(180, SettingsStore.getAaDensity(store))
+        SettingsStore.setAaDensity(store, 220)
+        assertEquals(220, SettingsStore.getAaDensity(store))
+
+        // Nav and Apps fits stay independent, including nullable cropX/Y and clamping
+        val customNav = AaFitParams(AaFitMode.CROP, cropPercent = 85, cropX = null, cropY = 40, moveX = 12, moveY = -20)
+        val customApps = AaFitParams(AaFitMode.WHOLE_VISIBLE, cropPercent = 55, cropX = -10, cropY = 15, moveX = 999, moveY = -999)
+        SettingsStore.setAaNavFit(store, customNav)
+        SettingsStore.setAaAppsFit(store, customApps)
+
+        val reloaded = SettingsStore.loadAaSessionConfig(store)
+        assertEquals(customNav, reloaded.navFit)
+        assertNull(reloaded.navFit.cropX)
+        assertEquals(AaFitDefaults.MOVE_RANGE.last, reloaded.appsFit.moveX)
+        assertEquals(AaFitDefaults.MOVE_RANGE.first, reloaded.appsFit.moveY)
+        assertEquals(-10, reloaded.appsFit.cropX)
+
+        // Info ring config persists and clamps interval / mask
+        val ring = AaInfoRingConfig(
+            enabled = true,
+            showInTitle = false,
+            inManeuverPlace = true,
+            dataMask = AaRingData.RAIN.bit or AaRingData.GPS.bit,
+            carousel = false,
+            seconds = 14,
+        )
+        SettingsStore.setAaInfoRingConfig(store, ring)
+        assertEquals(ring, SettingsStore.getAaInfoRingConfig(store))
     }
 }

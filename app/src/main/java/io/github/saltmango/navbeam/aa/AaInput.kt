@@ -20,7 +20,7 @@ class AaInput(
     /**
      * The clock of the touches, in microseconds of wall-clock time (what the open-source head units send): the keys and the
      * wheel keep [clockUs] (time since boot), which they have always worked with. A navigation app inside Android Auto
-     * may ignore a touch stamped with the time since boot; nothing in REau compares these stamps with any other time.
+     * may ignore a touch stamped with the time since boot; nothing in NavBeam compares these stamps with any other time.
      */
     private val touchClockUs: () -> Long = { System.currentTimeMillis() * 1000 },
 ) {

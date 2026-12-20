@@ -1,25 +1,26 @@
 package io.github.saltmango.navbeam.aa
 
 /**
- * Clean NavBeam message dispatcher replacing REau's `AapMessageHandlerType` (video + control + nav,
- * without audio/mic globals).
+ * Dispatches incoming AAP channel messages to video decoding, audio forwarding (with ACK),
+ * media/call cards, navigation guidance, and the control/microphone gateway.
  */
 internal class AaMessageDispatcher(
     private val transport: AapTransport,
     config: AaConfig,
     private val video: AapVideo,
-    private val onNavigation: ((NavGuidance) -> Unit)?,
+    onNavigation: ((NavGuidance) -> Unit)?,
     private val onVideoFrame: () -> Unit,
+    microphone: AaMicrophone? = null,
+    private val cards: AapCards? = null,
+    private val audio: ((AaAudioFeed.Pcm) -> Unit)? = null,
 ) : AapMessageHandler {
 
-    private val control: AapControl = AapControlGateway(transport, config, onNavigation, microphone = null)
+    private val control: AapControl = AapControlGateway(transport, config, onNavigation, microphone)
 
+    @Throws(AapMessageHandler.HandleException::class)
     override fun handle(message: AapMessage) {
-        if (message.channel == Channel.ID_VID && video.process(message)) {
-            onVideoFrame()
-            if (isMediaData(message.type)) transport.sendMediaAck(message.channel)
-            return
-        }
+        if (tookMediaData(message)) return
+        if (cards?.take(message) == true) return
         val msgType = message.type
         if (msgType in 0..31 || msgType in 32768..32799 || msgType in 65504..65535) {
             try {
@@ -27,6 +28,28 @@ internal class AaMessageDispatcher(
             } catch (e: Exception) {
                 throw AapMessageHandler.HandleException(e)
             }
+        }
+    }
+
+    private fun tookMediaData(message: AapMessage): Boolean {
+        val data = isMediaData(message.type)
+        return when {
+            message.channel == Channel.ID_VID && video.process(message) -> {
+                onVideoFrame()
+                if (data) transport.sendMediaAck(message.channel)
+                true
+            }
+            message.isAudio && data -> {
+                try {
+                    if (audio != null && message.type == 0) {
+                        AaAudioFeed.pcm(message)?.let(audio)
+                    }
+                } finally {
+                    transport.sendMediaAck(message.channel)
+                }
+                true
+            }
+            else -> false
         }
     }
 

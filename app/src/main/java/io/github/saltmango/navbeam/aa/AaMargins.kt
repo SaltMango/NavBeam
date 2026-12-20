@@ -8,7 +8,7 @@ data class RectPx(val x: Int, val y: Int, val w: Int, val h: Int) {
     val bottom: Int get() = y + h
 }
 
-/** Where Android Auto's [sourceW]×[sourceH] picture sits inside a [canvasW]×[canvasH] preview surface (REau CompositorMath.previewViewport). */
+/** Where Android Auto's [sourceW]×[sourceH] picture sits inside a [canvasW]×[canvasH] preview surface. */
 fun previewViewport(sourceW: Int, sourceH: Int, canvasW: Int, canvasH: Int): RectPx {
     if (minOf(sourceW, sourceH, canvasW, canvasH) <= 0) return RectPx(0, 0, 0, 0)
     val scale = minOf(canvasW.toDouble() / sourceW, canvasH.toDouble() / sourceH)

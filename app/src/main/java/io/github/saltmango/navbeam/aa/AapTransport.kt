@@ -5,7 +5,7 @@
 // microphone hook is cut. From open-headunit (AGPL-3.0, commit 489df5de, aap/AapTransport.kt): the last version
 // request waits out the whole handshake budget. From the same project (commit 68c2bbb5): over a socket there is
 // one version request, not up to three (the loop is kept, [versionRequests] is AaConfig.VERSION_REQUESTS; open-headunit
-// keeps three only for USB, which REau does not have). Video focus changes and sensor requests are counted in
+// keeps three only for USB, which NavBeam does not have). Video focus changes and sensor requests are counted in
 // [stats]. The focus cycle that asks for a keyframe goes through [KeyframeCycleGate] and gives focus back on the send thread.
 // Adapted from headunit-revived (AGPLv3): aap/AapTransport.kt
 // Trimmed for video-only headless projection: no audio decoder / audio manager / mic recorder /
@@ -38,7 +38,7 @@ class AapTransport(
     private var pollThread: HandlerThread? = null
     private val sessionIds = SparseIntArray(4)
 
-    // Released when Android Auto answers REau's bye.
+    // Released when Android Auto answers NavBeam's bye.
     private val byeAnswer = CountDownLatch(1)
     private val quitLock = Any()
     // Written by the read thread (Android Auto starts a sensor) and read by whoever reports the night mode.
@@ -85,7 +85,7 @@ class AapTransport(
     private val focusHold = VideoFocusHold()
 
     /**
-     * Android Auto's video focus is held away on purpose: the dash shows its analog screen and REau makes no video for it ([// AnalogHold]; false in a
+     * Android Auto's video focus is held away on purpose: the dash shows its analog screen and NavBeam makes no video for it (false in a
      * release, always). While it is set no gain is sent (not for Android Auto's own request, not at the video channel's setup, not by a keyframe cycle), and a keyframe cycle is not made.
      */
     internal val videoFocusHeld: Boolean get() = focusHold.held
@@ -204,8 +204,8 @@ class AapTransport(
 
     /**
      * Ends the session with a bye and waits up to [BYE_WAIT_MS] for Android Auto's answer before quitting (Android
-     * Auto's head unit server crashed, a NullPointerException on its ServerSocket, about a second after REau ended a
-     * session, when REau closed a blind 150 ms after its bye). Whether and when the answer came
+     * Auto's head unit server crashed, a NullPointerException on its ServerSocket, about a second after NavBeam ended a
+     * session, when NavBeam closed blindly 150 ms after its bye). Whether and when the answer came
      * goes to the log, so a next crash shows the order.
      */
     internal fun stop() {
@@ -287,7 +287,7 @@ class AapTransport(
      *  surface is set. */
     internal fun startReading(handler: AapMessageHandler) {
         AaLog.i("Start Aap transport read loop")
-        // Android Auto's answer to REau's bye is noticed here, whoever handles the message.
+        // Android Auto's answer to NavBeam's bye is noticed here, whoever handles the message.
         val watching = object : AapMessageHandler {
             override fun handle(message: AapMessage) {
                 if (message.channel == Channel.ID_CTR && message.type == Control.ControlMsgType.MESSAGE_BYEBYE_RESPONSE_VALUE) byeAnswer.countDown()

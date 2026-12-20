@@ -1,5 +1,13 @@
 package io.github.saltmango.navbeam.core
 
+import io.github.saltmango.navbeam.aa.AaFitDefaults
+import io.github.saltmango.navbeam.aa.AaFitMode
+import io.github.saltmango.navbeam.aa.AaFitParams
+import io.github.saltmango.navbeam.aa.AaInfoRingConfig
+import io.github.saltmango.navbeam.aa.AaMargins
+import io.github.saltmango.navbeam.aa.AaRingData
+import io.github.saltmango.navbeam.aa.AaSessionConfig
+import io.github.saltmango.navbeam.aa.AaVideo
 import io.github.saltmango.navbeam.core.map.DashStylePreference
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
@@ -39,12 +47,26 @@ object SettingsStore {
     private const val KEY_AA_DASH_MASK = "aa_dash_mask"
     private const val KEY_AA_TOUCH_ENABLED = "aa_touch_enabled"
     private const val KEY_AA_MARGINS_MODE = "aa_margins_mode"
-    private const val KEY_AA_ICON_BAR_POSITION = "aa_icon_bar_position"
     private const val KEY_AA_AUDIO_FORWARDING = "aa_audio_forwarding"
     private const val KEY_AA_GEMINI_MIC = "aa_gemini_mic"
-    private const val KEY_AA_FIT_SCALE = "aa_fit_scale"
-    private const val KEY_AA_FIT_OFFSET_X = "aa_fit_offset_x"
-    private const val KEY_AA_FIT_OFFSET_Y = "aa_fit_offset_y"
+    private const val KEY_AA_NAV_FIT = "aa_nav_fit"
+    private const val KEY_AA_NAV_CROP_PERCENT = "aa_nav_crop_percent"
+    private const val KEY_AA_NAV_CROP_X = "aa_nav_crop_x"
+    private const val KEY_AA_NAV_CROP_Y = "aa_nav_crop_y"
+    private const val KEY_AA_NAV_MOVE_X = "aa_nav_move_x"
+    private const val KEY_AA_NAV_MOVE_Y = "aa_nav_move_y"
+    private const val KEY_AA_APPS_FIT = "aa_apps_fit"
+    private const val KEY_AA_APPS_CROP_PERCENT = "aa_apps_crop_percent"
+    private const val KEY_AA_APPS_CROP_X = "aa_apps_crop_x"
+    private const val KEY_AA_APPS_CROP_Y = "aa_apps_crop_y"
+    private const val KEY_AA_APPS_MOVE_X = "aa_apps_move_x"
+    private const val KEY_AA_APPS_MOVE_Y = "aa_apps_move_y"
+    private const val KEY_AA_INFO_RING = "aa_info_ring"
+    private const val KEY_AA_INFO_TITLE = "aa_info_title"
+    private const val KEY_AA_INFO_RING_IN_PLACE = "aa_info_ring_in_place"
+    private const val KEY_AA_INFO_RING_DATA = "aa_info_ring_data"
+    private const val KEY_AA_INFO_RING_CAROUSEL = "aa_info_ring_carousel"
+    private const val KEY_AA_INFO_RING_SECONDS = "aa_info_ring_seconds"
     private const val KEY_DASH_CALLER = "dash_caller"
     private const val KEY_DASH_CALL_CARD = "dash_call_card"
     private const val KEY_DASH_JOYSTICK = "dash_joystick"
@@ -140,9 +162,14 @@ object SettingsStore {
         fun getString(key: String): String?
         fun putString(key: String, value: String)
         fun remove(key: String)
+        fun contains(key: String): Boolean = getString(key) != null
         fun getBoolean(key: String, default: Boolean): Boolean =
             getString(key)?.toBooleanStrictOrNull() ?: default
         fun putBoolean(key: String, value: Boolean) =
+            putString(key, value.toString())
+        fun getInt(key: String, default: Int): Int =
+            getString(key)?.toIntOrNull() ?: default
+        fun putInt(key: String, value: Int) =
             putString(key, value.toString())
     }
 
@@ -156,10 +183,16 @@ object SettingsStore {
             override fun remove(key: String) {
                 sp.edit().remove(key).apply()
             }
+            override fun contains(key: String): Boolean = sp.contains(key)
             override fun getBoolean(key: String, default: Boolean): Boolean =
                 sp.getBoolean(key, default)
             override fun putBoolean(key: String, value: Boolean) {
                 sp.edit().putBoolean(key, value).apply()
+            }
+            override fun getInt(key: String, default: Int): Int =
+                sp.getInt(key, default)
+            override fun putInt(key: String, value: Int) {
+                sp.edit().putInt(key, value).apply()
             }
         }
     }
@@ -251,23 +284,16 @@ object SettingsStore {
 
     // ── Android Auto preferences ──────────────────────────────────────────
 
-    fun getAaDensity(context: Context): Int =
-        prefs(context).getInt(KEY_AA_DENSITY, 160).coerceIn(100, 320)
+    internal fun getAaDensity(store: KeyStore): Int =
+        AaFitDefaults.allowedDensity(store.getInt(KEY_AA_DENSITY, AaFitDefaults.DEFAULT_DENSITY))
 
-    fun setAaDensity(context: Context, value: Int) {
-        prefs(context).edit().putInt(KEY_AA_DENSITY, value.coerceIn(100, 320)).apply()
+    internal fun setAaDensity(store: KeyStore, value: Int) {
+        store.putInt(KEY_AA_DENSITY, AaFitDefaults.allowedDensity(value))
     }
 
-    /** Where Android Auto places the app-icon dock (BOTTOM, LEFT, or RIGHT). */
-    fun getAaIconBarPosition(context: Context): io.github.saltmango.navbeam.aa.AaIconBarPosition {
-        val raw = prefs(context).getString(KEY_AA_ICON_BAR_POSITION, null)
-        return io.github.saltmango.navbeam.aa.AaIconBarPosition.entries.firstOrNull { it.name == raw }
-            ?: io.github.saltmango.navbeam.aa.AaIconBarPosition.BOTTOM
-    }
+    fun getAaDensity(context: Context): Int = getAaDensity(androidStore(context))
 
-    fun setAaIconBarPosition(context: Context, value: io.github.saltmango.navbeam.aa.AaIconBarPosition) {
-        prefs(context).edit().putString(KEY_AA_ICON_BAR_POSITION, value.name).apply()
-    }
+    fun setAaDensity(context: Context, value: Int) = setAaDensity(androidStore(context), value)
 
     fun getAaMotorcycle(context: Context): Boolean =
         prefs(context).getBoolean(KEY_AA_MOTORCYCLE, true)
@@ -351,29 +377,176 @@ object SettingsStore {
         prefs(context).edit().putBoolean(KEY_AA_GEMINI_MIC, value).apply()
     }
 
-    /** Preview/fit zoom percentage (80..140, default 100). */
-    fun getAaFitScale(context: Context): Int =
-        prefs(context).getInt(KEY_AA_FIT_SCALE, 100).coerceIn(80, 140)
-
-    fun setAaFitScale(context: Context, value: Int) {
-        prefs(context).edit().putInt(KEY_AA_FIT_SCALE, value.coerceIn(80, 140)).apply()
+    private fun marginsFor(mode: String): AaMargins = when (mode) {
+        "CIRCLE" -> AaMargins.forAspect(AaVideo.WIDTH, AaVideo.HEIGHT, 526, 300)
+        "WIDE" -> AaMargins.forAspect(AaVideo.WIDTH, AaVideo.HEIGHT, 16, 9)
+        "SQUARE" -> AaMargins.forAspect(AaVideo.WIDTH, AaVideo.HEIGHT, 1, 1)
+        else -> AaMargins.NONE
     }
 
-    /** Horizontal preview/fit offset in px (-60..60, default 0). */
-    fun getAaFitOffsetX(context: Context): Int =
-        prefs(context).getInt(KEY_AA_FIT_OFFSET_X, 0).coerceIn(-60, 60)
-
-    fun setAaFitOffsetX(context: Context, value: Int) {
-        prefs(context).edit().putInt(KEY_AA_FIT_OFFSET_X, value.coerceIn(-60, 60)).apply()
+    private fun loadFit(
+        store: KeyStore,
+        fitKey: String,
+        cropKey: String,
+        cropXKey: String,
+        cropYKey: String,
+        moveXKey: String,
+        moveYKey: String,
+        default: AaFitParams,
+        marginsMode: String,
+    ): AaFitParams {
+        val fitName = store.getString(fitKey)
+        val fit = AaFitMode.entries.firstOrNull { it.name == fitName } ?: default.fit
+        val cropPercent = store.getInt(cropKey, default.cropPercent)
+        val cropX = when {
+            store.contains(cropXKey) -> store.getInt(cropXKey, 0)
+            !store.contains(fitKey) -> default.cropX
+            else -> null
+        }
+        val cropY = when {
+            store.contains(cropYKey) -> store.getInt(cropYKey, 0)
+            !store.contains(fitKey) -> default.cropY
+            else -> null
+        }
+        val moveX = store.getInt(moveXKey, default.moveX)
+        val moveY = store.getInt(moveYKey, default.moveY)
+        val content = marginsFor(marginsMode).contentRect(AaVideo.WIDTH, AaVideo.HEIGHT)
+        return AaFitDefaults.sanitize(AaFitParams(fit, cropPercent, cropX, cropY, moveX, moveY), content)
     }
 
-    /** Vertical preview/fit offset in px (-60..60, default 0). */
-    fun getAaFitOffsetY(context: Context): Int =
-        prefs(context).getInt(KEY_AA_FIT_OFFSET_Y, 0).coerceIn(-60, 60)
-
-    fun setAaFitOffsetY(context: Context, value: Int) {
-        prefs(context).edit().putInt(KEY_AA_FIT_OFFSET_Y, value.coerceIn(-60, 60)).apply()
+    private fun saveFit(
+        store: KeyStore,
+        params: AaFitParams,
+        fitKey: String,
+        cropKey: String,
+        cropXKey: String,
+        cropYKey: String,
+        moveXKey: String,
+        moveYKey: String,
+        marginsMode: String,
+    ) {
+        val content = marginsFor(marginsMode).contentRect(AaVideo.WIDTH, AaVideo.HEIGHT)
+        val sanitized = AaFitDefaults.sanitize(params, content)
+        store.putString(fitKey, sanitized.fit.name)
+        store.putInt(cropKey, sanitized.cropPercent)
+        if (sanitized.cropX == null) store.remove(cropXKey) else store.putInt(cropXKey, sanitized.cropX)
+        if (sanitized.cropY == null) store.remove(cropYKey) else store.putInt(cropYKey, sanitized.cropY)
+        store.putInt(moveXKey, sanitized.moveX)
+        store.putInt(moveYKey, sanitized.moveY)
     }
+
+    internal fun getAaNavFit(store: KeyStore, marginsMode: String = store.getString(KEY_AA_MARGINS_MODE) ?: "NONE"): AaFitParams =
+        loadFit(
+            store,
+            KEY_AA_NAV_FIT,
+            KEY_AA_NAV_CROP_PERCENT,
+            KEY_AA_NAV_CROP_X,
+            KEY_AA_NAV_CROP_Y,
+            KEY_AA_NAV_MOVE_X,
+            KEY_AA_NAV_MOVE_Y,
+            AaFitDefaults.DEFAULT_NAV_FIT,
+            marginsMode,
+        )
+
+    internal fun setAaNavFit(store: KeyStore, params: AaFitParams, marginsMode: String = store.getString(KEY_AA_MARGINS_MODE) ?: "NONE") =
+        saveFit(
+            store,
+            params,
+            KEY_AA_NAV_FIT,
+            KEY_AA_NAV_CROP_PERCENT,
+            KEY_AA_NAV_CROP_X,
+            KEY_AA_NAV_CROP_Y,
+            KEY_AA_NAV_MOVE_X,
+            KEY_AA_NAV_MOVE_Y,
+            marginsMode,
+        )
+
+    internal fun getAaAppsFit(store: KeyStore, marginsMode: String = store.getString(KEY_AA_MARGINS_MODE) ?: "NONE"): AaFitParams =
+        loadFit(
+            store,
+            KEY_AA_APPS_FIT,
+            KEY_AA_APPS_CROP_PERCENT,
+            KEY_AA_APPS_CROP_X,
+            KEY_AA_APPS_CROP_Y,
+            KEY_AA_APPS_MOVE_X,
+            KEY_AA_APPS_MOVE_Y,
+            AaFitDefaults.DEFAULT_APPS_FIT,
+            marginsMode,
+        )
+
+    internal fun setAaAppsFit(store: KeyStore, params: AaFitParams, marginsMode: String = store.getString(KEY_AA_MARGINS_MODE) ?: "NONE") =
+        saveFit(
+            store,
+            params,
+            KEY_AA_APPS_FIT,
+            KEY_AA_APPS_CROP_PERCENT,
+            KEY_AA_APPS_CROP_X,
+            KEY_AA_APPS_CROP_Y,
+            KEY_AA_APPS_MOVE_X,
+            KEY_AA_APPS_MOVE_Y,
+            marginsMode,
+        )
+
+    fun getAaNavFit(context: Context): AaFitParams =
+        getAaNavFit(androidStore(context), getAaMarginsMode(context))
+
+    fun setAaNavFit(context: Context, params: AaFitParams) =
+        setAaNavFit(androidStore(context), params, getAaMarginsMode(context))
+
+    fun getAaAppsFit(context: Context): AaFitParams =
+        getAaAppsFit(androidStore(context), getAaMarginsMode(context))
+
+    fun setAaAppsFit(context: Context, params: AaFitParams) =
+        setAaAppsFit(androidStore(context), params, getAaMarginsMode(context))
+
+    internal fun getAaInfoRingConfig(store: KeyStore): AaInfoRingConfig = AaInfoRingConfig(
+        enabled = store.getBoolean(KEY_AA_INFO_RING, false),
+        showInTitle = store.getBoolean(KEY_AA_INFO_TITLE, true),
+        inManeuverPlace = store.getBoolean(KEY_AA_INFO_RING_IN_PLACE, false),
+        dataMask = store.getInt(KEY_AA_INFO_RING_DATA, AaRingData.ALL),
+        carousel = store.getBoolean(KEY_AA_INFO_RING_CAROUSEL, true),
+        seconds = store.getInt(KEY_AA_INFO_RING_SECONDS, AaInfoRingConfig.DEFAULT_SECONDS),
+    ).sanitized()
+
+    internal fun setAaInfoRingConfig(store: KeyStore, config: AaInfoRingConfig) {
+        val clean = config.sanitized()
+        store.putBoolean(KEY_AA_INFO_RING, clean.enabled)
+        store.putBoolean(KEY_AA_INFO_TITLE, clean.showInTitle)
+        store.putBoolean(KEY_AA_INFO_RING_IN_PLACE, clean.inManeuverPlace)
+        store.putInt(KEY_AA_INFO_RING_DATA, clean.dataMask)
+        store.putBoolean(KEY_AA_INFO_RING_CAROUSEL, clean.carousel)
+        store.putInt(KEY_AA_INFO_RING_SECONDS, clean.seconds)
+    }
+
+    fun getAaInfoRingConfig(context: Context): AaInfoRingConfig =
+        getAaInfoRingConfig(androidStore(context))
+
+    fun setAaInfoRingConfig(context: Context, config: AaInfoRingConfig) =
+        setAaInfoRingConfig(androidStore(context), config)
+
+    internal fun loadAaSessionConfig(store: KeyStore): AaSessionConfig {
+        val marginsMode = store.getString(KEY_AA_MARGINS_MODE) ?: "NONE"
+        return AaSessionConfig(
+            host = store.getString(KEY_AA_HOST)?.ifBlank { "127.0.0.1" } ?: "127.0.0.1",
+            port = store.getInt(KEY_AA_PORT, 5277).coerceIn(1, 65535),
+            density = getAaDensity(store),
+            motorcycle = store.getBoolean(KEY_AA_MOTORCYCLE, true),
+            navChannel = store.getBoolean(KEY_AA_NAV_CHANNEL, true),
+            mediaChannel = store.getBoolean(KEY_AA_MEDIA_CHANNEL, true),
+            phoneChannel = store.getBoolean(KEY_AA_PHONE_CHANNEL, true),
+            dashMask = store.getBoolean(KEY_AA_DASH_MASK, true),
+            touchEnabled = store.getBoolean(KEY_AA_TOUCH_ENABLED, false),
+            marginsMode = marginsMode,
+            audioForwarding = store.getBoolean(KEY_AA_AUDIO_FORWARDING, false),
+            geminiMic = store.getBoolean(KEY_AA_GEMINI_MIC, false),
+            navFit = getAaNavFit(store, marginsMode),
+            appsFit = getAaAppsFit(store, marginsMode),
+            infoRing = getAaInfoRingConfig(store),
+        )
+    }
+
+    fun loadAaSessionConfig(context: Context): AaSessionConfig =
+        loadAaSessionConfig(androidStore(context))
 
     /** Send caller ID state and name to the dash when a call is active. */
     fun getDashCallerEnabled(context: Context): Boolean =

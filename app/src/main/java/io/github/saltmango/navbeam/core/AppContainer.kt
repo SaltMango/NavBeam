@@ -215,24 +215,7 @@ class AppContainer(context: Context) {
             override fun e(tag: String, message: String, error: Throwable?) { AppLog.e(tag, message, error) }
         }
         val settings = object : io.github.saltmango.navbeam.aa.AaSettingsPort {
-            override fun loadConfig() = io.github.saltmango.navbeam.aa.AaSessionConfig(
-                host = SettingsStore.getAaHost(appContext),
-                port = SettingsStore.getAaPort(appContext),
-                density = SettingsStore.getAaDensity(appContext),
-                motorcycle = SettingsStore.getAaMotorcycle(appContext),
-                navChannel = SettingsStore.getAaNavChannel(appContext),
-                mediaChannel = SettingsStore.getAaMediaChannel(appContext),
-                phoneChannel = SettingsStore.getAaPhoneChannel(appContext),
-                dashMask = SettingsStore.getAaDashMask(appContext),
-                touchEnabled = SettingsStore.getAaTouchEnabled(appContext),
-                marginsMode = SettingsStore.getAaMarginsMode(appContext),
-                iconBarPosition = SettingsStore.getAaIconBarPosition(appContext),
-                audioForwarding = SettingsStore.getAaAudioForwarding(appContext),
-                geminiMic = SettingsStore.getAaGeminiMic(appContext),
-                fitScalePercent = SettingsStore.getAaFitScale(appContext),
-                fitOffsetX = SettingsStore.getAaFitOffsetX(appContext),
-                fitOffsetY = SettingsStore.getAaFitOffsetY(appContext),
-            )
+            override fun loadConfig() = SettingsStore.loadAaSessionConfig(appContext)
         }
         val navSink = object : io.github.saltmango.navbeam.aa.AaNavSink {
             override fun onNavigationUpdate(update: io.github.saltmango.navbeam.aa.AaNavUpdate) {

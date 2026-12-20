@@ -1,4 +1,4 @@
-// Rewritten for REau after two files of the same name:
+// Rewritten for NavBeam after two files of the same name:
 // - OpenCfMoto (AGPL-3.0): app/src/main/java/dev/zanderp/opencfmoto/aa/AapVideo.kt, commit 0abbe2a (itself adapted
 //   from headunit-revived, AGPLv3: aap/AapVideo.kt). Kept: the reassembly buffer, the two payload offsets (10 after a
 //   timestamp, 2 without one), the start-code test, the synchronous hand-over to the decoder, the 1 s spacing of

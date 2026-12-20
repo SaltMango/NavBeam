@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.saltmango.navbeam.aa.AaConnectionState
+import io.github.saltmango.navbeam.aa.AaFitDefaults
 import io.github.saltmango.navbeam.aa.AaPackageStatus
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.ChipTone
@@ -343,8 +344,8 @@ fun AndroidAutoScreen(
             }
 
             NavBeamSection("Display Density (DPI)", contentPadding = 14.dp) {
-                val options = listOf("120", "160", "200", "240")
-                val selected = options.minByOrNull { kotlin.math.abs(it.toInt() - ui.config.density) } ?: "160"
+                val options = AaFitDefaults.DENSITIES.map { it.toString() }
+                val selected = AaFitDefaults.allowedDensity(ui.config.density).toString()
                 NavBeamSegmentedControl(
                     options = options,
                     selected = selected,
@@ -357,8 +358,11 @@ fun AndroidAutoScreen(
                 NavBeamRow(
                     icon = NavBeamIcons.Zap,
                     title = "Audio forwarding",
-                    sub = if (ui.config.audioForwarding) "Announce media & guidance audio sinks"
-                    else "Keep audio on phone / Bluetooth headset",
+                    sub = if (ui.config.audioForwarding) {
+                        "Forward media & guidance audio to phone/headset (next session)"
+                    } else {
+                        "Keep audio on phone / Bluetooth headset"
+                    },
                     trailingContent = {
                         NavBeamToggle(ui.config.audioForwarding) { viewModel.setAudioForwarding(it) }
                     },
@@ -368,7 +372,7 @@ fun AndroidAutoScreen(
                     icon = NavBeamIcons.Bt,
                     title = "Gemini microphone",
                     sub = when {
-                        ui.config.geminiMic && micGranted -> "Enabled · voice input allowed"
+                        ui.config.geminiMic && micGranted -> "Enabled · voice input allowed (next session)"
                         ui.config.geminiMic -> "Requires microphone permission"
                         else -> "Disabled · microphone stays closed"
                     },
@@ -387,7 +391,7 @@ fun AndroidAutoScreen(
                 NavBeamRow(
                     icon = NavBeamIcons.Dash,
                     title = "Motorcycle vehicle profile",
-                    sub = "Announce motorcycle type to Android Auto",
+                    sub = "Announce motorcycle type on the next Android Auto session",
                     trailingContent = {
                         NavBeamToggle(ui.config.motorcycle) { viewModel.setMotorcycle(it) }
                     },

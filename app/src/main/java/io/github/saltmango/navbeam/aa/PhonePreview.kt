@@ -1,18 +1,14 @@
 package io.github.saltmango.navbeam.aa
 
 /**
- * The link between the screen that shows Android Auto on the phone and the running compositor (a shortcut to
- * Android Auto's screen running in the background). The screen says what it shows
- * ([show], [hide]); the compositor, while the projection runs, listens ([attach], [detach]) and gets the current
- * surface at once, so a screen opened before the projection starts still gets the picture. The surface is `Any` so
- * the link is testable on the JVM; the compositor's side knows it is an android.view.Surface.
+ * Links the Android Auto preview surface on the phone to the active compositor.
+ * The surface is typed as `Any` so the link stays JVM-testable.
  */
 object PhonePreview {
     data class Shown(val surface: Any, val width: Int, val height: Int)
 
     private var shown: Shown? = null
     private var target: ((Shown?) -> Unit)? = null
-    private var touchTarget: ((io.github.saltmango.navbeam.aa.PhoneTouch, Shown?) -> Unit)? = null
 
     internal val attachedForTest: ((Shown?) -> Unit)? get() = target
 
@@ -32,23 +28,6 @@ object PhonePreview {
     fun attach(target: (Shown?) -> Unit) {
         this.target = target
         target(shown)
-    }
-
-    /** A finger on the screen, with the screen's current size; dropped when the projection does not listen. */
-    @Synchronized
-    fun touch(touch: io.github.saltmango.navbeam.aa.PhoneTouch) {
-        touchTarget?.invoke(touch, shown)
-    }
-
-    /** The projection listens for fingers (only with the phone touch switched on). */
-    @Synchronized
-    fun attachTouch(target: (io.github.saltmango.navbeam.aa.PhoneTouch, Shown?) -> Unit) {
-        touchTarget = target
-    }
-
-    @Synchronized
-    fun detachTouch(target: (io.github.saltmango.navbeam.aa.PhoneTouch, Shown?) -> Unit) {
-        if (touchTarget === target) touchTarget = null
     }
 
     @Synchronized

@@ -16,7 +16,7 @@ package io.github.saltmango.navbeam.aa
  * a minute away): [takePending] hands it out as soon as the rules allow, and the session asks for it every second.
  * Two requests waiting make one cycle.
  *
- * The idea is the one of open-headunit's commit 964bd7cb ("deferred, not lost"); the numbers are REau's own. Nothing of its
+ * The idea is the one of open-headunit's commit 964bd7cb ("deferred, not lost"); the numbers are tuned for NavBeam. Nothing of its
  * code is copied. Called from the read thread, the decoder's and the session's timer: every method is synchronized.
  */
 internal class KeyframeCycleGate {

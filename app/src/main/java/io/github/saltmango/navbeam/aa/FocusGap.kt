@@ -1,8 +1,8 @@
 package io.github.saltmango.navbeam.aa
 
 /**
- * How long Android Auto is left without video focus when REau asks it for a keyframe (the focus is taken away and given back: the
- * protocol has no request for a keyframe). 100 ms is what REau always did; a 400 ms trial (a switch, until 20/11/2026) was never needed, no
+ * How long Android Auto is left without video focus when NavBeam asks it for a keyframe (the focus is taken away and given back: the
+ * protocol has no request for a keyframe). 100 ms is the default gap; a 400 ms trial (a switch, until 20/11/2026) was never needed, no
  * stall of the Android Auto decoder having been seen to compare. What a cycle bought is what [FocusCycleTiming] measures.
  */
 internal object FocusGap {

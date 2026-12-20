@@ -1,4 +1,4 @@
-// Rewritten for REau after OpenCfMoto (AGPL-3.0): app/src/main/java/dev/zanderp/opencfmoto/aa/ServiceDiscoveryResponse.kt,
+// Rewritten for NavBeam after OpenCfMoto (AGPL-3.0): app/src/main/java/dev/zanderp/opencfmoto/aa/ServiceDiscoveryResponse.kt,
 // commit 0abbe2a (itself adapted from headunit-revived, AGPLv3: aap/protocol/messages/ServiceDiscoveryResponse.kt).
 // Kept from it: which protobuf messages make up each service, and the two findings in its comments (Android Auto drops
 // a head unit that advertises no audio sink; a microphone is required for the connection).
@@ -72,17 +72,17 @@ class ServiceDiscoveryResponse(config: AaConfig) :
         val SUPPORTED_KEYCODES = listOf(KEY_SCROLL_WHEEL, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_ENTER, KEY_BACK, KEY_HOME, KEY_ASSISTANT,
             KEY_MEDIA_NEXT, KEY_MEDIA_PREVIOUS, KEY_MEDIA_PLAY_PAUSE, KEY_CALL, KEY_ENDCALL, KEY_NAVIGATION, KEY_MEDIA, KEY_TEL)
 
-        private const val MAKE = "REau"
-        private const val MODEL = "REau"
+        private const val MAKE = "NavBeam"
+        private const val MODEL = "NavBeam"
         private const val YEAR = "2026"
-        private const val VEHICLE_ID = "reau"
+        private const val VEHICLE_ID = "navbeam"
         private const val SOFTWARE_BUILD = "1"
 
         /**
          * "Announce as a motorcycle" ([AaConfig.motorcycle]): a vehicle id of its own, because Android Auto remembers the
          * vehicle type by the head unit's identity, so the new type only counts under an id it has not seen. Told in the top-level vehicle_id (5) too.
          */
-        const val VEHICLE_ID_MOTORCYCLE = "reau-moto-1"
+        const val VEHICLE_ID_MOTORCYCLE = "navbeam-moto-1"
 
         /** Android Auto's vehicle type for a motorcycle: 0 not said, 1 car, 2 truck, 3 motorcycle (field 9 of the head unit info as Android Auto numbers it). */
         const val VEHICLE_TYPE_MOTORCYCLE = 3L
@@ -90,7 +90,7 @@ class ServiceDiscoveryResponse(config: AaConfig) :
         /** The vehicle id this configuration announces (the top level's and, in the head unit info, Android Auto's own field 4). */
         fun vehicleIdOf(config: AaConfig): String = if (config.motorcycle) VEHICLE_ID_MOTORCYCLE else VEHICLE_ID
 
-        /** The app's own version (28/10/2026: it was a fixed "0.1.0"), so what Android Auto logs about this head unit says which REau it was. */
+        /** The app's own version (28/10/2026: it was a fixed "0.1.0"), so what Android Auto logs about this head unit says which build it was. */
         private val SOFTWARE_VERSION = io.github.saltmango.navbeam.BuildConfig.VERSION_NAME
 
         private fun makeProto(config: AaConfig): Control.ServiceDiscoveryResponse = Control.ServiceDiscoveryResponse.newBuilder().apply {
@@ -256,7 +256,7 @@ private object AudioServices {
         }.build()
     }.build()
 
-    /** The music and the other media sound, when REau takes it (the web server's sound): 48 kHz stereo, on channel 6. */
+    /** The music and the other media sound, when NavBeam takes it (the web server's sound): 48 kHz stereo, on channel 6. */
     fun mediaAudio(): Control.Service = Control.Service.newBuilder().apply {
         id = Channel.ID_AUD
         mediaSinkService = Control.Service.MediaSinkService.newBuilder().apply {
@@ -266,7 +266,7 @@ private object AudioServices {
         }.build()
     }.build()
 
-    /** The navigation voice, when REau takes it: 16 kHz mono, on channel 4. */
+    /** The navigation voice, when NavBeam takes it: 16 kHz mono, on channel 4. */
     fun guidanceAudio(): Control.Service = Control.Service.newBuilder().apply {
         id = Channel.ID_AU1
         mediaSinkService = Control.Service.MediaSinkService.newBuilder().apply {
@@ -276,7 +276,7 @@ private object AudioServices {
         }.build()
     }.build()
 
-    /** The assistant's voice (Gemini), when REau takes it: 16 kHz mono, on channel 14. An experiment: what Android Auto does with it is seen on the phone. */
+    /** The assistant's voice (Gemini), when NavBeam takes it: 16 kHz mono, on channel 14. An experiment: what Android Auto does with it is seen on the phone. */
     fun speechAudio(): Control.Service = Control.Service.newBuilder().apply {
         id = Channel.ID_SPE
         mediaSinkService = Control.Service.MediaSinkService.newBuilder().apply {

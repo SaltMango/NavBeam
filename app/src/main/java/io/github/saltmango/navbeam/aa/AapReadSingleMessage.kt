@@ -111,7 +111,7 @@ internal class AapReadSingleMessage(
 
     /**
      * What the line that says the link ended could not say: how long the session lived, how long ago
-     * the last message came, and what the phone was doing as far as REau knew (the charger, the screen, doze: [AaLog.phoneNow]).
+     * the last message came, and what the phone was doing as far as NavBeam knew (the charger, the screen, doze: [AaLog.phoneNow]).
      * Links have ended within seconds of the charger being plugged or unplugged.
      */
     private fun noteTheEnd() {

@@ -1,7 +1,7 @@
 // Copied from OpenCfMoto (AGPL-3.0): app/src/main/java/dev/zanderp/opencfmoto/aa/AapSslContext.kt, commit 0abbe2a.
 // Changes: package; late version responses are skipped during the TLS handshake (open-headunit, AGPL-3.0, commit 489df5de,
 // aap/AapSslContext.kt: readAapMessage/readOneAapMessage and LATE_VERSION_RESPONSE).
-// REau's own: the provider can be given (null: the platform's TLS), the groups of the first flight are kept to the classic ones (TlsGroups),
+// NavBeam additions: the provider can be given (null: the platform's TLS), the groups of the first flight are kept to the classic ones (TlsGroups),
 // and the end of the handshake logs the protocol, cipher, provider and ClientHello size.
 // Ported from headunit-revived (AGPLv3): aap/AapSslContext.kt
 // Pure-JVM SSLEngine driver for the AAP TLS handshake tunnelled inside AAP messages.

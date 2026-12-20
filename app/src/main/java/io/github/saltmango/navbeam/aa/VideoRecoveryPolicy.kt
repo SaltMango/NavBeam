@@ -1,5 +1,5 @@
 // Copied from open-headunit (AGPL-3.0): app/src/main/java/com/andrerinas/openheadunit/decoder/video/VideoRecoveryPolicy.kt, commit 93c065dd.
-// Changes: package; shouldRequestOnDroppedFrame is cut (nothing called it, and its hasRendered gate does not fit REau: the
+// Changes: package; shouldRequestOnDroppedFrame is cut (nothing called it, and its hasRendered gate does not fit NavBeam: the
 // frames dropped while the decoder starts are the ones that break the chain). The comments still name open-headunit classes that are not here.
 package io.github.saltmango.navbeam.aa
 

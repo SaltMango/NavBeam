@@ -1,10 +1,14 @@
 package io.github.saltmango.navbeam.viewmodel
 
 import android.content.Context
+import android.view.Surface
 import androidx.lifecycle.ViewModel
 import io.github.saltmango.navbeam.aa.AaController
-import io.github.saltmango.navbeam.aa.AaIconBarPosition
+import io.github.saltmango.navbeam.aa.AaFitDefaults
+import io.github.saltmango.navbeam.aa.AaFitParams
+import io.github.saltmango.navbeam.aa.AaInfoRingConfig
 import io.github.saltmango.navbeam.aa.AaUiState
+import io.github.saltmango.navbeam.aa.PhoneTouch
 import io.github.saltmango.navbeam.core.SettingsStore
 import kotlinx.coroutines.flow.StateFlow
 
@@ -25,25 +29,14 @@ class AndroidAutoViewModel(
 
     fun stop() = controller.stop()
 
-    fun setPreviewSurface(surface: android.view.Surface?, width: Int = 0, height: Int = 0) =
+    fun setPreviewSurface(surface: Surface?, width: Int = 0, height: Int = 0) =
         controller.setPreviewSurface(surface, width, height)
 
-    fun handlePhoneTouch(touch: io.github.saltmango.navbeam.aa.PhoneTouch) =
+    fun handlePhoneTouch(touch: PhoneTouch) =
         controller.handlePhoneTouch(touch)
 
     fun setDensity(density: Int) {
-        SettingsStore.setAaDensity(appContext, density)
-        controller.refreshStatus()
-        controller.restartIfActive()
-    }
-
-    fun setIconBarPosition(position: AaIconBarPosition) {
-        SettingsStore.setAaIconBarPosition(appContext, position)
-        val currentDensity = SettingsStore.getAaDensity(appContext)
-        when (position) {
-            AaIconBarPosition.BOTTOM -> if (currentDensity > 160) SettingsStore.setAaDensity(appContext, 160)
-            AaIconBarPosition.RIGHT -> if (currentDensity < 180) SettingsStore.setAaDensity(appContext, 180)
-        }
+        SettingsStore.setAaDensity(appContext, AaFitDefaults.allowedDensity(density))
         controller.refreshStatus()
         controller.restartIfActive()
     }
@@ -76,6 +69,7 @@ class AndroidAutoViewModel(
     fun setTouchEnabled(enabled: Boolean) {
         SettingsStore.setAaTouchEnabled(appContext, enabled)
         controller.refreshStatus()
+        controller.restartIfActive()
     }
 
     fun setMarginsMode(mode: String) {
@@ -93,26 +87,28 @@ class AndroidAutoViewModel(
         controller.refreshStatus()
     }
 
-    fun setFitScale(percent: Int) {
-        SettingsStore.setAaFitScale(appContext, percent)
+    fun setNavFit(params: AaFitParams) {
+        SettingsStore.setAaNavFit(appContext, params)
         controller.refreshStatus()
     }
 
-    fun setFitOffsetX(px: Int) {
-        SettingsStore.setAaFitOffsetX(appContext, px)
+    fun setAppsFit(params: AaFitParams) {
+        SettingsStore.setAaAppsFit(appContext, params)
         controller.refreshStatus()
     }
 
-    fun setFitOffsetY(px: Int) {
-        SettingsStore.setAaFitOffsetY(appContext, px)
+    fun resetNavFit() {
+        SettingsStore.setAaNavFit(appContext, AaFitDefaults.DEFAULT_NAV_FIT)
         controller.refreshStatus()
     }
 
-    fun resetFit() {
-        SettingsStore.setAaMarginsMode(appContext, "NONE")
-        SettingsStore.setAaFitScale(appContext, 100)
-        SettingsStore.setAaFitOffsetX(appContext, 0)
-        SettingsStore.setAaFitOffsetY(appContext, 0)
+    fun resetAppsFit() {
+        SettingsStore.setAaAppsFit(appContext, AaFitDefaults.DEFAULT_APPS_FIT)
+        controller.refreshStatus()
+    }
+
+    fun setInfoRingConfig(config: AaInfoRingConfig) {
+        SettingsStore.setAaInfoRingConfig(appContext, config)
         controller.refreshStatus()
     }
 

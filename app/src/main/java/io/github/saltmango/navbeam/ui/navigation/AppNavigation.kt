@@ -90,6 +90,19 @@ private val bottomTabs = listOf(
     NavTab(Screen.Menu, NavBeamIcons.Gear, "Menu"),
 )
 
+internal val BOTTOM_NAV_ROUTES = setOf(
+    Screen.Home.route,
+    Screen.Route.route,
+    Screen.AndroidAuto.route,
+    Screen.Dash.route,
+    Screen.Menu.route,
+    Screen.Rides.route,
+)
+
+internal fun shouldShowBottomNav(route: String?): Boolean = route in BOTTOM_NAV_ROUTES
+
+internal fun bottomTabRoutes(): List<String> = bottomTabs.map { it.screen.route }
+
 @Composable
 fun AppNavigation(
     appViewModel: AppViewModel = viewModel(factory = NavBeamViewModelFactory),
@@ -172,13 +185,7 @@ fun AppNavigation(
         )
     }
 
-    val showBottomNav = currentRoute in listOf(
-        Screen.Home.route,
-        Screen.Route.route,
-        Screen.Dash.route,
-        Screen.Menu.route,
-        Screen.Rides.route,
-    )
+    val showBottomNav = shouldShowBottomNav(currentRoute)
     val routeState by routeViewModel.state.collectAsState()
     val themeMode by appViewModel.themeMode.collectAsState()
     val incomingProfileImport by appViewModel.incomingProfileImport.collectAsState()
@@ -241,13 +248,7 @@ fun AppNavigation(
                     .background(colors.bg1)
                     .clipToBounds(),
             ) {
-                val tabRoutes = remember {
-                    listOf(
-                        Screen.Home.route,
-                        Screen.Route.route,
-                        Screen.Menu.route,
-                    )
-                }
+                val tabRoutes = remember { bottomTabRoutes() }
                 fun getTabIndex(route: String?): Int = tabRoutes.indexOf(route)
 
                 NavHost(

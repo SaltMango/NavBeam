@@ -3,7 +3,7 @@ package io.github.saltmango.navbeam.aa
 import io.github.saltmango.navbeam.aa.AaMargins
 
 /**
- * The frame Android Auto renders for REau: 800×480, the smallest it has, and always this one.
+ * The frame Android Auto renders: 800×480, the smallest it has, and always this one.
  */
 object AaVideo {
     const val WIDTH = 800
@@ -32,7 +32,7 @@ data class AaConfig(
     val media: Boolean = false,
     /** The caller on the dash's own call card. */
     val phone: Boolean = false,
-    /** For the web server: announce the media and guidance sinks, so Android Auto sends those sounds to REau. */
+    /** For the web server: announce the media and guidance sinks, so Android Auto sends those sounds to NavBeam. */
     val audio: Boolean = false,
     val protocolMinor: Int = Messages.MINOR_DEFAULT,
     val versionRequests: Int = VERSION_REQUESTS,
@@ -44,7 +44,7 @@ data class AaConfig(
 ) {
     companion object {
         /**
-         * The version request is sent once, and the handshake waits its whole budget for the answer. REau talks to Android Auto's
+         * The version request is sent once, and the handshake waits its whole budget for the answer. NavBeam talks to Android Auto's
          * head unit server over a socket: a socket delivers a request or drops the link, so a resend there reaches the server
          * only as a duplicate, and open-headunit measured (commit 68c2bbb5, on Android Auto 18.0) that a duplicate leaves the
          * server answering nobody until it is stopped and started again. It was three (2 s apart) until 30/10/2026; in 659

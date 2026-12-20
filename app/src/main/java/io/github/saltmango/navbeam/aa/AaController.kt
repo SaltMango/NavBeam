@@ -3,10 +3,10 @@ package io.github.saltmango.navbeam.aa
 import android.content.Context
 import android.view.Surface
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,8 +35,8 @@ data class AaUiState(
 
 /**
  * Modular facade owning the Android Auto head-unit-server session lifecycle, real AAP + Conscrypt
- * TLS handshake via [AapTransport], message dispatch via [AaMessageDispatcher], and H.264 decoding
- * via [AaVideoDecoder] straight onto the preview [Surface].
+ * TLS handshake via [AapTransport], message dispatch via [AaMessageDispatcher], H.264 decoding
+ * via [AaVideoDecoder] onto the preview [Surface], media/call cards, audio forwarding, and Gemini mic.
  */
 class AaController(
     private val context: Context,
@@ -53,6 +53,8 @@ class AaController(
     @Volatile private var activeTransport: AapTransport? = null
     @Volatile private var activeConnection: SocketAccessoryConnection? = null
     @Volatile private var activeVideo: AapVideo? = null
+    @Volatile private var activeMicrophone: AaMicrophone? = null
+    @Volatile private var activeAudioPlayer: AaAudioPlayer? = null
     private var sessionJob: Job? = null
 
     private fun readInitialState(): AaUiState {
@@ -95,16 +97,16 @@ class AaController(
     /** Start the Android Auto session loop against the Head Unit Server (`host:port`). */
     fun start() {
         if (_state.value.isActive) return
-        val cfg = ports.settings.loadConfig()
         val pkg = AaPackageStatus.inspect(context)
+        val initialCfg = ports.settings.loadConfig()
         _state.update {
             it.copy(
                 connectionState = AaConnectionState.WAITING_FOR_SERVER,
-                statusDetail = "Connecting to ${cfg.host}:${cfg.port}…",
+                statusDetail = "Connecting to ${initialCfg.host}:${initialCfg.port}…",
                 errorMessage = null,
                 gearheadInstalled = pkg.installed,
                 gearheadVersion = pkg.versionName,
-                config = cfg,
+                config = initialCfg,
             )
         }
 
@@ -122,13 +124,17 @@ class AaController(
         ConscryptInitializer.initialize()
         sessionJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
+                val cfg = ports.settings.loadConfig()
                 var transport: AapTransport? = null
+                var microphone: AaMicrophone? = null
+                var audioPlayer: AaAudioPlayer? = null
                 try {
                     _state.update {
                         it.copy(
                             connectionState = AaConnectionState.CONNECTING,
                             statusDetail = "Opening socket to ${cfg.host}:${cfg.port}…",
                             errorMessage = null,
+                            config = cfg,
                         )
                     }
                     val socket = Socket()
@@ -155,16 +161,7 @@ class AaController(
                         continue
                     }
 
-                    val aaConfig = AaConfig(
-                        density = cfg.density,
-                        margins = cfg.toMargins(),
-                        navigation = cfg.navChannel,
-                        touch = cfg.touchEnabled,
-                        media = cfg.mediaChannel,
-                        phone = cfg.phoneChannel,
-                        audio = cfg.audioForwarding,
-                        motorcycle = cfg.motorcycle,
-                    )
+                    val aaConfig = cfg.toAaConfig()
 
                     val video = AapVideo(
                         decode = decoder::decode,
@@ -173,6 +170,54 @@ class AaController(
                         },
                     )
                     activeVideo = video
+
+                    microphone = if (cfg.geminiMic) {
+                        AaMicrophone(
+                            source = PhoneVoice(context) { msg -> ports.logger.i(TAG, msg) },
+                            send = transport::send,
+                            log = { msg -> ports.logger.i(TAG, msg) },
+                        ).also { activeMicrophone = it }
+                    } else {
+                        null
+                    }
+
+                    audioPlayer = if (cfg.audioForwarding) {
+                        AaAudioPlayer { msg -> ports.logger.i(TAG, msg) }.also { activeAudioPlayer = it }
+                    } else {
+                        null
+                    }
+
+                    val cards = if (cfg.mediaChannel || cfg.phoneChannel) {
+                        AapCards(
+                            onNowPlaying = if (cfg.mediaChannel) {
+                                { np ->
+                                    ports.mediaSink.onNowPlaying(
+                                        AaMediaUpdate(
+                                            title = np?.song,
+                                            album = np?.album.orEmpty(),
+                                            artist = np?.artist.orEmpty(),
+                                        ),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onCaller = if (cfg.phoneChannel) {
+                                { caller ->
+                                    ports.callSink.onCallUpdate(
+                                        AaCallUpdate(
+                                            callerName = caller?.let { it.name.ifBlank { "Private number" } },
+                                            incoming = caller != null && !caller.inCall,
+                                        ),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    } else {
+                        null
+                    }
 
                     val dispatcher = AaMessageDispatcher(
                         transport = transport,
@@ -200,6 +245,9 @@ class AaController(
                                 ports.videoSink.onVideoStarted(AaVideo.WIDTH, AaVideo.HEIGHT)
                             }
                         },
+                        microphone = microphone,
+                        cards = cards,
+                        audio = audioPlayer?.let { player -> player::play },
                     )
 
                     _state.update {
@@ -228,9 +276,12 @@ class AaController(
                         )
                     }
                 } finally {
+                    microphone?.stop("session ended")
+                    audioPlayer?.release()
                     transport?.let { runCatching { it.stop() } }
                     closeActive()
                     ports.videoSink.onVideoStopped()
+                    clearSessionSinks()
                 }
                 if (isActive) delay(RECONNECT_DELAY_MS)
             }
@@ -242,7 +293,7 @@ class AaController(
         sessionJob = null
         closeActive()
         ports.videoSink.onVideoStopped()
-        ports.navSink.onNavigationStopped()
+        clearSessionSinks()
         _state.update {
             it.copy(
                 connectionState = AaConnectionState.IDLE,
@@ -259,7 +310,7 @@ class AaController(
         sessionJob = null
         closeActive()
         ports.videoSink.onVideoStopped()
-        ports.navSink.onNavigationStopped()
+        clearSessionSinks()
         _state.update {
             it.copy(
                 connectionState = AaConnectionState.IDLE,
@@ -288,7 +339,7 @@ class AaController(
         input.sendKey(keyCode)
     }
 
-    /** Handle raw touch from [PhonePreview] through REau's [PhoneTouch.Stroke] and [previewViewport]. */
+    /** Handle raw touch from the phone preview through [PhoneTouch.Stroke] and [previewViewport]. */
     fun handlePhoneTouch(touch: PhoneTouch) {
         val viewport = previewViewport(AaVideo.WIDTH, AaVideo.HEIGHT, previewWidth, previewHeight)
         val sent = phoneTouchStroke.next(touch, viewport, AaVideo.WIDTH, AaVideo.HEIGHT) ?: return
@@ -302,7 +353,17 @@ class AaController(
         input.sendTouch(action, x.coerceIn(0, AaVideo.WIDTH - 1), y.coerceIn(0, AaVideo.HEIGHT - 1))
     }
 
+    private fun clearSessionSinks() {
+        ports.navSink.onNavigationStopped()
+        ports.mediaSink.onNowPlaying(AaMediaUpdate(title = null, album = "", artist = ""))
+        ports.callSink.onCallUpdate(AaCallUpdate(callerName = null, incoming = false))
+    }
+
     private fun closeActive() {
+        activeMicrophone?.let { runCatching { it.stop("closed") } }
+        activeMicrophone = null
+        activeAudioPlayer?.let { runCatching { it.release() } }
+        activeAudioPlayer = null
         activeTransport?.let { runCatching { it.stop() } }
         activeTransport = null
         activeVideo?.let { runCatching { it.release() } }

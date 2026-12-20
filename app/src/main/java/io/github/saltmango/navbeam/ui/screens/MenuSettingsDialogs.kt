@@ -70,7 +70,7 @@ fun StreamQualityDialog(
                 )
                 listOf(
                     "Max" to "Max performance and frame rate (8 fps / 4 fps)",
-                    "Smooth" to "REau smooth pace (400 kbps · 6 fps / 3 fps)",
+                    "Smooth" to "Smooth pace (400 kbps · 6 fps / 3 fps)",
                     "Balanced" to "Balanced performance and battery (4 fps / 2 fps)",
                     "RE Stock" to "Official RE APK values (200/100/600 kbps · 4 fps / 2 fps)",
                     "Battery Saver" to "Conserves battery, lower frame rate (2 fps / 1 fps)",

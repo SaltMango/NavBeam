@@ -6,11 +6,11 @@ package io.github.saltmango.navbeam.aa
 object Messages {
     const val DEF_BUFFER_LENGTH = 131080
 
-    /** The old protocol, 1.2: what REau announced until 1.7 became the fixed choice (28/10/2026); only the fallback of [AaConfig] now. */
+    /** The old protocol, 1.2: what NavBeam announced until 1.7 became the fixed choice (28/10/2026); only the fallback of [AaConfig] now. */
     const val MINOR_DEFAULT = 2
 
     /**
-     * The protocol REau announces: 1.7. Android Auto gates some features on the version the head unit asks for
+     * The protocol NavBeam announces: 1.7. Android Auto gates some features on the version the head unit asks for
      * (aa-proxy-rs); the route's total distance (NavigationCurrentPosition) never came with 1.2.
      */
     const val MINOR_NEWER = 7
