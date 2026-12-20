@@ -22,6 +22,7 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
             systemPort = container.appSystemPort,
             activeProfile = container.profileStorePort.activeProfile,
             dispatchers = container.appDispatchers,
+            updatePort = container.appUpdatePort,
         )
     }
     initializer {
@@ -123,6 +124,7 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
             activeProfile = container.profileStorePort.activeProfile,
             dispatchers = container.appDispatchers,
             downloadedZonesFlow = container.offlineZoneStore.downloadedZones,
+            updatePort = container.appUpdatePort,
         )
     }
     initializer {

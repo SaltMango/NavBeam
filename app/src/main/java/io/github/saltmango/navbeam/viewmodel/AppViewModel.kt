@@ -8,12 +8,15 @@ import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.ImportedProfilePayload
 import io.github.saltmango.navbeam.dash.profile.ProfileUrlImporter
+import io.github.saltmango.navbeam.update.AppUpdateState
+import io.github.saltmango.navbeam.update.GitHubRelease
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -91,7 +94,13 @@ class AppViewModel(
     val activeProfile: StateFlow<DashProfile>,
     private val hasProfileProvider: () -> Boolean = { activeProfile.value.id.isNotBlank() },
     private val dispatchers: AppDispatchers = AppDispatchers,
+    private val updatePort: AppUpdatePort = NoOpAppUpdatePort,
 ) : ViewModel() {
+
+    val updateState: StateFlow<AppUpdateState> = updatePort.state
+
+    private val _showStartupUpdatePrompt = MutableStateFlow(false)
+    val showStartupUpdatePrompt: StateFlow<Boolean> = _showStartupUpdatePrompt.asStateFlow()
 
     private val _conn = MutableStateFlow(ConnectionState.Connected)
     val conn: StateFlow<ConnectionState> = _conn.asStateFlow()
@@ -118,6 +127,7 @@ class AppViewModel(
 
     private var crashCheckRan = false
     private var batteryModalCheckRan = false
+    private var startupUpdateCheckRan = false
 
     fun setConn(state: ConnectionState) {
         _conn.value = state
@@ -298,4 +308,64 @@ class AppViewModel(
         systemPort.requestCurrentLocation(onLocation)
 
     fun openExternalUrl(url: String): Boolean = systemPort.openExternalUrl(url)
+
+    fun checkUpdatesOnLaunchIfEnabled() {
+        if (startupUpdateCheckRan) return
+        startupUpdateCheckRan = true
+        if (!updatePort.getAutoCheckUpdates()) return
+        viewModelScope.launch {
+            updatePort.checkForUpdates()
+            val settled = updatePort.state.first {
+                it !is AppUpdateState.Idle && it !is AppUpdateState.Checking
+            }
+            val releaseTag = when (settled) {
+                is AppUpdateState.Available -> settled.release.tagName
+                is AppUpdateState.ReadyToInstall -> settled.release.tagName
+                else -> null
+            }
+            if (releaseTag != null && releaseTag != updatePort.getSkippedUpdateTag()) {
+                _showStartupUpdatePrompt.value = true
+            }
+        }
+    }
+
+    fun retryStartupUpdateCheck() {
+        updatePort.checkForUpdates()
+    }
+
+    fun dismissStartupUpdatePrompt() {
+        _showStartupUpdatePrompt.value = false
+        updatePort.dismissError()
+    }
+
+    fun skipStartupUpdateVersion(tagName: String) {
+        updatePort.setSkippedUpdateTag(tagName)
+        _showStartupUpdatePrompt.value = false
+    }
+
+    fun downloadStartupUpdate(release: GitHubRelease) {
+        updatePort.downloadUpdate(release)
+    }
+
+    fun cancelStartupUpdateDownload() {
+        updatePort.cancelDownload()
+    }
+
+    fun canInstallUpdates(): Boolean = updatePort.canInstallPackages()
+
+    fun installPermissionSettingsIntent(): Intent = updatePort.installPermissionSettingsIntent()
+
+    fun installStartupUpdate(apkPath: String): Boolean {
+        val launched = updatePort.launchInstall(apkPath)
+        if (!launched) {
+            _events.tryEmit(AppEvent.ShowToast("Unable to open Android package installer"))
+        }
+        return launched
+    }
+
+    fun openUpdateReleasePage(url: String) {
+        if (!updatePort.openReleaseUrl(url)) {
+            _events.tryEmit(AppEvent.ShowToast("No browser app available"))
+        }
+    }
 }

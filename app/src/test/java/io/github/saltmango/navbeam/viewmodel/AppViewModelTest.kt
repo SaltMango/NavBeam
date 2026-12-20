@@ -6,6 +6,9 @@ import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.dash.profile.DashProfile
 import io.github.saltmango.navbeam.dash.profile.ImportedProfilePayload
 import io.github.saltmango.navbeam.dash.profile.UrlSafetyPolicy
+import io.github.saltmango.navbeam.update.AppUpdateState
+import io.github.saltmango.navbeam.update.GitHubRelease
+import io.github.saltmango.navbeam.update.ReleaseAsset
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -112,12 +115,37 @@ class AppViewModelTest {
         override fun openExternalUrl(url: String): Boolean = true
     }
 
+    private class FakeUpdatePort : AppUpdatePort {
+        override val state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+        var autoCheck = false
+        var skippedTag = ""
+        var checkCalls = 0
+        var nextStateOnCheck: AppUpdateState = AppUpdateState.UpToDate("1.3.4", 0L)
+        override fun currentVersionName(): String = "1.3.4"
+        override fun getAutoCheckUpdates(): Boolean = autoCheck
+        override fun setAutoCheckUpdates(enabled: Boolean) { autoCheck = enabled }
+        override fun getSkippedUpdateTag(): String = skippedTag
+        override fun setSkippedUpdateTag(tag: String) { skippedTag = tag }
+        override fun checkForUpdates() {
+            checkCalls++
+            state.value = nextStateOnCheck
+        }
+        override fun downloadUpdate(release: GitHubRelease) {}
+        override fun cancelDownload() {}
+        override fun dismissError() {}
+        override fun canInstallPackages(): Boolean = true
+        override fun installPermissionSettingsIntent(): Intent = Intent()
+        override fun launchInstall(apkPath: String): Boolean = true
+        override fun openReleaseUrl(url: String): Boolean = true
+    }
+
     private fun createVm(
         prefs: FakePrefs = FakePrefs(),
         importPort: FakeImportPort = FakeImportPort(),
         crashPort: FakeCrashPort = FakeCrashPort(),
         systemPort: FakeSystemPort = FakeSystemPort(),
         activeProfile: MutableStateFlow<DashProfile> = MutableStateFlow(DashProfile()),
+        updatePort: AppUpdatePort = NoOpAppUpdatePort,
     ) = AppViewModel(
         preferences = prefs,
         importPort = importPort,
@@ -125,6 +153,7 @@ class AppViewModelTest {
         systemPort = systemPort,
         activeProfile = activeProfile,
         dispatchers = testDispatchers(mainRule.dispatcher),
+        updatePort = updatePort,
     )
 
     @Test
@@ -274,5 +303,53 @@ class AppViewModelTest {
         vm.refreshSystemReadiness()
         assertEquals(1, events.size)
         job.cancel()
+    }
+
+    @Test
+    fun `checkUpdatesOnLaunchIfEnabled respects opt-in and skipped version`() = runTest {
+        val sampleRelease = GitHubRelease(
+            tagName = "v1.3.5",
+            versionName = "1.3.5",
+            name = "NavBeam v1.3.5",
+            body = "Fixes",
+            htmlUrl = "https://github.com/SaltMango/NavBeam/releases/tag/v1.3.5",
+            publishedAt = "2026-12-20T10:00:00Z",
+            apkAsset = ReleaseAsset("NavBeam-v1.3.5.apk", "https://github.com/SaltMango/NavBeam/releases/download/v1.3.5/NavBeam-v1.3.5.apk", 1024L),
+        )
+
+        val disabledPort = FakeUpdatePort().apply {
+            autoCheck = false
+            nextStateOnCheck = AppUpdateState.Available(sampleRelease)
+        }
+        val vmDisabled = createVm(updatePort = disabledPort)
+        vmDisabled.checkUpdatesOnLaunchIfEnabled()
+        advanceUntilIdle()
+        assertEquals(0, disabledPort.checkCalls)
+        assertFalse(vmDisabled.showStartupUpdatePrompt.value)
+
+        val enabledPort = FakeUpdatePort().apply {
+            autoCheck = true
+            nextStateOnCheck = AppUpdateState.Available(sampleRelease)
+        }
+        val vmEnabled = createVm(updatePort = enabledPort)
+        vmEnabled.checkUpdatesOnLaunchIfEnabled()
+        advanceUntilIdle()
+        assertEquals(1, enabledPort.checkCalls)
+        assertTrue(vmEnabled.showStartupUpdatePrompt.value)
+
+        vmEnabled.skipStartupUpdateVersion("v1.3.5")
+        assertFalse(vmEnabled.showStartupUpdatePrompt.value)
+        assertEquals("v1.3.5", enabledPort.skippedTag)
+
+        // Next session ignores skipped release tag.
+        val nextSessionPort = FakeUpdatePort().apply {
+            autoCheck = true
+            skippedTag = "v1.3.5"
+            nextStateOnCheck = AppUpdateState.Available(sampleRelease)
+        }
+        val nextSessionVm = createVm(updatePort = nextSessionPort)
+        nextSessionVm.checkUpdatesOnLaunchIfEnabled()
+        advanceUntilIdle()
+        assertFalse(nextSessionVm.showStartupUpdatePrompt.value)
     }
 }

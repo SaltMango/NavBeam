@@ -14,6 +14,8 @@ import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
+import io.github.saltmango.navbeam.update.AppUpdateState
+import io.github.saltmango.navbeam.update.GitHubRelease
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -57,6 +59,9 @@ data class MenuUiState(
     val exportingDiag: Boolean = false,
     val appVersion: String = "0",
     val downloadedZones: Set<InstalledZone> = emptySet(),
+    val autoCheckUpdates: Boolean = false,
+    val canInstallUpdates: Boolean = false,
+    val showUpdateDialog: Boolean = false,
 ) {
     val directionsApiKey get() = apiKeys[MapProviderMode.DIRECTIONS].orEmpty()
     val routesApiKey get() = apiKeys[MapProviderMode.ROUTES].orEmpty()
@@ -141,7 +146,10 @@ class MenuViewModel(
     val activeProfile: StateFlow<DashProfile>,
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val downloadedZonesFlow: StateFlow<Set<InstalledZone>> = MutableStateFlow(emptySet()),
+    private val updatePort: AppUpdatePort = NoOpAppUpdatePort,
 ) : ViewModel() {
+
+    val updateState: StateFlow<AppUpdateState> = updatePort.state
 
     private val _uiState = MutableStateFlow(readInitialState())
     val uiState: StateFlow<MenuUiState> = _uiState.asStateFlow()
@@ -195,6 +203,8 @@ class MenuViewModel(
             mediaAccessGranted = settings.isMediaAccessGranted(),
             appVersion = settings.appVersionName(),
             downloadedZones = downloadedZonesFlow.value,
+            autoCheckUpdates = updatePort.getAutoCheckUpdates(),
+            canInstallUpdates = updatePort.canInstallPackages(),
         )
     }
 
@@ -227,6 +237,8 @@ class MenuViewModel(
                 routeOptions = settings.getRouteOptions(),
                 voiceMode = settings.voiceMode.value,
                 mediaAccessGranted = settings.isMediaAccessGranted(),
+                autoCheckUpdates = updatePort.getAutoCheckUpdates(),
+                canInstallUpdates = updatePort.canInstallPackages(),
             )
         }
         refreshDiagSummary()
@@ -539,6 +551,67 @@ class MenuViewModel(
             val summary = withContext(dispatchers.io) { diagnostics.summary() }
             _uiState.update { it.copy(diagSummary = summary) }
             _events.tryEmit(MenuEvent.ShowToast("Diagnostic logs cleared"))
+        }
+    }
+
+    fun openUpdateDialog() {
+        _uiState.update {
+            it.copy(
+                showUpdateDialog = true,
+                canInstallUpdates = updatePort.canInstallPackages(),
+            )
+        }
+        val current = updatePort.state.value
+        if (current is AppUpdateState.Idle ||
+            current is AppUpdateState.UpToDate ||
+            current is AppUpdateState.Error
+        ) {
+            updatePort.checkForUpdates()
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+        updatePort.dismissError()
+    }
+
+    fun checkForUpdates() {
+        updatePort.checkForUpdates()
+    }
+
+    fun downloadUpdate(release: GitHubRelease) {
+        updatePort.downloadUpdate(release)
+    }
+
+    fun cancelUpdateDownload() {
+        updatePort.cancelDownload()
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        updatePort.setAutoCheckUpdates(enabled)
+        _uiState.update { it.copy(autoCheckUpdates = enabled) }
+    }
+
+    fun installUpdate(apkPath: String) {
+        val canInstall = updatePort.canInstallPackages()
+        _uiState.update { it.copy(canInstallUpdates = canInstall) }
+        if (!canInstall) {
+            _events.tryEmit(
+                MenuEvent.LaunchIntent(
+                    intent = updatePort.installPermissionSettingsIntent(),
+                    fallbackToast = "Unable to open install permission settings",
+                )
+            )
+            return
+        }
+        if (!updatePort.launchInstall(apkPath)) {
+            _events.tryEmit(MenuEvent.ShowToast("Unable to open Android package installer"))
+        }
+    }
+
+    fun openUpdateReleasePage(url: String) {
+        if (!updatePort.openReleaseUrl(url)) {
+            _events.tryEmit(MenuEvent.ShowToast("No browser app available"))
         }
     }
 }

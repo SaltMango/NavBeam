@@ -54,10 +54,15 @@ import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.rides.RideRepository
 import io.github.saltmango.navbeam.rides.RideStore
 import io.github.saltmango.navbeam.rides.SqliteRideStore
+import io.github.saltmango.navbeam.update.AndroidApkInstaller
+import io.github.saltmango.navbeam.update.AppUpdateState
+import io.github.saltmango.navbeam.update.GitHubAppUpdater
+import io.github.saltmango.navbeam.update.GitHubRelease
 import io.github.saltmango.navbeam.viewmodel.AppCrashReportPort
 import io.github.saltmango.navbeam.viewmodel.AppPreferencesPort
 import io.github.saltmango.navbeam.viewmodel.AppProfileImportPort
 import io.github.saltmango.navbeam.viewmodel.AppSystemPort
+import io.github.saltmango.navbeam.viewmodel.AppUpdatePort
 import io.github.saltmango.navbeam.viewmodel.CrashReportUiState
 import io.github.saltmango.navbeam.viewmodel.DashSettingsPort
 import io.github.saltmango.navbeam.viewmodel.MenuDiagnosticsPort
@@ -539,6 +544,40 @@ class AppContainer(context: Context) {
             }
 
             override fun clearLogs(): Int = DiagLogStore.clearLogs(appContext)
+        }
+    }
+
+    val apkInstaller: AndroidApkInstaller by lazy {
+        AndroidApkInstaller(appContext)
+    }
+
+    val appUpdater: GitHubAppUpdater by lazy {
+        GitHubAppUpdater(
+            updatesDir = File(appContext.cacheDir, "updates"),
+            currentVersionProvider = { BuildConfig.VERSION_NAME },
+            scope = applicationScope,
+            dispatchers = appDispatchers,
+            timeSource = timeSource,
+            apkPackageValidator = { apkFile -> apkInstaller.isValidNavBeamApk(apkFile) },
+        )
+    }
+
+    val appUpdatePort: AppUpdatePort by lazy {
+        object : AppUpdatePort {
+            override val state: StateFlow<AppUpdateState> = appUpdater.state
+            override fun currentVersionName(): String = BuildConfig.VERSION_NAME
+            override fun getAutoCheckUpdates(): Boolean = SettingsStore.getAutoCheckUpdates(appContext)
+            override fun setAutoCheckUpdates(enabled: Boolean) = SettingsStore.setAutoCheckUpdates(appContext, enabled)
+            override fun getSkippedUpdateTag(): String = SettingsStore.getSkippedUpdateTag(appContext)
+            override fun setSkippedUpdateTag(tag: String) = SettingsStore.setSkippedUpdateTag(appContext, tag)
+            override fun checkForUpdates() = appUpdater.checkForUpdates()
+            override fun downloadUpdate(release: GitHubRelease) = appUpdater.downloadUpdate(release)
+            override fun cancelDownload() = appUpdater.cancelDownload()
+            override fun dismissError() = appUpdater.dismissError()
+            override fun canInstallPackages(): Boolean = apkInstaller.canInstallPackages()
+            override fun installPermissionSettingsIntent(): Intent = apkInstaller.installPermissionSettingsIntent()
+            override fun launchInstall(apkPath: String): Boolean = apkInstaller.launchInstall(apkPath)
+            override fun openReleaseUrl(url: String): Boolean = appSystemPort.openExternalUrl(url)
         }
     }
 

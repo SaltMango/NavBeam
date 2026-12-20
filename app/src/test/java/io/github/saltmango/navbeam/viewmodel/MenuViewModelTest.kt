@@ -12,6 +12,8 @@ import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
+import io.github.saltmango.navbeam.update.AppUpdateState
+import io.github.saltmango.navbeam.update.GitHubRelease
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -490,5 +492,68 @@ class MenuViewModelTest {
         vm.setRouteLineAnimated(true)
         assertTrue(vm.uiState.value.routeLineAnimated)
         assertTrue(settings.isRouteLineAnimated())
+    }
+
+    @Test
+    fun appUpdateDialogTriggersCheckPersistsAutoCheckAndRoutesInstallPermission() = runTest {
+        val fakeUpdatePort = object : AppUpdatePort {
+            override val state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+            var autoCheck = false
+            var canInstall = false
+            var checkCalls = 0
+            var launchedInstallPath: String? = null
+            override fun currentVersionName(): String = "1.3.4"
+            override fun getAutoCheckUpdates(): Boolean = autoCheck
+            override fun setAutoCheckUpdates(enabled: Boolean) { autoCheck = enabled }
+            override fun getSkippedUpdateTag(): String = ""
+            override fun setSkippedUpdateTag(tag: String) {}
+            override fun checkForUpdates() { checkCalls++ }
+            override fun downloadUpdate(release: GitHubRelease) {}
+            override fun cancelDownload() {}
+            override fun dismissError() {}
+            override fun canInstallPackages(): Boolean = canInstall
+            override fun installPermissionSettingsIntent(): Intent = Intent("test.INSTALL_PERM")
+            override fun launchInstall(apkPath: String): Boolean {
+                launchedInstallPath = apkPath
+                return true
+            }
+            override fun openReleaseUrl(url: String): Boolean = true
+        }
+
+        val vm = MenuViewModel(
+            settings = FakeSettingsPort(),
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+            updatePort = fakeUpdatePort,
+        )
+        val events = mutableListOf<MenuEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events.add(it) }
+        }
+
+        assertFalse(vm.uiState.value.showUpdateDialog)
+        vm.openUpdateDialog()
+        assertTrue(vm.uiState.value.showUpdateDialog)
+        assertEquals(1, fakeUpdatePort.checkCalls)
+
+        vm.setAutoCheckUpdates(true)
+        assertTrue(vm.uiState.value.autoCheckUpdates)
+        assertTrue(fakeUpdatePort.autoCheck)
+
+        // Without package install permission, launches settings intent instead of installer.
+        vm.installUpdate("/cache/updates/NavBeam-v1.3.5.apk")
+        assertEquals(1, events.size)
+        assertTrue(events.single() is MenuEvent.LaunchIntent)
+        assertEquals(null, fakeUpdatePort.launchedInstallPath)
+
+        // Once granted, launches APK installer directly.
+        fakeUpdatePort.canInstall = true
+        vm.installUpdate("/cache/updates/NavBeam-v1.3.5.apk")
+        assertEquals("/cache/updates/NavBeam-v1.3.5.apk", fakeUpdatePort.launchedInstallPath)
+
+        vm.dismissUpdateDialog()
+        assertFalse(vm.uiState.value.showUpdateDialog)
+        job.cancel()
     }
 }

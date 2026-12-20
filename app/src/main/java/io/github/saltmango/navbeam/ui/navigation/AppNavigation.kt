@@ -46,7 +46,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.AppUpdateDialog
 import io.github.saltmango.navbeam.ui.components.BatteryOptimizationDialog
 import io.github.saltmango.navbeam.ui.components.CrashReportDialog
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
@@ -126,10 +128,12 @@ fun AppNavigation(
         appViewModel.refreshSystemReadiness()
     }
 
+    var canInstallUpdates by remember { mutableStateOf(appViewModel.canInstallUpdates()) }
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 appViewModel.refreshSystemReadiness()
+                canInstallUpdates = appViewModel.canInstallUpdates()
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -166,6 +170,7 @@ fun AppNavigation(
         }
         if (currentRoute == Screen.Home.route) {
             appViewModel.checkBatteryOptimizationModal()
+            appViewModel.checkUpdatesOnLaunchIfEnabled()
         }
     }
 
@@ -191,6 +196,8 @@ fun AppNavigation(
     val incomingProfileImport by appViewModel.incomingProfileImport.collectAsState()
     val pendingCrashReport by appViewModel.pendingCrashReport.collectAsState()
     val showBatteryOptimizationModal by appViewModel.showBatteryOptimizationModal.collectAsState()
+    val updateState by appViewModel.updateState.collectAsState()
+    val showStartupUpdatePrompt by appViewModel.showStartupUpdatePrompt.collectAsState()
 
     LaunchedEffect(routeState.destination?.lat, routeState.destination?.lng) {
         val d = routeState.destination
@@ -472,6 +479,36 @@ fun AppNavigation(
                     },
                     onLater = appViewModel::dismissBatteryOptimizationModal,
                     onNeverShow = appViewModel::neverShowBatteryOptimizationModal,
+                )
+            }
+
+            if (showStartupUpdatePrompt &&
+                currentRoute == Screen.Home.route &&
+                pendingCrashReport == null &&
+                !showBatteryOptimizationModal
+            ) {
+                AppUpdateDialog(
+                    state = updateState,
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    canInstallPackages = canInstallUpdates,
+                    showSkipVersion = true,
+                    onCheckAgain = appViewModel::retryStartupUpdateCheck,
+                    onDownload = appViewModel::downloadStartupUpdate,
+                    onCancelDownload = appViewModel::cancelStartupUpdateDownload,
+                    onInstall = { apkPath ->
+                        if (!appViewModel.canInstallUpdates()) {
+                            runCatching {
+                                ctx.startActivity(appViewModel.installPermissionSettingsIntent())
+                            }.onFailure {
+                                Toast.makeText(ctx, "Unable to open install permission settings", Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            appViewModel.installStartupUpdate(apkPath)
+                        }
+                    },
+                    onSkipVersion = appViewModel::skipStartupUpdateVersion,
+                    onViewOnGitHub = appViewModel::openUpdateReleasePage,
+                    onDismiss = appViewModel::dismissStartupUpdatePrompt,
                 )
             }
 

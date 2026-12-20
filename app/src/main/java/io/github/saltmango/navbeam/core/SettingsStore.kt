@@ -80,6 +80,8 @@ object SettingsStore {
     private const val KEY_AVOID_HIGHWAYS = "route_avoid_highways"
     private const val KEY_AVOID_FERRIES = "route_avoid_ferries"
     private const val KEY_ROUTE_TRAVEL_MODE = "route_travel_mode"
+    private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+    private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -675,5 +677,21 @@ object SettingsStore {
             else -> return
         }
         prefs(context).edit().putInt(key, value).apply()
+    }
+
+    /** Optional opt-in check against GitHub Releases when the app starts. */
+    fun getAutoCheckUpdates(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_CHECK_UPDATES, false)
+
+    fun setAutoCheckUpdates(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_CHECK_UPDATES, value).apply()
+    }
+
+    /** Release tag (e.g. `v1.3.5`) dismissed by the rider for startup update prompts. */
+    fun getSkippedUpdateTag(context: Context): String =
+        prefs(context).getString(KEY_SKIPPED_UPDATE_TAG, "") ?: ""
+
+    fun setSkippedUpdateTag(context: Context, tag: String) {
+        prefs(context).edit().putString(KEY_SKIPPED_UPDATE_TAG, tag).apply()
     }
 }

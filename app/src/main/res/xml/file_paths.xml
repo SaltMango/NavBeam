@@ -6,4 +6,6 @@
     <cache-path name="diag" path="diag/" />
     <!-- Exported hardware profile files (.navbeam) shared via FileProvider. -->
     <cache-path name="shared_profiles" path="shared_profiles/" />
+    <!-- Downloaded GitHub release APKs staged for system PackageInstaller. -->
+    <cache-path name="updates" path="updates/" />
 </paths>

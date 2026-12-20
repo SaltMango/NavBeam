@@ -30,6 +30,7 @@ import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
+import io.github.saltmango.navbeam.update.AppUpdateState
 import io.github.saltmango.navbeam.viewmodel.AppViewModel
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
 import io.github.saltmango.navbeam.viewmodel.MenuEvent
@@ -47,6 +48,7 @@ fun MenuScreen(
     val dashUi by dashViewModel.ui.collectAsState()
     val themeMode by appViewModel.themeMode.collectAsState()
     val uiState by menuViewModel.uiState.collectAsState()
+    val updateState by menuViewModel.updateState.collectAsState()
     val activeProfile by menuViewModel.activeProfile.collectAsState()
     val ctx = LocalContext.current
 
@@ -567,6 +569,89 @@ fun MenuScreen(
                 )
             }
 
+            NavBeamSection("App Updates") {
+                val (updateTitle, updateSub, updateChip) = when (val st = updateState) {
+                    AppUpdateState.Idle -> Triple(
+                        "Check for updates",
+                        "Current version v${uiState.appVersion} · GitHub Releases",
+                        null,
+                    )
+                    AppUpdateState.Checking -> Triple(
+                        "Checking for updates…",
+                        "Current version v${uiState.appVersion}",
+                        null,
+                    )
+                    is AppUpdateState.UpToDate -> Triple(
+                        "Up to date",
+                        "Current version v${st.currentVersion} · Tap to recheck",
+                        null,
+                    )
+                    is AppUpdateState.Available -> Triple(
+                        "Update available",
+                        "v${uiState.appVersion} → v${st.release.versionName} · Tap to view & install",
+                        "v${st.release.versionName}",
+                    )
+                    is AppUpdateState.Downloading -> {
+                        val pct = if (st.totalBytes > 0L) {
+                            "${((st.downloadedBytes * 100L) / st.totalBytes).coerceIn(0L, 100L)}%"
+                        } else {
+                            "…"
+                        }
+                        Triple(
+                            "Downloading update…",
+                            "NavBeam v${st.release.versionName} ($pct)",
+                            pct,
+                        )
+                    }
+                    is AppUpdateState.ReadyToInstall -> Triple(
+                        "Ready to install",
+                        "NavBeam v${st.release.versionName} downloaded · Tap to install",
+                        "Install",
+                    )
+                    is AppUpdateState.Error -> Triple(
+                        "Check for updates",
+                        st.message,
+                        null,
+                    )
+                }
+                NavBeamRow(
+                    icon = NavBeamIcons.Download,
+                    iconTone = when (updateState) {
+                        is AppUpdateState.Available,
+                        is AppUpdateState.Downloading,
+                        is AppUpdateState.ReadyToInstall,
+                        -> IconTone.Primary
+                        is AppUpdateState.Error -> IconTone.Alert
+                        is AppUpdateState.UpToDate -> IconTone.Success
+                        else -> IconTone.Neutral
+                    },
+                    title = updateTitle,
+                    sub = updateSub,
+                    trailingIcon = updateChip == null,
+                    trailingContent = updateChip?.let { chipLabel ->
+                        {
+                            NavBeamChip(
+                                label = chipLabel,
+                                tone = ChipTone.Primary,
+                                dot = updateState is AppUpdateState.Available ||
+                                    updateState is AppUpdateState.ReadyToInstall,
+                            )
+                        }
+                    },
+                    onClick = menuViewModel::openUpdateDialog,
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Sync,
+                    title = "Check automatically on launch",
+                    sub = if (uiState.autoCheckUpdates) "Checks GitHub Releases once at app startup"
+                    else "Disabled · check manually from this screen",
+                    trailingContent = {
+                        NavBeamToggle(uiState.autoCheckUpdates) { menuViewModel.setAutoCheckUpdates(it) }
+                    },
+                )
+            }
+
             NavBeamSection("Legal & Attribution") {
                 NavBeamRow(
                     icon = NavBeamIcons.Map,
@@ -680,6 +765,20 @@ fun MenuScreen(
             isGranted = uiState.mediaAccessGranted,
             onConfirm = menuViewModel::confirmNotificationAccessSettings,
             onDismiss = menuViewModel::dismissNotificationAccessDisclosure,
+        )
+    }
+
+    if (uiState.showUpdateDialog) {
+        AppUpdateDialog(
+            state = updateState,
+            currentVersion = uiState.appVersion,
+            canInstallPackages = uiState.canInstallUpdates,
+            onCheckAgain = menuViewModel::checkForUpdates,
+            onDownload = menuViewModel::downloadUpdate,
+            onCancelDownload = menuViewModel::cancelUpdateDownload,
+            onInstall = menuViewModel::installUpdate,
+            onViewOnGitHub = menuViewModel::openUpdateReleasePage,
+            onDismiss = menuViewModel::dismissUpdateDialog,
         )
     }
 }
