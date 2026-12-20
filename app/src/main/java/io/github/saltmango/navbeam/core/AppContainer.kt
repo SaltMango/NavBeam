@@ -347,6 +347,10 @@ class AppContainer(context: Context) {
             override fun setProfileSkipped(value: Boolean) = SettingsStore.setProfileSkipped(appContext, value)
             override fun getTheme(): String = SettingsStore.getTheme(appContext)
             override fun setTheme(value: String) = SettingsStore.setTheme(appContext, value)
+            override fun isNonLocationPermissionsPromptShown(): Boolean =
+                SettingsStore.isNonLocationPermissionsPromptShown(appContext)
+            override fun setNonLocationPermissionsPromptShown(value: Boolean) =
+                SettingsStore.setNonLocationPermissionsPromptShown(appContext, value)
         }
     }
 
@@ -575,7 +579,10 @@ class AppContainer(context: Context) {
             override fun cancelDownload() = appUpdater.cancelDownload()
             override fun dismissError() = appUpdater.dismissError()
             override fun canInstallPackages(): Boolean = apkInstaller.canInstallPackages()
-            override fun installPermissionSettingsIntent(): Intent = apkInstaller.installPermissionSettingsIntent()
+            override fun installPermissionSettingsIntent(forActivityResult: Boolean): Intent =
+                apkInstaller.installPermissionSettingsIntent(forActivityResult)
+            override fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean): Intent =
+                apkInstaller.fallbackInstallPermissionSettingsIntent(forActivityResult)
             override fun launchInstall(apkPath: String): Boolean = apkInstaller.launchInstall(apkPath)
             override fun openReleaseUrl(url: String): Boolean = appSystemPort.openExternalUrl(url)
         }

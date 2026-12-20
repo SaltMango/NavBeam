@@ -50,17 +50,21 @@ object DeviceReadiness {
     }
 
     @SuppressLint("BatteryLife")
-    fun batteryExemptionIntent(ctx: Context): Intent =
+    fun batteryExemptionIntent(ctx: Context, forActivityResult: Boolean = false): Intent =
         Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
             Uri.parse("package:${ctx.packageName}"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ).apply {
+            if (!forActivityResult) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
-    fun appSettingsIntent(ctx: Context): Intent =
+    fun appSettingsIntent(ctx: Context, forActivityResult: Boolean = false): Intent =
         Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:${ctx.packageName}"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ).apply {
+            if (!forActivityResult) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
     fun locationServicesEnabled(ctx: Context): Boolean = runCatching {
         (ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager).isLocationEnabled

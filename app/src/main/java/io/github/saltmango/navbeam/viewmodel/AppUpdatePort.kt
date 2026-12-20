@@ -18,7 +18,8 @@ interface AppUpdatePort {
     fun cancelDownload()
     fun dismissError()
     fun canInstallPackages(): Boolean
-    fun installPermissionSettingsIntent(): Intent
+    fun installPermissionSettingsIntent(forActivityResult: Boolean = false): Intent
+    fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean = false): Intent = Intent()
     fun launchInstall(apkPath: String): Boolean
     fun openReleaseUrl(url: String): Boolean
 }
@@ -35,7 +36,7 @@ object NoOpAppUpdatePort : AppUpdatePort {
     override fun cancelDownload() {}
     override fun dismissError() {}
     override fun canInstallPackages(): Boolean = false
-    override fun installPermissionSettingsIntent(): Intent = Intent()
+    override fun installPermissionSettingsIntent(forActivityResult: Boolean): Intent = Intent()
     override fun launchInstall(apkPath: String): Boolean = false
     override fun openReleaseUrl(url: String): Boolean = false
 }

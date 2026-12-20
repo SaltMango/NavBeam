@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Check
@@ -86,6 +87,7 @@ object NavBeamIcons {
     val Recenter      = Icons.Outlined.MyLocation
     val Cross         = Icons.Outlined.GpsFixed
     val Mic           = Icons.Outlined.Mic
+    val Phone         = Icons.Outlined.Call
     val Bell          = Icons.Outlined.Notifications
     val Check         = Icons.Outlined.Check
     val X             = Icons.Outlined.Close

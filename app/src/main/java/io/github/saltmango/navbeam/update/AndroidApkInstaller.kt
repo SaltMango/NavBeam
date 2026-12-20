@@ -21,11 +21,22 @@ class AndroidApkInstaller(
     fun canInstallPackages(): Boolean =
         appContext.packageManager.canRequestPackageInstalls()
 
-    fun installPermissionSettingsIntent(): Intent =
+    fun installPermissionSettingsIntent(forActivityResult: Boolean = false): Intent =
         Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             "package:${appContext.packageName}".toUri(),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ).apply {
+            if (!forActivityResult) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+    fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean = false): Intent =
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            if (!forActivityResult) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
 
     fun isValidNavBeamApk(apkFile: File): Boolean = runCatching {
         if (!apkFile.isFile || apkFile.length() <= 0L) return@runCatching false

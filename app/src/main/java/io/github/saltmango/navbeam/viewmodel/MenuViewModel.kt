@@ -62,6 +62,8 @@ data class MenuUiState(
     val autoCheckUpdates: Boolean = false,
     val canInstallUpdates: Boolean = false,
     val showUpdateDialog: Boolean = false,
+    val showInstallPermissionDisclosure: Boolean = false,
+    val showPermissionsDialog: Boolean = false,
 ) {
     val directionsApiKey get() = apiKeys[MapProviderMode.DIRECTIONS].orEmpty()
     val routesApiKey get() = apiKeys[MapProviderMode.ROUTES].orEmpty()
@@ -71,6 +73,10 @@ data class MenuUiState(
 sealed interface MenuEvent {
     data class ShowToast(val message: String) : MenuEvent
     data class LaunchIntent(val intent: Intent, val fallbackToast: String? = null) : MenuEvent
+    data class RequestInstallPermission(
+        val primaryIntent: Intent,
+        val fallbackIntent: Intent,
+    ) : MenuEvent
 }
 
 interface MenuSettingsPort {
@@ -156,6 +162,8 @@ class MenuViewModel(
 
     private val _events = MutableSharedFlow<MenuEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<MenuEvent> = _events.asSharedFlow()
+
+    private var pendingInstallApkPath: String? = null
 
     init {
         viewModelScope.launch(dispatchers.main) {
@@ -508,6 +516,14 @@ class MenuViewModel(
         )
     }
 
+    fun openPermissionsDialog() {
+        _uiState.update { it.copy(showPermissionsDialog = true) }
+    }
+
+    fun dismissPermissionsDialog() {
+        _uiState.update { it.copy(showPermissionsDialog = false) }
+    }
+
     fun reportDiagnosticsOnGitHub() {
         if (_uiState.value.exportingDiag) return
         _uiState.update { it.copy(exportingDiag = true) }
@@ -590,20 +606,63 @@ class MenuViewModel(
     fun setAutoCheckUpdates(enabled: Boolean) {
         updatePort.setAutoCheckUpdates(enabled)
         _uiState.update { it.copy(autoCheckUpdates = enabled) }
+        if (enabled && !updatePort.canInstallPackages()) {
+            _uiState.update { it.copy(showInstallPermissionDisclosure = true) }
+        }
+    }
+
+    fun requestInstallPermissionSettings() {
+        _uiState.update {
+            it.copy(
+                canInstallUpdates = updatePort.canInstallPackages(),
+                showInstallPermissionDisclosure = true,
+            )
+        }
+    }
+
+    fun dismissInstallPermissionDisclosure() {
+        _uiState.update { it.copy(showInstallPermissionDisclosure = false) }
+    }
+
+    fun confirmInstallPermissionSettings() {
+        _uiState.update { it.copy(showInstallPermissionDisclosure = false) }
+        emitRequestInstallPermission()
+    }
+
+    fun requestInstallPermissionFromUpdateDialog() {
+        emitRequestInstallPermission()
+    }
+
+    fun onInstallPermissionResult() {
+        val canInstall = updatePort.canInstallPackages()
+        _uiState.update { it.copy(canInstallUpdates = canInstall) }
+        val pendingPath = pendingInstallApkPath
+        pendingInstallApkPath = null
+        if (canInstall && pendingPath != null) {
+            if (!updatePort.launchInstall(pendingPath)) {
+                _events.tryEmit(MenuEvent.ShowToast("Unable to open Android package installer"))
+            }
+        }
+    }
+
+    private fun emitRequestInstallPermission() {
+        _events.tryEmit(
+            MenuEvent.RequestInstallPermission(
+                primaryIntent = updatePort.installPermissionSettingsIntent(forActivityResult = true),
+                fallbackIntent = updatePort.fallbackInstallPermissionSettingsIntent(forActivityResult = true),
+            )
+        )
     }
 
     fun installUpdate(apkPath: String) {
         val canInstall = updatePort.canInstallPackages()
         _uiState.update { it.copy(canInstallUpdates = canInstall) }
         if (!canInstall) {
-            _events.tryEmit(
-                MenuEvent.LaunchIntent(
-                    intent = updatePort.installPermissionSettingsIntent(),
-                    fallbackToast = "Unable to open install permission settings",
-                )
-            )
+            pendingInstallApkPath = apkPath
+            emitRequestInstallPermission()
             return
         }
+        pendingInstallApkPath = null
         if (!updatePort.launchInstall(apkPath)) {
             _events.tryEmit(MenuEvent.ShowToast("Unable to open Android package installer"))
         }

@@ -156,6 +156,7 @@ fun RouteScreen(
                         }
                     }
                 }
+                is MenuEvent.RequestInstallPermission -> Unit
             }
         }
     }

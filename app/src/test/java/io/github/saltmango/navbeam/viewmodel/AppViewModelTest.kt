@@ -63,12 +63,17 @@ class AppViewModelTest {
         var onboardedState = false
         var skippedState = false
         var themeState = "System"
+        var nonLocationPermissionsPromptShownState = false
         override fun isOnboarded(): Boolean = onboardedState
         override fun setOnboarded(value: Boolean) { onboardedState = value }
         override fun isProfileSkipped(): Boolean = skippedState
         override fun setProfileSkipped(value: Boolean) { skippedState = value }
         override fun getTheme(): String = themeState
         override fun setTheme(value: String) { themeState = value }
+        override fun isNonLocationPermissionsPromptShown(): Boolean = nonLocationPermissionsPromptShownState
+        override fun setNonLocationPermissionsPromptShown(value: Boolean) {
+            nonLocationPermissionsPromptShownState = value
+        }
     }
 
     private class FakeImportPort : AppProfileImportPort {
@@ -134,7 +139,7 @@ class AppViewModelTest {
         override fun cancelDownload() {}
         override fun dismissError() {}
         override fun canInstallPackages(): Boolean = true
-        override fun installPermissionSettingsIntent(): Intent = Intent()
+        override fun installPermissionSettingsIntent(forActivityResult: Boolean): Intent = Intent()
         override fun launchInstall(apkPath: String): Boolean = true
         override fun openReleaseUrl(url: String): Boolean = true
     }
@@ -351,5 +356,24 @@ class AppViewModelTest {
         nextSessionVm.checkUpdatesOnLaunchIfEnabled()
         advanceUntilIdle()
         assertFalse(nextSessionVm.showStartupUpdatePrompt.value)
+    }
+
+    @Test
+    fun `checkFirstTimePermissionsModal opens only on first launch and persists dismissal`() {
+        val prefs = FakePrefs()
+        val vm = createVm(prefs = prefs)
+
+        assertFalse(vm.showFirstTimePermissionsModal.value)
+        assertTrue(vm.checkFirstTimePermissionsModal())
+        assertTrue(vm.showFirstTimePermissionsModal.value)
+
+        vm.dismissFirstTimePermissionsModal()
+        assertFalse(vm.showFirstTimePermissionsModal.value)
+        assertTrue(prefs.nonLocationPermissionsPromptShownState)
+
+        // Subsequent session does not open the first-time modal again.
+        val nextSessionVm = createVm(prefs = prefs)
+        assertFalse(nextSessionVm.checkFirstTimePermissionsModal())
+        assertFalse(nextSessionVm.showFirstTimePermissionsModal.value)
     }
 }

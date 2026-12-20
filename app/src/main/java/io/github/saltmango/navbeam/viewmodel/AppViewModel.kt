@@ -49,6 +49,8 @@ interface AppPreferencesPort {
     fun setProfileSkipped(value: Boolean)
     fun getTheme(): String
     fun setTheme(value: String)
+    fun isNonLocationPermissionsPromptShown(): Boolean = false
+    fun setNonLocationPermissionsPromptShown(value: Boolean) {}
 }
 
 interface AppProfileImportPort {
@@ -122,11 +124,15 @@ class AppViewModel(
     private val _showBatteryOptimizationModal = MutableStateFlow(false)
     val showBatteryOptimizationModal: StateFlow<Boolean> = _showBatteryOptimizationModal.asStateFlow()
 
+    private val _showFirstTimePermissionsModal = MutableStateFlow(false)
+    val showFirstTimePermissionsModal: StateFlow<Boolean> = _showFirstTimePermissionsModal.asStateFlow()
+
     private val _events = MutableSharedFlow<AppEvent>(extraBufferCapacity = 4)
     val events: SharedFlow<AppEvent> = _events.asSharedFlow()
 
     private var crashCheckRan = false
     private var batteryModalCheckRan = false
+    private var firstTimePermissionsCheckRan = false
     private var startupUpdateCheckRan = false
 
     fun setConn(state: ConnectionState) {
@@ -293,6 +299,21 @@ class AppViewModel(
         _showBatteryOptimizationModal.value = false
     }
 
+    fun checkFirstTimePermissionsModal(): Boolean {
+        if (firstTimePermissionsCheckRan) return _showFirstTimePermissionsModal.value
+        firstTimePermissionsCheckRan = true
+        if (!preferences.isNonLocationPermissionsPromptShown()) {
+            _showFirstTimePermissionsModal.value = true
+            return true
+        }
+        return false
+    }
+
+    fun dismissFirstTimePermissionsModal() {
+        preferences.setNonLocationPermissionsPromptShown(true)
+        _showFirstTimePermissionsModal.value = false
+    }
+
     fun consumeBatteryExemptionPromptIfNeeded(): Intent? {
         if (!systemPort.shouldPromptBatteryExemption()) return null
         systemPort.markBatteryExemptionAsked()
@@ -353,7 +374,11 @@ class AppViewModel(
 
     fun canInstallUpdates(): Boolean = updatePort.canInstallPackages()
 
-    fun installPermissionSettingsIntent(): Intent = updatePort.installPermissionSettingsIntent()
+    fun installPermissionSettingsIntent(forActivityResult: Boolean = false): Intent =
+        updatePort.installPermissionSettingsIntent(forActivityResult)
+
+    fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean = false): Intent =
+        updatePort.fallbackInstallPermissionSettingsIntent(forActivityResult)
 
     fun installStartupUpdate(apkPath: String): Boolean {
         val launched = updatePort.launchInstall(apkPath)

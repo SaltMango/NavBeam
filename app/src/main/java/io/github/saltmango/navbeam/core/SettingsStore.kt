@@ -82,6 +82,7 @@ object SettingsStore {
     private const val KEY_ROUTE_TRAVEL_MODE = "route_travel_mode"
     private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
+    private const val KEY_NON_LOCATION_PERMISSIONS_SHOWN = "non_location_permissions_prompt_shown"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -693,5 +694,13 @@ object SettingsStore {
 
     fun setSkippedUpdateTag(context: Context, tag: String) {
         prefs(context).edit().putString(KEY_SKIPPED_UPDATE_TAG, tag).apply()
+    }
+
+    /** True once the initial non-location permissions modal on Home has been shown/dismissed. */
+    fun isNonLocationPermissionsPromptShown(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NON_LOCATION_PERMISSIONS_SHOWN, false)
+
+    fun setNonLocationPermissionsPromptShown(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NON_LOCATION_PERMISSIONS_SHOWN, value).apply()
     }
 }

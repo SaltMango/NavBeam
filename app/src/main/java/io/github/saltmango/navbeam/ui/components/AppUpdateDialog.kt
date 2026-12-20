@@ -51,6 +51,7 @@ fun AppUpdateDialog(
     onDownload: (GitHubRelease) -> Unit,
     onCancelDownload: () -> Unit,
     onInstall: (apkPath: String) -> Unit,
+    onRequestInstallPermission: (() -> Unit)? = null,
     onSkipVersion: ((tagName: String) -> Unit)? = null,
     onViewOnGitHub: (url: String) -> Unit,
     onDismiss: () -> Unit,
@@ -241,6 +242,40 @@ fun AppUpdateDialog(
 
                         ReleaseNotesBox(body = release.body)
 
+                        if (!canInstallPackages && onRequestInstallPermission != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.warnTint)
+                                    .border(1.dp, colors.warn.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onRequestInstallPermission)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Install permission required",
+                                        color = colors.warn,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = GeistFamily,
+                                    )
+                                    Text(
+                                        text = "Allow \"Install unknown apps\" for NavBeam to apply this update.",
+                                        color = colors.textMid,
+                                        fontSize = 11.5.sp,
+                                        fontFamily = GeistFamily,
+                                    )
+                                }
+                                NavBeamChip(
+                                    label = "Allow",
+                                    tone = ChipTone.Warn,
+                                )
+                            }
+                        }
+
                         GitHubReleaseLink(
                             url = release.htmlUrl,
                             onClick = onViewOnGitHub,
@@ -423,7 +458,7 @@ fun AppUpdateDialog(
 
                     is AppUpdateState.ReadyToInstall -> {
                         NavBeamButton(
-                            label = if (canInstallPackages) "Install update" else "Allow app installs",
+                            label = if (canInstallPackages) "Install update" else "Allow & install update",
                             icon = if (canInstallPackages) NavBeamIcons.Check else NavBeamIcons.OpenInNew,
                             variant = BtnVariant.Primary,
                             size = BtnSize.Md,
@@ -524,4 +559,147 @@ private fun formatApkSize(bytes: Long): String = when {
     bytes < 1024L -> "$bytes B"
     bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
     else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+}
+
+@Composable
+fun InstallAppsPermissionDisclosureDialog(
+    isGranted: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val dialogShape = RoundedCornerShape(24.dp)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .widthIn(max = 420.dp)
+                .shadow(
+                    elevation = 24.dp,
+                    shape = dialogShape,
+                    ambientColor = colors.shadow,
+                    spotColor = colors.shadow,
+                )
+                .clip(dialogShape)
+                .background(colors.surf1)
+                .border(1.dp, colors.line, dialogShape),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 16.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(colors.primaryTint)
+                        .border(1.dp, colors.primary.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Verified,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Install app updates",
+                        color = colors.textHi,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistFamily,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (isGranted) "Currently allowed" else "Required for GitHub self-updates",
+                        color = colors.textLo,
+                        fontSize = 12.sp,
+                        fontFamily = GeistFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(colors.surf2)
+                        .border(1.dp, colors.line, CircleShape)
+                        .clickable(onClick = onDismiss),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.X,
+                        contentDescription = "Close",
+                        tint = colors.textMid,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            NavBeamDivider()
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+            ) {
+                Text(
+                    text = "Because NavBeam updates directly from GitHub Releases instead of an app store, Android requires enabling \"Allow from this source\" for NavBeam.",
+                    color = colors.textMid,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    fontFamily = GeistFamily,
+                )
+                Text(
+                    text = "NavBeam only installs APKs downloaded from github.com/SaltMango/NavBeam after verifying their SHA-256 checksum and package ID.",
+                    color = colors.textLo,
+                    fontSize = 12.sp,
+                    lineHeight = 17.5.sp,
+                    fontFamily = GeistFamily,
+                )
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
+            ) {
+                NavBeamButton(
+                    label = if (isGranted) "Open Settings" else "Continue to Settings",
+                    icon = NavBeamIcons.OpenInNew,
+                    variant = BtnVariant.Primary,
+                    size = BtnSize.Md,
+                    onClick = onConfirm,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                NavBeamButton(
+                    label = if (isGranted) "Close" else "Not now",
+                    variant = BtnVariant.Ghost,
+                    size = BtnSize.Sm,
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
 }

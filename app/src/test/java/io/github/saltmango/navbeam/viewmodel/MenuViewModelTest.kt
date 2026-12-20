@@ -512,7 +512,10 @@ class MenuViewModelTest {
             override fun cancelDownload() {}
             override fun dismissError() {}
             override fun canInstallPackages(): Boolean = canInstall
-            override fun installPermissionSettingsIntent(): Intent = Intent("test.INSTALL_PERM")
+            override fun installPermissionSettingsIntent(forActivityResult: Boolean): Intent =
+                Intent("test.INSTALL_PERM")
+            override fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean): Intent =
+                Intent("test.INSTALL_PERM_FALLBACK")
             override fun launchInstall(apkPath: String): Boolean {
                 launchedInstallPath = apkPath
                 return true
@@ -537,23 +540,53 @@ class MenuViewModelTest {
         assertTrue(vm.uiState.value.showUpdateDialog)
         assertEquals(1, fakeUpdatePort.checkCalls)
 
+        // Enabling auto-check while install permission is missing shows disclosure dialog.
         vm.setAutoCheckUpdates(true)
         assertTrue(vm.uiState.value.autoCheckUpdates)
         assertTrue(fakeUpdatePort.autoCheck)
+        assertTrue(vm.uiState.value.showInstallPermissionDisclosure)
+        assertTrue(events.isEmpty())
 
-        // Without package install permission, launches settings intent instead of installer.
-        vm.installUpdate("/cache/updates/NavBeam-v1.3.5.apk")
+        vm.confirmInstallPermissionSettings()
+        assertFalse(vm.uiState.value.showInstallPermissionDisclosure)
         assertEquals(1, events.size)
-        assertTrue(events.single() is MenuEvent.LaunchIntent)
+        assertTrue(events.last() is MenuEvent.RequestInstallPermission)
+
+        // Without package install permission, emits RequestInstallPermission and remembers APK path.
+        vm.installUpdate("/cache/updates/NavBeam-v1.3.5.apk")
+        assertEquals(2, events.size)
+        assertTrue(events.last() is MenuEvent.RequestInstallPermission)
         assertEquals(null, fakeUpdatePort.launchedInstallPath)
 
-        // Once granted, launches APK installer directly.
+        // Returning from settings with permission granted resumes pending install automatically.
         fakeUpdatePort.canInstall = true
-        vm.installUpdate("/cache/updates/NavBeam-v1.3.5.apk")
+        vm.onInstallPermissionResult()
+        assertTrue(vm.uiState.value.canInstallUpdates)
         assertEquals("/cache/updates/NavBeam-v1.3.5.apk", fakeUpdatePort.launchedInstallPath)
+
+        // Direct install when already granted launches APK installer immediately.
+        fakeUpdatePort.launchedInstallPath = null
+        vm.installUpdate("/cache/updates/NavBeam-v1.3.6.apk")
+        assertEquals("/cache/updates/NavBeam-v1.3.6.apk", fakeUpdatePort.launchedInstallPath)
 
         vm.dismissUpdateDialog()
         assertFalse(vm.uiState.value.showUpdateDialog)
         job.cancel()
+    }
+
+    @Test
+    fun `openPermissionsDialog and dismissPermissionsDialog update ui state`() {
+        val vm = MenuViewModel(
+            settings = FakeSettingsPort(),
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        assertFalse(vm.uiState.value.showPermissionsDialog)
+        vm.openPermissionsDialog()
+        assertTrue(vm.uiState.value.showPermissionsDialog)
+        vm.dismissPermissionsDialog()
+        assertFalse(vm.uiState.value.showPermissionsDialog)
     }
 }

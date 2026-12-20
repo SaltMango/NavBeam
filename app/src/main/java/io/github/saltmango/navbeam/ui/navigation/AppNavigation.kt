@@ -52,6 +52,7 @@ import io.github.saltmango.navbeam.ui.components.AppUpdateDialog
 import io.github.saltmango.navbeam.ui.components.BatteryOptimizationDialog
 import io.github.saltmango.navbeam.ui.components.CrashReportDialog
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
+import io.github.saltmango.navbeam.ui.components.PermissionsModalDialog
 import io.github.saltmango.navbeam.ui.screens.*
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.AppEvent
@@ -129,6 +130,33 @@ fun AppNavigation(
     }
 
     var canInstallUpdates by remember { mutableStateOf(appViewModel.canInstallUpdates()) }
+    var pendingStartupInstallApkPath by remember { mutableStateOf<String?>(null) }
+    val startupInstallPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val granted = appViewModel.canInstallUpdates()
+        canInstallUpdates = granted
+        val pendingPath = pendingStartupInstallApkPath
+        pendingStartupInstallApkPath = null
+        if (granted && pendingPath != null) {
+            appViewModel.installStartupUpdate(pendingPath)
+        }
+    }
+    fun launchStartupInstallPermission() {
+        val launched = runCatching {
+            startupInstallPermLauncher.launch(
+                appViewModel.installPermissionSettingsIntent(forActivityResult = true),
+            )
+        }.isSuccess || runCatching {
+            startupInstallPermLauncher.launch(
+                appViewModel.fallbackInstallPermissionSettingsIntent(forActivityResult = true),
+            )
+        }.isSuccess
+        if (!launched) {
+            Toast.makeText(ctx, "Unable to open install permission settings", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -169,7 +197,10 @@ fun AppNavigation(
             appViewModel.checkPendingCrashReport()
         }
         if (currentRoute == Screen.Home.route) {
-            appViewModel.checkBatteryOptimizationModal()
+            val showingPermissionsPrompt = appViewModel.checkFirstTimePermissionsModal()
+            if (!showingPermissionsPrompt) {
+                appViewModel.checkBatteryOptimizationModal()
+            }
             appViewModel.checkUpdatesOnLaunchIfEnabled()
         }
     }
@@ -196,6 +227,7 @@ fun AppNavigation(
     val incomingProfileImport by appViewModel.incomingProfileImport.collectAsState()
     val pendingCrashReport by appViewModel.pendingCrashReport.collectAsState()
     val showBatteryOptimizationModal by appViewModel.showBatteryOptimizationModal.collectAsState()
+    val showFirstTimePermissionsModal by appViewModel.showFirstTimePermissionsModal.collectAsState()
     val updateState by appViewModel.updateState.collectAsState()
     val showStartupUpdatePrompt by appViewModel.showStartupUpdatePrompt.collectAsState()
 
@@ -463,9 +495,29 @@ fun AppNavigation(
                 )
             }
 
-            if (showBatteryOptimizationModal &&
+            if (showFirstTimePermissionsModal &&
                 currentRoute == Screen.Home.route &&
                 pendingCrashReport == null
+            ) {
+                PermissionsModalDialog(
+                    includeLocation = false,
+                    title = "App permissions",
+                    subtitle = "Enable dash, audio, call & update permissions",
+                    noteText = "Location permission is skipped here and only requested when you start GPS navigation.",
+                    primaryDismissLabel = "Continue",
+                    onPermissionsChanged = {
+                        appViewModel.refreshSystemReadiness()
+                        menuViewModel.refreshState()
+                        canInstallUpdates = appViewModel.canInstallUpdates()
+                    },
+                    onDismiss = appViewModel::dismissFirstTimePermissionsModal,
+                )
+            }
+
+            if (showBatteryOptimizationModal &&
+                currentRoute == Screen.Home.route &&
+                pendingCrashReport == null &&
+                !showFirstTimePermissionsModal
             ) {
                 BatteryOptimizationDialog(
                     onTurnOff = {
@@ -485,6 +537,7 @@ fun AppNavigation(
             if (showStartupUpdatePrompt &&
                 currentRoute == Screen.Home.route &&
                 pendingCrashReport == null &&
+                !showFirstTimePermissionsModal &&
                 !showBatteryOptimizationModal
             ) {
                 AppUpdateDialog(
@@ -497,18 +550,20 @@ fun AppNavigation(
                     onCancelDownload = appViewModel::cancelStartupUpdateDownload,
                     onInstall = { apkPath ->
                         if (!appViewModel.canInstallUpdates()) {
-                            runCatching {
-                                ctx.startActivity(appViewModel.installPermissionSettingsIntent())
-                            }.onFailure {
-                                Toast.makeText(ctx, "Unable to open install permission settings", Toast.LENGTH_SHORT).show()
-                            }
+                            pendingStartupInstallApkPath = apkPath
+                            launchStartupInstallPermission()
                         } else {
+                            pendingStartupInstallApkPath = null
                             appViewModel.installStartupUpdate(apkPath)
                         }
                     },
+                    onRequestInstallPermission = { launchStartupInstallPermission() },
                     onSkipVersion = appViewModel::skipStartupUpdateVersion,
                     onViewOnGitHub = appViewModel::openUpdateReleasePage,
-                    onDismiss = appViewModel::dismissStartupUpdatePrompt,
+                    onDismiss = {
+                        pendingStartupInstallApkPath = null
+                        appViewModel.dismissStartupUpdatePrompt()
+                    },
                 )
             }
 

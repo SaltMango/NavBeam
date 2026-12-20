@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.core.AppPermissionsCatalog
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -66,11 +67,15 @@ fun MenuScreen(
         Manifest.permission.ANSWER_PHONE_CALLS,
     ) == PackageManager.PERMISSION_GRANTED
     var callAnswerGranted by remember { mutableStateOf(answerGranted()) }
+    var permissionItems by remember {
+        mutableStateOf(AppPermissionsCatalog.snapshot(ctx, includeLocation = true))
+    }
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_RESUME) {
                 menuViewModel.refreshState()
                 callAnswerGranted = answerGranted()
+                permissionItems = AppPermissionsCatalog.snapshot(ctx, includeLocation = true)
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -78,6 +83,12 @@ fun MenuScreen(
     }
     val callPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         callAnswerGranted = it
+        permissionItems = AppPermissionsCatalog.snapshot(ctx, includeLocation = true)
+    }
+    val installPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        menuViewModel.onInstallPermissionResult()
     }
     val toggleCallAnswer: (Boolean) -> Unit = { enabled ->
         menuViewModel.setJoystickCallAnswer(enabled)
@@ -103,6 +114,16 @@ fun MenuScreen(
                         event.fallbackToast?.let { msg ->
                             Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                         }
+                    }
+                }
+                is MenuEvent.RequestInstallPermission -> {
+                    val launched = runCatching {
+                        installPermLauncher.launch(event.primaryIntent)
+                    }.isSuccess || runCatching {
+                        installPermLauncher.launch(event.fallbackIntent)
+                    }.isSuccess
+                    if (!launched) {
+                        Toast.makeText(ctx, "Unable to open install permission settings", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -521,6 +542,26 @@ fun MenuScreen(
                 )
             }
 
+            val grantedPermCount = remember(permissionItems) { permissionItems.count { it.isGranted } }
+            val totalPermCount = permissionItems.size
+            val allPermsGranted = grantedPermCount == totalPermCount
+            NavBeamSection("Permissions") {
+                NavBeamRow(
+                    icon = NavBeamIcons.Verified,
+                    iconTone = if (allPermsGranted) IconTone.Success else IconTone.Warn,
+                    title = "Permissions",
+                    sub = "$grantedPermCount of $totalPermCount enabled · Location, dash, audio & updates",
+                    trailingContent = {
+                        NavBeamChip(
+                            label = "$grantedPermCount/$totalPermCount",
+                            tone = if (allPermsGranted) ChipTone.Success else ChipTone.Warn,
+                            dot = true,
+                        )
+                    },
+                    onClick = menuViewModel::openPermissionsDialog,
+                )
+            }
+
             NavBeamSection("Diagnostics & Bug Reports") {
                 NavBeamRow(
                     icon = NavBeamIcons.Flag,
@@ -650,6 +691,22 @@ fun MenuScreen(
                         NavBeamToggle(uiState.autoCheckUpdates) { menuViewModel.setAutoCheckUpdates(it) }
                     },
                 )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Verified,
+                    iconTone = if (uiState.canInstallUpdates) IconTone.Success else IconTone.Warn,
+                    title = "Install unknown apps",
+                    sub = if (uiState.canInstallUpdates) "Allowed · can install downloaded APK updates"
+                    else "Not allowed · required to install updates from GitHub",
+                    trailingContent = {
+                        NavBeamChip(
+                            label = if (uiState.canInstallUpdates) "Allowed" else "Allow",
+                            tone = if (uiState.canInstallUpdates) ChipTone.Success else ChipTone.Warn,
+                            dot = true,
+                        )
+                    },
+                    onClick = menuViewModel::requestInstallPermissionSettings,
+                )
             }
 
             NavBeamSection("Legal & Attribution") {
@@ -768,6 +825,31 @@ fun MenuScreen(
         )
     }
 
+    if (uiState.showPermissionsDialog) {
+        val grantedPermCount = permissionItems.count { it.isGranted }
+        PermissionsModalDialog(
+            includeLocation = true,
+            title = "Permissions",
+            subtitle = "$grantedPermCount of ${permissionItems.size} permissions enabled",
+            primaryDismissLabel = "Done",
+            onPermissionsChanged = {
+                appViewModel.refreshSystemReadiness()
+                menuViewModel.refreshState()
+                callAnswerGranted = answerGranted()
+                permissionItems = AppPermissionsCatalog.snapshot(ctx, includeLocation = true)
+            },
+            onDismiss = menuViewModel::dismissPermissionsDialog,
+        )
+    }
+
+    if (uiState.showInstallPermissionDisclosure) {
+        InstallAppsPermissionDisclosureDialog(
+            isGranted = uiState.canInstallUpdates,
+            onConfirm = menuViewModel::confirmInstallPermissionSettings,
+            onDismiss = menuViewModel::dismissInstallPermissionDisclosure,
+        )
+    }
+
     if (uiState.showUpdateDialog) {
         AppUpdateDialog(
             state = updateState,
@@ -777,6 +859,7 @@ fun MenuScreen(
             onDownload = menuViewModel::downloadUpdate,
             onCancelDownload = menuViewModel::cancelUpdateDownload,
             onInstall = menuViewModel::installUpdate,
+            onRequestInstallPermission = menuViewModel::requestInstallPermissionFromUpdateDialog,
             onViewOnGitHub = menuViewModel::openUpdateReleasePage,
             onDismiss = menuViewModel::dismissUpdateDialog,
         )
