@@ -13,7 +13,10 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PatternMatcher
+import androidx.annotation.RequiresApi
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import kotlinx.coroutines.CoroutineScope
@@ -62,9 +65,35 @@ class DashWifiManager(
 ) : DashWifiPort {
     companion object {
         private const val TAG = "DashWifiManager"
-        private const val CONNECT_TIMEOUT = 30_000
+        private const val CONNECT_TIMEOUT = 45_000
         private const val RECONNECT_DELAY = 4_000L
         private const val WifiManagerUnknownSsid = "<unknown ssid>"
+
+        @SuppressLint("InlinedApi")
+        internal const val CALLBACK_FLAGS_INCLUDE_LOCATION =
+            ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+
+        internal fun normalizeSsid(raw: String?): String =
+            raw.orEmpty().trim().trim('"').let { if (it == WifiManagerUnknownSsid) "" else it }
+
+        internal fun decodeWifiSsid(bytes: ByteArray?, fallbackToString: String?): String {
+            if (bytes != null && bytes.isNotEmpty()) {
+                val utf8 = bytes.toString(Charsets.UTF_8).let(::normalizeSsid)
+                if (utf8.isNotBlank()) return utf8
+            }
+            return normalizeSsid(fallbackToString)
+        }
+
+        internal fun matchesSsid(candidate: String, pendingSsid: String, prefixMatch: Boolean): Boolean =
+            candidate.isNotBlank() && pendingSsid.isNotBlank() &&
+                if (prefixMatch) candidate.startsWith(pendingSsid) else candidate == pendingSsid
+
+        internal fun buildNetworkRequest(specifier: WifiNetworkSpecifier): NetworkRequest =
+            NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .setNetworkSpecifier(specifier)
+                .build()
     }
 
     private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -91,7 +120,9 @@ class DashWifiManager(
     @Volatile override var network: Network? = null
         private set
 
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var passiveLossCallback: ConnectivityManager.NetworkCallback? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var reconnectJob: Job? = null
     private var everConnected = false
     private var wantConnected = false
@@ -118,15 +149,15 @@ class DashWifiManager(
         @Suppress("DEPRECATION")
         wm.scanResults
             .mapNotNull { scan ->
-                val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    scan.wifiSsid?.toString()
+                val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    decodeWifiSsid(scan.wifiSsid?.bytes, scan.wifiSsid?.toString())
                 } else {
                     @Suppress("DEPRECATION")
-                    scan.SSID
+                    normalizeSsid(scan.SSID)
                 }
-                raw?.trim('"')?.takeIf { s -> s.isNotBlank() }
+                ssid.takeIf { it.isNotBlank() }
             }
-            .firstOrNull { it.startsWith(prefix) }
+            .firstOrNull { matchesSsid(it, prefix, prefixMatch = true) }
             .also { found ->
                 AppLog.i(TAG) { "Scan lookup for '$prefix*' -> ${found ?: "not found"}" }
             }
@@ -145,88 +176,169 @@ class DashWifiManager(
 
     private fun requestNetwork() {
         release()
+        if (pendingSsid.isBlank()) {
+            _state.value = WifiState(
+                status = WifiConnStatus.ERROR,
+                ssid = pendingSsid,
+                error = "Dash Wi-Fi SSID/prefix is blank",
+            )
+            wantConnected = false
+            return
+        }
         AppLog.i(TAG) {
             "Requesting WiFi: '$pendingSsid' " +
                 "(${if (pendingPrefix) "prefix" else "exact"}, password=${if (pendingPassword.isBlank()) "none" else "set"})"
         }
         _state.value = WifiState(status = WifiConnStatus.REQUESTING, ssid = pendingSsid)
 
-        val specBuilder = WifiNetworkSpecifier.Builder()
-        if (pendingPrefix) specBuilder.setSsidPattern(PatternMatcher(pendingSsid, PatternMatcher.PATTERN_PREFIX))
-        else specBuilder.setSsid(pendingSsid)
-        if (pendingPassword.isNotBlank()) specBuilder.setWpa2Passphrase(pendingPassword)
+        if (useAlreadyConnectedNetwork()) return
 
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .setNetworkSpecifier(specBuilder.build())
-            .build()
+        val request = try {
+            val specBuilder = WifiNetworkSpecifier.Builder()
+            if (pendingPrefix) specBuilder.setSsidPattern(PatternMatcher(pendingSsid, PatternMatcher.PATTERN_PREFIX))
+            else specBuilder.setSsid(pendingSsid)
+            if (pendingPassword.isNotBlank()) specBuilder.setWpa2Passphrase(pendingPassword)
+            buildNetworkRequest(specBuilder.build())
+        } catch (e: Exception) {
+            AppLog.e(TAG, "Failed to build WiFi request: ${e.message}", e)
+            _state.value = WifiState(
+                status = WifiConnStatus.ERROR,
+                ssid = pendingSsid,
+                error = "${e.javaClass.simpleName}: ${e.message}",
+            )
+            wantConnected = false
+            return
+        }
 
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                this@DashWifiManager.network = network
-                everConnected = true
-                reconnectJob?.cancel()
-                val resolved = resolveSsid(network).takeIf { it.isNotBlank() } ?: pendingSsid
-                AppLog.i(TAG) { "WiFi connected  ssid='$resolved' network=$network" }
-                if (resolved.isNotBlank() && resolved != pendingSsid) onSsidResolved?.invoke(resolved)
-                _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = resolved)
-            }
-
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                val info = caps.transportInfo as? WifiInfo ?: return
-                val ssid = info.ssid.orEmpty().trim('"')
-                if (ssid.isBlank() || ssid == WifiManagerUnknownSsid) return
-                if (ssid == resolvedSsid) return
-                resolvedSsid = ssid
-                this@DashWifiManager.network = network
-                AppLog.i(TAG) { "Resolved dash SSID: '$ssid'" }
-                onSsidResolved?.invoke(ssid)
-                _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = ssid)
-            }
-
-            override fun onUnavailable() {
-                this@DashWifiManager.network = null
-                if (everConnected && wantConnected) {
-                    AppLog.w(TAG, "WiFi unavailable mid-session — dash AP missing, retrying in ${RECONNECT_DELAY}ms")
-                    _state.value = WifiState(
-                        status = WifiConnStatus.REQUESTING,
-                        ssid = pendingSsid,
-                        error = "Dash WiFi lost — reconnecting...",
-                    )
-                    scheduleReconnect()
-                    return
-                }
-                AppLog.w(TAG, "WiFi unavailable — SSID not found or user declined")
-                _state.value = WifiState(
-                    status = WifiConnStatus.ERROR,
-                    ssid = pendingSsid,
-                    error = "Could not connect to '$pendingSsid' — network not found or wrong password",
-                )
-                wantConnected = false
-            }
-
-            override fun onLost(network: Network) {
-                AppLog.w(TAG, "WiFi link lost — reconnecting in ${RECONNECT_DELAY}ms")
-                this@DashWifiManager.network = null
-                _state.value = WifiState(
-                    status = WifiConnStatus.REQUESTING,
-                    ssid = pendingSsid,
-                    error = "Link lost — reconnecting...",
-                )
-                if (wantConnected) scheduleReconnect()
-            }
+        val cb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            BikeCallback(CALLBACK_FLAGS_INCLUDE_LOCATION)
+        } else {
+            BikeCallback()
         }
 
         networkCallback = cb
         try {
-            cm.requestNetwork(request, cb, CONNECT_TIMEOUT)
+            cm.requestNetwork(request, cb, mainHandler, CONNECT_TIMEOUT)
         } catch (e: Exception) {
+            networkCallback = null
             AppLog.e(TAG, "requestNetwork threw: ${e.message}", e)
             _state.value = WifiState(
                 status = WifiConnStatus.ERROR,
                 ssid = pendingSsid,
                 error = "${e.javaClass.simpleName}: ${e.message}",
             )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun useAlreadyConnectedNetwork(): Boolean {
+        val fallbackSsid = runCatching { normalizeSsid(wifi.connectionInfo?.ssid) }.getOrDefault("")
+        for (candidate in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(candidate) ?: continue
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+            val candidateSsid = normalizeSsid((caps.transportInfo as? WifiInfo)?.ssid).ifBlank { fallbackSsid }
+            if (!matchesSsid(candidateSsid, pendingSsid, pendingPrefix)) continue
+
+            network = candidate
+            resolvedSsid = candidateSsid
+            everConnected = true
+            reconnectJob?.cancel()
+            watchAlreadyConnectedLoss(candidate)
+            AppLog.i(TAG) { "Reusing already-connected WiFi  ssid='$candidateSsid' network=$candidate" }
+            if (candidateSsid != pendingSsid) onSsidResolved?.invoke(candidateSsid)
+            _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = candidateSsid)
+            return true
+        }
+        return false
+    }
+
+    private fun watchAlreadyConnectedLoss(watchedNetwork: Network) {
+        val watchRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                if (passiveLossCallback !== this || network != watchedNetwork || !wantConnected) return
+                AppLog.w(TAG, "Already-connected WiFi link lost — reconnecting in ${RECONNECT_DELAY}ms")
+                this@DashWifiManager.network = null
+                _state.value = WifiState(
+                    status = WifiConnStatus.REQUESTING,
+                    ssid = pendingSsid,
+                    error = "Link lost — reconnecting...",
+                )
+                scheduleReconnect()
+            }
+        }
+        passiveLossCallback = cb
+        runCatching { cm.registerNetworkCallback(watchRequest, cb) }
+            .onFailure { passiveLossCallback = null }
+    }
+
+    private inner class BikeCallback : ConnectivityManager.NetworkCallback {
+        constructor() : super()
+
+        @RequiresApi(Build.VERSION_CODES.S)
+        constructor(flags: Int) : super(flags)
+
+        override fun onAvailable(network: Network) {
+            if (!wantConnected || networkCallback !== this) return
+            this@DashWifiManager.network = network
+            everConnected = true
+            reconnectJob?.cancel()
+            val resolved = resolveSsid(network).takeIf { it.isNotBlank() } ?: pendingSsid
+            AppLog.i(TAG) { "WiFi connected  ssid='$resolved' network=$network" }
+            if (resolved.isNotBlank() && resolved != pendingSsid) onSsidResolved?.invoke(resolved)
+            _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = resolved)
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            if (!wantConnected || networkCallback !== this) return
+            val info = caps.transportInfo as? WifiInfo ?: return
+            val ssid = normalizeSsid(info.ssid)
+            if (ssid.isBlank() || ssid == resolvedSsid) return
+            resolvedSsid = ssid
+            this@DashWifiManager.network = network
+            AppLog.i(TAG) { "Resolved dash SSID: '$ssid'" }
+            onSsidResolved?.invoke(ssid)
+            _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = ssid)
+        }
+
+        override fun onUnavailable() {
+            if (networkCallback !== this) return
+            networkCallback = null
+            this@DashWifiManager.network = null
+            if (!wantConnected) return
+            if (everConnected) {
+                AppLog.w(TAG, "WiFi unavailable mid-session — dash AP missing, retrying in ${RECONNECT_DELAY}ms")
+                _state.value = WifiState(
+                    status = WifiConnStatus.REQUESTING,
+                    ssid = pendingSsid,
+                    error = "Dash WiFi lost — reconnecting...",
+                )
+                scheduleReconnect()
+                return
+            }
+            AppLog.w(TAG, "WiFi unavailable — SSID not found or user declined")
+            _state.value = WifiState(
+                status = WifiConnStatus.ERROR,
+                ssid = pendingSsid,
+                error = "Could not connect to '$pendingSsid' — network not found or wrong password",
+            )
+            wantConnected = false
+        }
+
+        override fun onLost(network: Network) {
+            if (!wantConnected || networkCallback !== this) return
+            AppLog.w(TAG, "WiFi link lost — reconnecting in ${RECONNECT_DELAY}ms")
+            this@DashWifiManager.network = null
+            _state.value = WifiState(
+                status = WifiConnStatus.REQUESTING,
+                ssid = pendingSsid,
+                error = "Link lost — reconnecting...",
+            )
+            scheduleReconnect()
         }
     }
 
@@ -241,12 +353,14 @@ class DashWifiManager(
     private fun resolveSsid(network: Network): String {
         val caps = cm.getNetworkCapabilities(network) ?: return ""
         val info = caps.transportInfo as? WifiInfo ?: return ""
-        return info.ssid.orEmpty().trim('"').let { if (it == WifiManagerUnknownSsid) "" else it }
+        return normalizeSsid(info.ssid)
     }
 
     private fun release() {
         networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         networkCallback = null
+        passiveLossCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        passiveLossCallback = null
         network = null
     }
 }
