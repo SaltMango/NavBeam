@@ -74,6 +74,16 @@ class RouteConnectFlowTest {
                 connStage = ConnStage.STREAMING,
             ),
         )
+        assertEquals(
+            "Stop AA First",
+            routeStartButtonLabel(
+                sending = false,
+                isZoneBlocked = false,
+                routing = false,
+                connStage = ConnStage.CONNECTED,
+                aaActive = true,
+            ),
+        )
     }
 
     @Test

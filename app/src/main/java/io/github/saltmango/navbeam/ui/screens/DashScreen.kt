@@ -225,66 +225,101 @@ fun DashScreen(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
                         glow = ui.stage == ConnStage.WIFI || ui.stage == ConnStage.AUTH,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    when {
-                                        ui.stage == ConnStage.STREAMING -> "Streaming Live Map"
-                                        ui.stage == ConnStage.CONNECTED -> "Motorcycle Connected"
-                                        ui.stage == ConnStage.WIFI || ui.stage == ConnStage.AUTH -> if (ui.ssid.isNotBlank()) "Joining ${ui.ssid}…" else "Finding dash…"
-                                        ui.stage == ConnStage.ERROR -> "Connection Failed"
-                                        else -> "Connect to Display"
-                                    },
-                                    color = colors.textHi,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = GeistFamily,
-                                )
-                                if (ui.stage == ConnStage.ERROR && !ui.errorMessage.isNullOrBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
                                     Text(
-                                        text = ui.errorMessage!!,
-                                        color = colors.alert,
-                                        fontSize = 11.5.sp,
-                                        modifier = Modifier.padding(top = 2.dp),
+                                        when {
+                                            ui.stage == ConnStage.STREAMING -> "Streaming Live Map"
+                                            ui.stage == ConnStage.CONNECTED -> "Motorcycle Connected"
+                                            ui.stage == ConnStage.WIFI || ui.stage == ConnStage.AUTH -> if (ui.ssid.isNotBlank()) "Joining ${ui.ssid}…" else "Finding dash…"
+                                            ui.stage == ConnStage.ERROR -> "Connection Failed"
+                                            else -> "Connect to Display"
+                                        },
+                                        color = colors.textHi,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = GeistFamily,
+                                    )
+                                    if (!ui.errorMessage.isNullOrBlank()) {
+                                        Text(
+                                            text = ui.errorMessage!!,
+                                            color = if (ui.stage == ConnStage.ERROR) colors.alert else colors.warn,
+                                            fontSize = 11.5.sp,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                    }
+                                }
+                                if (ui.stage == ConnStage.OFFLINE || ui.stage == ConnStage.ERROR) {
+                                    NavBeamButton(
+                                        label = "Connect",
+                                        onClick = {
+                                            if (!appViewModel.isWifiEnabled()) {
+                                                vm.connect()
+                                                runCatching { context.startActivity(appViewModel.wifiPanelIntent()) }
+                                            } else if (hasEssentialPermissions()) {
+                                                connectWithBackgroundCheck()
+                                            } else {
+                                                permissionLauncher.launch(requestedPermissions)
+                                            }
+                                        },
+                                        icon = NavBeamIcons.Wifi,
+                                        variant = BtnVariant.Primary,
+                                        size = BtnSize.Sm,
+                                    )
+                                } else if (ui.stage == ConnStage.CONNECTED) {
+                                    NavBeamButton(
+                                        label = if (ui.aaActive) "Stop AA First" else "Start",
+                                        onClick = { vm.startProjection() },
+                                        icon = NavBeamIcons.Navi,
+                                        variant = BtnVariant.Primary,
+                                        size = BtnSize.Sm,
+                                        enabled = !ui.aaActive,
+                                    )
+                                } else {
+                                    NavBeamButton(
+                                        "Cancel",
+                                        onClick = { vm.disconnect() },
+                                        variant = BtnVariant.Ghost,
+                                        size = BtnSize.Sm,
                                     )
                                 }
                             }
-                            if (ui.stage == ConnStage.OFFLINE || ui.stage == ConnStage.ERROR) {
-                                NavBeamButton(
-                                    label = "Connect",
-                                    onClick = {
-                                        if (!appViewModel.isWifiEnabled()) {
-                                            vm.connect()
-                                            runCatching { context.startActivity(appViewModel.wifiPanelIntent()) }
-                                        } else if (hasEssentialPermissions()) {
-                                            connectWithBackgroundCheck()
-                                        } else {
-                                            permissionLauncher.launch(requestedPermissions)
-                                        }
-                                    },
-                                    icon = NavBeamIcons.Wifi,
-                                    variant = BtnVariant.Primary,
-                                    size = BtnSize.Sm,
-                                )
-                            } else if (ui.stage == ConnStage.CONNECTED) {
-                                NavBeamButton(
-                                    "Start",
-                                    onClick = { vm.startProjection() },
-                                    icon = NavBeamIcons.Navi,
-                                    variant = BtnVariant.Primary,
-                                    size = BtnSize.Sm,
-                                )
-                            } else {
-                                NavBeamButton(
-                                    "Cancel",
-                                    onClick = { vm.disconnect() },
-                                    variant = BtnVariant.Ghost,
-                                    size = BtnSize.Sm,
-                                )
+                            if (ui.aaActive) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(NavBeamTheme.shapes.tile)
+                                        .background(colors.warnTint)
+                                        .border(1.dp, colors.warn.copy(alpha = 0.35f), NavBeamTheme.shapes.tile)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = NavBeamIcons.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = colors.warn,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "Android Auto is active. Stop Android Auto before starting Map Stream.",
+                                        color = colors.textHi,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    NavBeamButton(
+                                        label = "Stop AA",
+                                        onClick = { vm.stopAa() },
+                                        variant = BtnVariant.Danger,
+                                        size = BtnSize.Sm,
+                                    )
+                                }
                             }
                         }
                     }

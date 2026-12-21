@@ -16,7 +16,7 @@ import io.github.saltmango.navbeam.dash.link.DashKeepAliveService
 import io.github.saltmango.navbeam.dash.link.DashSession
 import io.github.saltmango.navbeam.dash.link.DashState
 import io.github.saltmango.navbeam.dash.link.DashWifiConfig
-import io.github.saltmango.navbeam.dash.link.DashWifiManager
+import io.github.saltmango.navbeam.dash.link.DashWifiPort
 import io.github.saltmango.navbeam.dash.link.WifiConnStatus
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.dash.video.StreamerMetrics
@@ -43,6 +43,7 @@ data class ConnectionCoordinatorState(
     val errorMessage: String? = null,
     val retryAttempt: Int = 0,
     val needsWifiOn: Boolean = false,
+    val mapStreamActive: Boolean = false,
 )
 
 /**
@@ -51,7 +52,7 @@ data class ConnectionCoordinatorState(
  */
 class DashConnectionCoordinator(
     context: Context,
-    private val wifiManager: DashWifiManager,
+    private val wifiManager: DashWifiPort,
     private val session: DashSession,
     private val dashConfig: DashWifiConfig,
     private val locationTracker: LocationTracker,
@@ -75,6 +76,8 @@ class DashConnectionCoordinator(
     private val thermalThrottledProvider: () -> Boolean,
     private val startKeepAlive: (Context) -> Unit = DashKeepAliveService::start,
     private val stopKeepAlive: (Context) -> Unit = DashKeepAliveService::stop,
+    private val aaActiveProvider: () -> Boolean = { false },
+    private val modeGuardLock: Any = Any(),
 ) {
     companion object {
         private const val TAG = "DashConnCoordinator"
@@ -82,6 +85,8 @@ class DashConnectionCoordinator(
         private const val CONN_LOST_ALERT_MS = 12_000L
         private const val MISSING_PROFILE_ERROR =
             "No hardware profile loaded. Upload a dash profile JSON in Settings first."
+        internal const val AA_ACTIVE_ERROR =
+            "Android Auto is active. Stop Android Auto before starting Map Stream."
     }
 
     private val appContext = context.applicationContext
@@ -214,8 +219,10 @@ class DashConnectionCoordinator(
                     DashState.CONNECTED -> {
                         authAttempts = 0
                         _state.update { it.copy(retryAttempt = 0, errorMessage = null) }
-                        if (userWantsProjection || autoStartProjectionOnConnect) {
-                            autoStartProjectionOnConnect = false
+                        val shouldStartProj = synchronized(modeGuardLock) {
+                            userWantsProjection || autoStartProjectionOnConnect
+                        }
+                        if (shouldStartProj) {
                             onStartProjection()
                         } else {
                             onTeardownPipeline()
@@ -267,10 +274,32 @@ class DashConnectionCoordinator(
         }
     }
 
+    /** True while Map Stream projection is active, starting, or queued to auto-start on connect. */
+    fun isMapStreamActive(): Boolean = synchronized(modeGuardLock) {
+        isMapStreamActiveLocked()
+    }
+
+    private fun isMapStreamActiveLocked(): Boolean =
+        userWantsProjection ||
+            (userWantsConnection && autoStartProjectionOnConnect) ||
+            session.state.value == DashState.PROJECTING ||
+            session.state.value == DashState.STREAMING
+
+    /** Clear any mode-conflict error banner once Android Auto is no longer active. */
+    fun clearModeConflictError() {
+        if (!aaActiveProvider()) {
+            _state.update {
+                if (it.errorMessage == AA_ACTIVE_ERROR) it.copy(errorMessage = null) else it
+            }
+        }
+    }
+
     fun connect(autoStartProj: Boolean = false) {
         if (!DashProfileRepository.hasProfile()) {
-            userWantsConnection = false
-            autoStartProjectionOnConnect = false
+            synchronized(modeGuardLock) {
+                userWantsConnection = false
+                autoStartProjectionOnConnect = false
+            }
             authAttempts = 0
             _state.update {
                 it.copy(
@@ -278,14 +307,47 @@ class DashConnectionCoordinator(
                     errorMessage = MISSING_PROFILE_ERROR,
                     retryAttempt = 0,
                     needsWifiOn = false,
+                    mapStreamActive = false,
                 )
             }
             return
         }
-        userWantsConnection = true
-        autoStartProjectionOnConnect = autoStartProj
+        if (autoStartProj) {
+            val blockedByAa = synchronized(modeGuardLock) {
+                if (aaActiveProvider()) {
+                    autoStartProjectionOnConnect = false
+                    true
+                } else {
+                    userWantsConnection = true
+                    autoStartProjectionOnConnect = true
+                    false
+                }
+            }
+            if (blockedByAa) {
+                AppLog.w(TAG, "Blocked Map Stream connect: Android Auto mode is active")
+                _state.update {
+                    it.copy(
+                        errorMessage = AA_ACTIVE_ERROR,
+                        mapStreamActive = isMapStreamActive(),
+                    )
+                }
+                return
+            }
+        } else {
+            synchronized(modeGuardLock) {
+                userWantsConnection = true
+                autoStartProjectionOnConnect = false
+            }
+        }
         authAttempts = 0
-        _state.update { it.copy(errorMessage = null, retryAttempt = 0, needsWifiOn = false) }
+        _state.update {
+            it.copy(
+                errorMessage = null,
+                retryAttempt = 0,
+                needsWifiOn = false,
+                mapStreamActive = isMapStreamActive(),
+            )
+        }
 
         if (!wifiManager.isWifiEnabled()) {
             _state.update { it.copy(needsWifiOn = true) }
@@ -324,13 +386,42 @@ class DashConnectionCoordinator(
     }
 
     fun startProjection() {
-        val s = session.state.value
-        if (s == DashState.PROJECTING || s == DashState.STREAMING) return
-        if (s != DashState.CONNECTED) {
-            AppLog.w(TAG, "Cannot start projection: state is $s")
+        val blockedByAa = synchronized(modeGuardLock) {
+            val s = session.state.value
+            if (s == DashState.PROJECTING || s == DashState.STREAMING) {
+                autoStartProjectionOnConnect = false
+                return
+            }
+            if (s != DashState.CONNECTED) {
+                AppLog.w(TAG, "Cannot start projection: state is $s")
+                return
+            }
+            if (aaActiveProvider()) {
+                userWantsProjection = false
+                autoStartProjectionOnConnect = false
+                true
+            } else {
+                userWantsProjection = true
+                autoStartProjectionOnConnect = false
+                false
+            }
+        }
+        if (blockedByAa) {
+            AppLog.w(TAG, "Blocked Map Stream startProjection: Android Auto mode is active")
+            _state.update {
+                it.copy(
+                    errorMessage = AA_ACTIVE_ERROR,
+                    mapStreamActive = isMapStreamActive(),
+                )
+            }
             return
         }
-        userWantsProjection = true
+        _state.update {
+            it.copy(
+                errorMessage = if (it.errorMessage == AA_ACTIVE_ERROR) null else it.errorMessage,
+                mapStreamActive = isMapStreamActive(),
+            )
+        }
         // Re-promote the foreground service now that location permission is guaranteed so
         // Android 14+ includes FOREGROUND_SERVICE_TYPE_LOCATION even if connect() ran earlier.
         startKeepAlive(appContext)
@@ -340,7 +431,10 @@ class DashConnectionCoordinator(
     }
 
     fun stopProjection() {
-        userWantsProjection = false
+        synchronized(modeGuardLock) {
+            userWantsProjection = false
+            autoStartProjectionOnConnect = false
+        }
         locationTracker.stop()
         stopRecording()
         onTeardownPipeline()
@@ -401,16 +495,19 @@ class DashConnectionCoordinator(
                 LinkConnectionStage.ERROR
             else -> LinkConnectionStage.OFFLINE
         }
-        _state.update { it.copy(stage = stage) }
+        _state.update { it.copy(stage = stage, mapStreamActive = isMapStreamActive()) }
     }
 
     private fun releaseBackgroundResources(reason: String) {
         AppLog.i(TAG) { "releaseBackgroundResources: $reason" }
-        userWantsProjection = false
-        autoStartProjectionOnConnect = false
+        synchronized(modeGuardLock) {
+            userWantsProjection = false
+            autoStartProjectionOnConnect = false
+        }
         onTeardownPipeline()
         locationTracker.stop()
         stopKeepAlive(appContext)
+        _state.update { it.copy(mapStreamActive = isMapStreamActive()) }
     }
 
     private fun giveUp(reason: String) {

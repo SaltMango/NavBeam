@@ -19,7 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
@@ -31,6 +33,18 @@ data class WifiState(
     val ssid: String = "",
     val error: String? = null,
 )
+
+/** Abstraction over dash Wi-Fi link operations for [io.github.saltmango.navbeam.dash.coordinator.DashConnectionCoordinator]. */
+interface DashWifiPort {
+    val isWifiEnabledFlow: Flow<Boolean>
+    val state: StateFlow<WifiState>
+    val network: Network?
+    var onSsidResolved: ((String) -> Unit)?
+    fun isWifiEnabled(): Boolean
+    fun connect(ssid: String, password: String = "", prefixMatch: Boolean = false)
+    fun findDashSsid(prefix: String): String?
+    fun disconnect()
+}
 
 /**
  * Programmatically connects to the dash Wi-Fi hotspot using
@@ -44,7 +58,7 @@ class DashWifiManager(
     private val context: Context,
     private val scope: CoroutineScope,
     private val dispatchers: AppDispatchers = AppDispatchers,
-) {
+) : DashWifiPort {
     companion object {
         private const val TAG = "DashWifiManager"
         private const val CONNECT_TIMEOUT = 30_000
@@ -55,9 +69,9 @@ class DashWifiManager(
     private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
-    fun isWifiEnabled(): Boolean = wifi.isWifiEnabled
+    override fun isWifiEnabled(): Boolean = wifi.isWifiEnabled
 
-    val isWifiEnabledFlow = callbackFlow {
+    override val isWifiEnabledFlow: Flow<Boolean> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == WifiManager.WIFI_STATE_CHANGED_ACTION) {
@@ -71,9 +85,9 @@ class DashWifiManager(
     }
 
     private val _state = MutableStateFlow(WifiState())
-    val state = _state.asStateFlow()
+    override val state: StateFlow<WifiState> = _state.asStateFlow()
 
-    @Volatile var network: Network? = null
+    @Volatile override var network: Network? = null
         private set
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -85,9 +99,9 @@ class DashWifiManager(
     private var pendingPrefix = false
     private var resolvedSsid: String? = null
 
-    var onSsidResolved: ((String) -> Unit)? = null
+    override var onSsidResolved: ((String) -> Unit)? = null
 
-    fun connect(ssid: String, password: String = "", prefixMatch: Boolean = false) {
+    override fun connect(ssid: String, password: String, prefixMatch: Boolean) {
         wantConnected = true
         everConnected = false
         pendingSsid = ssid
@@ -98,7 +112,7 @@ class DashWifiManager(
     }
 
     @SuppressLint("MissingPermission")
-    fun findDashSsid(prefix: String): String? = try {
+    override fun findDashSsid(prefix: String): String? = try {
         val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         @Suppress("DEPRECATION")
         wm.scanResults
@@ -112,7 +126,7 @@ class DashWifiManager(
         null
     }
 
-    fun disconnect() {
+    override fun disconnect() {
         AppLog.i(TAG) { "Disconnect requested" }
         wantConnected = false
         reconnectJob?.cancel()

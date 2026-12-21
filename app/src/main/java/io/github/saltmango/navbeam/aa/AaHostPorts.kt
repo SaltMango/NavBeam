@@ -102,6 +102,9 @@ data class AaNavUpdate(
     val distanceMeters: Int,
     val distanceUnit: Int,
     val roadName: String?,
+    val distanceRemainingMeters: Int = -1,
+    val timeToArrivalSeconds: Long = -1L,
+    val estimatedTimeAtArrival: String? = null,
 )
 
 /** Now-playing track metadata emitted by Android Auto's media playback channel. */

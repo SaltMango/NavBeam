@@ -3,6 +3,7 @@ package io.github.saltmango.navbeam.viewmodel
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.saltmango.navbeam.aa.AaUiState
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
@@ -83,6 +84,8 @@ data class DashUiState(
     val streamQuality: String = "Balanced",
     val navMode: String = "Map",
     val nextTurnDistanceM: Double? = null,
+    val aaActive: Boolean = false,
+    val mapStreamActive: Boolean = false,
 )
 
 /** Settings abstraction injected into [DashViewModel] to avoid Android Context dependencies. */
@@ -112,6 +115,8 @@ class DashViewModel(
     private val currentLocationProvider: () -> io.github.saltmango.navbeam.core.NavigationLocation?,
     private val dispatchers: AppDispatchers = AppDispatchers,
     private val onClearUiCallbacks: () -> Unit = {},
+    private val aaUiState: StateFlow<AaUiState> = MutableStateFlow(AaUiState()),
+    private val onStopAa: () -> Unit = {},
 ) : ViewModel() {
 
     companion object {
@@ -154,7 +159,16 @@ class DashViewModel(
             combine(
                 connectionCoordinator.state,
                 navigationCoordinator.state,
-            ) { conn, nav -> conn to nav }.collect { (conn, nav) ->
+                aaUiState,
+            ) { conn, nav, aa -> Triple(conn, nav, aa) }.collect { (conn, nav, aa) ->
+                if (!aa.isActive && conn.errorMessage == DashConnectionCoordinator.AA_ACTIVE_ERROR) {
+                    connectionCoordinator.clearModeConflictError()
+                }
+                val visibleError = if (!aa.isActive && conn.errorMessage == DashConnectionCoordinator.AA_ACTIVE_ERROR) {
+                    null
+                } else {
+                    conn.errorMessage
+                }
                 val stage = conn.stage.toUiStage()
                 val gpsStatus = when (nav.gpsStatus) {
                     NavigationGpsStatus.GOOD -> GpsStatus.GOOD
@@ -166,7 +180,7 @@ class DashViewModel(
                         stage = stage,
                         ssid = conn.ssid,
                         wifiPassword = conn.wifiPassword,
-                        errorMessage = conn.errorMessage,
+                        errorMessage = visibleError,
                         retryAttempt = conn.retryAttempt,
                         needsWifiOn = conn.needsWifiOn,
                         destinationName = nav.destinationName,
@@ -187,6 +201,8 @@ class DashViewModel(
                         recalculating = nav.recalculating,
                         arrived = nav.arrived,
                         nextTurnDistanceM = nav.nextTurnDistanceM,
+                        aaActive = aa.isActive,
+                        mapStreamActive = conn.mapStreamActive,
                     )
                 }
 
@@ -218,6 +234,11 @@ class DashViewModel(
     fun stopProjection() = connectionCoordinator.stopProjection()
 
     fun disconnect() = connectionCoordinator.disconnect()
+
+    fun stopAa() {
+        onStopAa()
+        connectionCoordinator.clearModeConflictError()
+    }
 
     // ── Dash Settings ─────────────────────────────────────────────────────
 

@@ -1,10 +1,7 @@
 package io.github.saltmango.navbeam.ui.screens
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,7 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.saltmango.navbeam.aa.AaConnectionState
 import io.github.saltmango.navbeam.aa.AaFitDefaults
-import io.github.saltmango.navbeam.aa.AaPackageStatus
+import io.github.saltmango.navbeam.aa.AndroidAuto
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.ChipTone
 import io.github.saltmango.navbeam.ui.components.NavBeamCard
@@ -76,6 +73,7 @@ fun AndroidAutoScreen(
     val colors = NavBeamTheme.colors
     val ctx = LocalContext.current
     val ui by viewModel.uiState.collectAsState()
+    val mapStreamActive by viewModel.mapStreamActive.collectAsState()
 
     var showHostDialog by remember { mutableStateOf(false) }
     var micGranted by remember {
@@ -95,29 +93,13 @@ fun AndroidAutoScreen(
 
     LaunchedEffect(Unit) {
         viewModel.refresh()
+        viewModel.dialSoon()
     }
 
     fun openAndroidAutoSettings() {
-        val aaSettings = Intent().apply {
-            setClassName(
-                AaPackageStatus.GEARHEAD_PACKAGE,
-                "${AaPackageStatus.GEARHEAD_PACKAGE}.companion.settings.DefaultSettingsActivity",
-            )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val launched = runCatching {
-            ctx.startActivity(aaSettings)
-            true
-        }.getOrDefault(false)
-        if (!launched) {
-            val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", AaPackageStatus.GEARHEAD_PACKAGE, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            runCatching { ctx.startActivity(details) }
-                .onFailure {
-                    Toast.makeText(ctx, "Could not open Android Auto settings.", Toast.LENGTH_SHORT).show()
-                }
+        val opened = AndroidAuto.openSettings(ctx)
+        if (opened == AndroidAuto.Opened.NOTHING) {
+            Toast.makeText(ctx, "Could not open Android Auto settings.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -200,9 +182,14 @@ fun AndroidAutoScreen(
                         NavBeamChip(label = badgeLabel, tone = badgeTone, dot = true)
                     }
 
+                    val blockedByMapStream = !ui.isActive && mapStreamActive
                     Text(
-                        text = ui.errorMessage ?: ui.statusDetail,
-                        color = if (ui.errorMessage != null) colors.warn else colors.textMid,
+                        text = when {
+                            ui.errorMessage != null -> ui.errorMessage!!
+                            blockedByMapStream -> "Map Stream is active. Stop Map Stream before starting Android Auto."
+                            else -> ui.statusDetail
+                        },
+                        color = if (ui.errorMessage != null || blockedByMapStream) colors.warn else colors.textMid,
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
                     )
@@ -253,41 +240,113 @@ fun AndroidAutoScreen(
                         AaConnectionState.CONNECTING,
                         AaConnectionState.WAITING_FOR_SERVER,
                         -> {
-                            Button(
-                                onClick = {},
-                                enabled = false,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    disabledContainerColor = colors.surf2,
-                                    disabledContentColor = colors.textMid,
-                                ),
-                                contentPadding = PaddingValues(vertical = 13.dp),
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.primary,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("Connecting…", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                Button(
+                                    onClick = viewModel::dialSoon,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.surf2,
+                                        contentColor = colors.textMid,
+                                    ),
+                                    contentPadding = PaddingValues(vertical = 13.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.primary,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = if (ui.connectionState == AaConnectionState.CONNECTING) "Connecting…" else "Retry Now",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surf2),
+                                ) {
+                                    androidx.compose.material3.IconButton(onClick = viewModel::stop) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Stop,
+                                            contentDescription = "Stop",
+                                            tint = colors.alert,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                         AaConnectionState.IDLE,
                         AaConnectionState.ERROR,
                         -> {
-                            Button(
-                                onClick = viewModel::start,
-                                enabled = ui.gearheadInstalled,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.primary,
-                                    contentColor = colors.onPrimary,
-                                ),
-                                contentPadding = PaddingValues(vertical = 13.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Start Android Auto", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                            if (mapStreamActive) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Button(
+                                        onClick = viewModel::start,
+                                        enabled = false,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.primary,
+                                            contentColor = colors.onPrimary,
+                                        ),
+                                        contentPadding = PaddingValues(vertical = 13.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(
+                                            text = "Stop Stream First",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    Button(
+                                        onClick = viewModel::stopMapStream,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.alertTint,
+                                            contentColor = colors.alert,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Stop,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Stop Map Stream",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    onClick = viewModel::start,
+                                    enabled = ui.gearheadInstalled,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.primary,
+                                        contentColor = colors.onPrimary,
+                                    ),
+                                    contentPadding = PaddingValues(vertical = 13.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Start Android Auto", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

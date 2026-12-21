@@ -39,6 +39,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.aa.AaConnectionState
+import io.github.saltmango.navbeam.aa.AaUiState
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -64,6 +66,8 @@ fun HomeScreen(
     routeViewModel: RouteViewModel,
     ridesViewModel: RidesViewModel,
     dashViewModel: DashViewModel,
+    aaUi: AaUiState = AaUiState(),
+    onStopAa: () -> Unit = {},
     onNavigate: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -224,7 +228,18 @@ fun HomeScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         NavBeamScreenHeader(wordmark = true)
 
+        val aaActivityModel = buildHomeAaActivityModel(aaUi)
+
         if (!activeProfile.isConfigured) {
+            if (aaActivityModel != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    HomeAaActivityCard(
+                        model = aaActivityModel,
+                        onStopAa = onStopAa,
+                        onOpenTarget = { onNavigate(aaActivityModel.targetRoute) },
+                    )
+                }
+            }
             NoProfileHomeContent(
                 onUploadFile = { profileImportLauncher.launch(openDocumentMimeTypes) },
                 onImportUrl = { profileSetupViewModel.openUrlDialog() },
@@ -251,6 +266,13 @@ fun HomeScreen(
                     .padding(top = 4.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (aaActivityModel != null) {
+                    HomeAaActivityCard(
+                        model = aaActivityModel,
+                        onStopAa = onStopAa,
+                        onOpenTarget = { onNavigate(aaActivityModel.targetRoute) },
+                    )
+                }
                 val activeDest = routeState.destination
                 val activeDestName = dashUi.destinationName ?: activeDest?.name
                 if (dashUi.stage == ConnStage.STREAMING && activeDestName != null) {
@@ -988,3 +1010,176 @@ private fun QuickPinChip(
         )
     }
 }
+
+internal data class HomeAaActivityModel(
+    val title: String,
+    val badgeLabel: String,
+    val detail: String,
+    val endpoint: String,
+    val isLiveOrConnected: Boolean,
+    val showIndeterminateProgress: Boolean,
+    val actionLabel: String,
+    val targetRoute: String,
+)
+
+internal fun buildHomeAaActivityModel(aaUi: AaUiState): HomeAaActivityModel? {
+    if (!aaUi.isActive) return null
+    val endpoint = "${aaUi.config.host}:${aaUi.config.port}"
+    return when (aaUi.connectionState) {
+        AaConnectionState.PROJECTING -> HomeAaActivityModel(
+            title = "Projecting Android Auto",
+            badgeLabel = "LIVE",
+            detail = aaUi.statusDetail,
+            endpoint = endpoint,
+            isLiveOrConnected = true,
+            showIndeterminateProgress = false,
+            actionLabel = "Open Live Screen",
+            targetRoute = "android_auto_preview",
+        )
+        AaConnectionState.CONNECTED -> HomeAaActivityModel(
+            title = "Android Auto Connected",
+            badgeLabel = "CONNECTED",
+            detail = aaUi.statusDetail,
+            endpoint = endpoint,
+            isLiveOrConnected = true,
+            showIndeterminateProgress = false,
+            actionLabel = "Open Preview",
+            targetRoute = "android_auto_preview",
+        )
+        AaConnectionState.CONNECTING -> HomeAaActivityModel(
+            title = "Connecting to Android Auto…",
+            badgeLabel = "CONNECTING",
+            detail = aaUi.statusDetail,
+            endpoint = endpoint,
+            isLiveOrConnected = false,
+            showIndeterminateProgress = true,
+            actionLabel = "Open Auto",
+            targetRoute = "android_auto",
+        )
+        AaConnectionState.WAITING_FOR_SERVER -> HomeAaActivityModel(
+            title = "Waiting for Android Auto",
+            badgeLabel = "WAITING",
+            detail = aaUi.statusDetail,
+            endpoint = endpoint,
+            isLiveOrConnected = false,
+            showIndeterminateProgress = true,
+            actionLabel = "Open Auto",
+            targetRoute = "android_auto",
+        )
+        AaConnectionState.IDLE,
+        AaConnectionState.ERROR,
+        -> null
+    }
+}
+
+@Composable
+private fun HomeAaActivityCard(
+    model: HomeAaActivityModel,
+    onStopAa: () -> Unit,
+    onOpenTarget: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val accent = if (model.isLiveOrConnected) colors.primary else colors.warn
+    val accentTint = if (model.isLiveOrConnected) colors.primaryTint else colors.warnTint
+    val badgeTone = if (model.isLiveOrConnected) ChipTone.Primary else ChipTone.Warn
+
+    NavBeamCard(
+        glow = model.isLiveOrConnected,
+        padding = 16.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accentTint),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.Dash,
+                        contentDescription = "Android Auto Active",
+                        tint = accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "ANDROID AUTO",
+                        color = accent,
+                        style = NavBeamTheme.typography.badge,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = model.title,
+                        color = colors.textHi,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                NavBeamBadge(label = model.badgeLabel, tone = badgeTone)
+            }
+
+            Spacer(Modifier.height(12.dp))
+            NavBeamDivider()
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = model.detail,
+                color = colors.textMid,
+                fontSize = 12.5.sp,
+                fontFamily = GeistFamily,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = model.endpoint,
+                color = colors.textLo,
+                fontSize = 11.5.sp,
+                fontFamily = GeistMonoFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            if (model.showIndeterminateProgress) {
+                Spacer(Modifier.height(10.dp))
+                NavBeamProgressBar(
+                    progress = null,
+                    height = 4.dp,
+                    color = colors.warn,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                NavBeamButton(
+                    label = "Stop AA",
+                    onClick = onStopAa,
+                    variant = BtnVariant.Danger,
+                    size = BtnSize.Sm,
+                    modifier = Modifier.weight(1f),
+                )
+                NavBeamButton(
+                    label = model.actionLabel,
+                    onClick = onOpenTarget,
+                    icon = NavBeamIcons.Dash,
+                    variant = BtnVariant.Primary,
+                    size = BtnSize.Sm,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+

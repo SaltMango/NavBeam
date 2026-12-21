@@ -379,6 +379,7 @@ fun AppNavigation(
                     }
 
                     composable(Screen.Home.route) {
+                        val aaUi by androidAutoViewModel.uiState.collectAsState()
                         HomeScreen(
                             appViewModel = appViewModel,
                             menuViewModel = menuViewModel,
@@ -386,10 +387,14 @@ fun AppNavigation(
                             routeViewModel = routeViewModel,
                             ridesViewModel = ridesViewModel,
                             dashViewModel = dashViewModel,
+                            aaUi = aaUi,
+                            onStopAa = dashViewModel::stopAa,
                             onNavigate = { dest ->
                                 when (dest) {
                                     "route" -> navigateTab(Screen.Route.route)
                                     "dash" -> navigateTab(Screen.Dash.route)
+                                    "android_auto" -> navigateTab(Screen.AndroidAuto.route)
+                                    "android_auto_preview" -> navController.navigate(Screen.AndroidAutoPreview.route)
                                     "rides" -> navController.navigate(Screen.Rides.route)
                                     "menu" -> navigateTab(Screen.Menu.route)
                                     "profile_setup" -> navController.navigate(Screen.ProfileSetup.route)

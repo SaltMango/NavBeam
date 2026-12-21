@@ -7,7 +7,7 @@ package io.github.saltmango.navbeam.aa
 internal class AaMessageDispatcher(
     private val transport: AapTransport,
     config: AaConfig,
-    private val video: AapVideo,
+    private val processVideo: (AapMessage) -> Boolean,
     onNavigation: ((NavGuidance) -> Unit)?,
     private val onVideoFrame: () -> Unit,
     microphone: AaMicrophone? = null,
@@ -34,7 +34,7 @@ internal class AaMessageDispatcher(
     private fun tookMediaData(message: AapMessage): Boolean {
         val data = isMediaData(message.type)
         return when {
-            message.channel == Channel.ID_VID && video.process(message) -> {
+            message.channel == Channel.ID_VID && processVideo(message) -> {
                 onVideoFrame()
                 if (data) transport.sendMediaAck(message.channel)
                 true

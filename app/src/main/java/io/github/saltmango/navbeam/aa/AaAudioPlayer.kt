@@ -76,11 +76,24 @@ class AaAudioPlayer internal constructor(
 
     private fun pump(stream: AaAudioFeed.Stream, lane: Lane) {
         try {
-            lane.speaker.play()
             var written = 0
+            var playing = false
+            var idlePolls = 0
             while (lane.running) {
-                val chunk = lane.queue.take(WAIT_MS)
-                if (chunk != null && lane.running) playChunk(stream, lane, chunk, ++written)
+                val chunk = lane.queue.take(if (playing) WAIT_MS else IDLE_WAIT_MS)
+                if (chunk != null && lane.running) {
+                    if (!playing) {
+                        lane.speaker.play()
+                        playing = true
+                    }
+                    idlePolls = 0
+                    playChunk(stream, lane, chunk, ++written)
+                } else if (playing && ++idlePolls >= IDLE_PAUSE_POLLS) {
+                    // Pause the AudioTrack during extended silence so Android can release audio HAL / BT power.
+                    lane.speaker.pause()
+                    playing = false
+                    idlePolls = 0
+                }
             }
         } catch (e: IllegalStateException) {
             log("audio: speaker for $stream stopped: ${e.javaClass.simpleName}")
@@ -102,6 +115,8 @@ class AaAudioPlayer internal constructor(
 
     private companion object {
         const val WAIT_MS = 200L
+        const val IDLE_WAIT_MS = 2_000L
+        const val IDLE_PAUSE_POLLS = 5
         const val JOIN_MS = 1_000L
 
         @SuppressLint("WrongConstant") // AaAudioRoute.usageOf returns AudioAttributes.USAGE_UNKNOWN (0)
@@ -119,6 +134,7 @@ class AaAudioPlayer internal constructor(
                 .setChannelMask(mask)
                 .build()
             val wanted = AaAudioQueue.maxBytesFor(stream) * 2
+            val perfMode = if (media) AudioTrack.PERFORMANCE_MODE_NONE else AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
             val track = AudioTrack.Builder()
                 .setAudioAttributes(attributes)
                 .setAudioFormat(format)
@@ -126,7 +142,7 @@ class AaAudioPlayer internal constructor(
                     maxOf(wanted, AudioTrack.getMinBufferSize(stream.sampleRate, mask, AudioFormat.ENCODING_PCM_16BIT)),
                 )
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .setPerformanceMode(perfMode)
                 .build()
             return object : PhoneSpeaker {
                 override fun play() = track.play()

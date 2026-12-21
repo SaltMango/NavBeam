@@ -55,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -221,6 +222,19 @@ fun AndroidAutoPreviewScreen(
             }
 
             Box(modifier = surfaceModifier, contentAlignment = Alignment.Center) {
+                val touchListener = remember(viewModel) {
+                    android.view.View.OnTouchListener { v, event ->
+                        val action = when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> PhoneTouch.Action.DOWN
+                            MotionEvent.ACTION_MOVE -> PhoneTouch.Action.MOVE
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> PhoneTouch.Action.UP
+                            else -> null
+                        } ?: return@OnTouchListener true
+                        viewModel.handlePhoneTouch(PhoneTouch(action, event.getX(0), event.getY(0)))
+                        if (event.actionMasked == MotionEvent.ACTION_UP) v.performClick()
+                        true
+                    }
+                }
                 AndroidView(
                     factory = { context ->
                         PictureSurface(context).apply {
@@ -236,23 +250,7 @@ fun AndroidAutoPreviewScreen(
                         }
                     },
                     update = { view ->
-                        view.setOnTouchListener(
-                            if (ui.config.touchEnabled) {
-                                android.view.View.OnTouchListener { v, event ->
-                                    val action = when (event.actionMasked) {
-                                        MotionEvent.ACTION_DOWN -> PhoneTouch.Action.DOWN
-                                        MotionEvent.ACTION_MOVE -> PhoneTouch.Action.MOVE
-                                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> PhoneTouch.Action.UP
-                                        else -> null
-                                    } ?: return@OnTouchListener true
-                                    viewModel.handlePhoneTouch(PhoneTouch(action, event.getX(0), event.getY(0)))
-                                    if (event.actionMasked == MotionEvent.ACTION_UP) v.performClick()
-                                    true
-                                }
-                            } else {
-                                null
-                            },
-                        )
+                        view.setOnTouchListener(if (ui.config.touchEnabled) touchListener else null)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -669,39 +667,66 @@ private fun PanelMaskOverlay(
     mapping: DashFrameFit.Mapping,
     modifier: Modifier = Modifier,
 ) {
+    val grafite = Color(0xFF14171C)
+    val marfim = Color(0xFFF2EDE4)
+    val ouroSuave = Color(0xFFC9A227)
+    val cache = remember { MaskDrawCache() }
     Canvas(modifier) {
-        val m = DashMask.of(
-            mapping,
-            AaVideo.WIDTH,
-            AaVideo.HEIGHT,
-            size.width.toInt(),
-            size.height.toInt(),
-        ) ?: return@Canvas
-        val grafite = Color(0xFF14171C)
-        val marfim = Color(0xFFF2EDE4)
-        val ouroSuave = Color(0xFFC9A227)
-
-        val all = Path().apply { addRect(Rect(0f, 0f, size.width, size.height)) }
-        val box = m.shownBox
-        val inFrame = Path()
-        val seen = Path()
-        if (box.right > box.left && box.bottom > box.top) {
-            inFrame.addRect(Rect(box.left, box.top, box.right, box.bottom))
-            val glass = Path().apply { addOval(Rect(Offset(m.glass.cx, m.glass.cy), m.glass.r)) }
-            seen.op(glass, inFrame, PathOperation.Intersect)
-        }
-
-        drawPath(Path().apply { op(all, inFrame, PathOperation.Difference) }, grafite.copy(alpha = MASK_OUTSIDE_SHADE))
-        drawPath(Path().apply { op(inFrame, seen, PathOperation.Difference) }, grafite.copy(alpha = MASK_OFF_GLASS_SHADE))
-        drawPath(seen, marfim.copy(alpha = MASK_GLASS_EDGE_ALPHA), style = Stroke(1.5.dp.toPx()))
+        val m = cache.resolve(mapping, size.width, size.height) ?: return@Canvas
+        drawPath(cache.outsidePath, grafite.copy(alpha = MASK_OUTSIDE_SHADE))
+        drawPath(cache.offGlassPath, grafite.copy(alpha = MASK_OFF_GLASS_SHADE))
+        drawPath(cache.seenPath, marfim.copy(alpha = MASK_GLASS_EDGE_ALPHA), style = Stroke(1.5.dp.toPx()))
         for (b in m.covers) {
             drawRect(Color.Black, Offset(b.left, b.top), Size(b.right - b.left, b.bottom - b.top))
         }
         val ringWidth = DashMask.RING_WIDTH * m.bubble.r / DashMask.BUBBLE_R
-        clipPath(seen) {
+        clipPath(cache.seenPath) {
             drawCircle(marfim, m.bubble.r, Offset(m.bubble.cx, m.bubble.cy))
             drawCircle(ouroSuave, m.bubble.r - ringWidth / 2f, Offset(m.bubble.cx, m.bubble.cy), style = Stroke(ringWidth))
         }
+    }
+}
+
+private class MaskDrawCache {
+    private var lastMapping: DashFrameFit.Mapping? = null
+    private var lastW = -1
+    private var lastH = -1
+    private var lastMask: DashMask.Mask? = null
+
+    private val allPath = Path()
+    private val inFramePath = Path()
+    private val glassPath = Path()
+    val seenPath = Path()
+    val outsidePath = Path()
+    val offGlassPath = Path()
+
+    fun resolve(mapping: DashFrameFit.Mapping, width: Float, height: Float): DashMask.Mask? {
+        val w = width.toInt()
+        val h = height.toInt()
+        if (mapping == lastMapping && w == lastW && h == lastH) return lastMask
+        lastMapping = mapping
+        lastW = w
+        lastH = h
+        val m = DashMask.of(mapping, AaVideo.WIDTH, AaVideo.HEIGHT, w, h)
+        lastMask = m
+        if (m == null) return null
+
+        allPath.reset()
+        allPath.addRect(Rect(0f, 0f, width, height))
+        inFramePath.reset()
+        seenPath.reset()
+        val box = m.shownBox
+        if (box.right > box.left && box.bottom > box.top) {
+            inFramePath.addRect(Rect(box.left, box.top, box.right, box.bottom))
+            glassPath.reset()
+            glassPath.addOval(Rect(Offset(m.glass.cx, m.glass.cy), m.glass.r))
+            seenPath.op(glassPath, inFramePath, PathOperation.Intersect)
+        }
+        outsidePath.reset()
+        outsidePath.op(allPath, inFramePath, PathOperation.Difference)
+        offGlassPath.reset()
+        offGlassPath.op(inFramePath, seenPath, PathOperation.Difference)
+        return m
     }
 }
 

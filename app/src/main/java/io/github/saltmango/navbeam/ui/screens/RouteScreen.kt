@@ -229,12 +229,20 @@ fun RouteScreen(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         appViewModel.refreshSystemReadiness()
-        if (appViewModel.areLocationProvidersEnabled()) {
+        if (!currentDashUi.aaActive && appViewModel.areLocationProvidersEnabled()) {
             sent = true
         }
     }
 
     fun beginConnectOrCast() {
+        if (dashUi.aaActive) {
+            Toast.makeText(
+                ctx,
+                "Android Auto is active. Stop Android Auto before starting Map Stream.",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
         if (!appViewModel.areLocationProvidersEnabled()) {
             Toast.makeText(
                 ctx,
@@ -282,8 +290,12 @@ fun RouteScreen(
         }
     }
 
-    LaunchedEffect(sent) {
+    LaunchedEffect(sent, dashUi.aaActive) {
         if (sent) {
+            if (dashUi.aaActive) {
+                sent = false
+                return@LaunchedEffect
+            }
             setDashDestination()
             if (dashUi.stage == ConnStage.CONNECTED) {
                 dashViewModel.startProjection()
@@ -405,6 +417,8 @@ fun RouteScreen(
                             requiresOfflineZones = mapSystem.capabilities.requiresOfflineZones,
                             sending = sent,
                             connStage = dashUi.stage,
+                            aaActive = dashUi.aaActive,
+                            onStopAa = dashViewModel::stopAa,
                             travelMode = menuUi.routeOptions.travelMode,
                             onTravelModeChange = menuViewModel::setTravelMode,
                             onSelectRouteOption = routeViewModel::selectRouteOption,

@@ -57,6 +57,8 @@ fun ColumnScope.RouteSheetContent(
     requiresOfflineZones: Boolean,
     sending: Boolean,
     connStage: ConnStage = ConnStage.OFFLINE,
+    aaActive: Boolean = false,
+    onStopAa: () -> Unit = {},
     travelMode: RouteTravelMode = RouteTravelMode.TWO_WHEELER,
     onTravelModeChange: (RouteTravelMode) -> Unit = {},
     onSelectRouteOption: (Int) -> Unit = {},
@@ -564,6 +566,39 @@ fun ColumnScope.RouteSheetContent(
         val savedItem = savedList.find { it.lat == dest.lat && it.lng == dest.lng }
         val isSaved = savedItem != null
         val isZoneBlocked = requiresOfflineZones && routeState.zoneCoverageIssue != null
+        if (aaActive) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, top = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.warnTint)
+                    .border(1.dp, colors.warn.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = NavBeamIcons.ErrorOutline,
+                    contentDescription = null,
+                    tint = colors.warn,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Android Auto is active. Stop it before starting Map Stream.",
+                    color = colors.textHi,
+                    fontSize = 12.sp,
+                    fontFamily = GeistFamily,
+                    modifier = Modifier.weight(1f),
+                )
+                NavBeamButton(
+                    label = "Stop AA",
+                    onClick = onStopAa,
+                    variant = BtnVariant.Danger,
+                    size = BtnSize.Sm,
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -577,12 +612,13 @@ fun ColumnScope.RouteSheetContent(
                     isZoneBlocked = isZoneBlocked,
                     routing = routeState.routing,
                     connStage = connStage,
+                    aaActive = aaActive,
                 ),
                 onClick = onStartNavigation,
                 icon = if (sending) NavBeamIcons.Check else NavBeamIcons.Navi,
                 variant = if (sending) BtnVariant.Secondary else BtnVariant.Primary,
                 size = BtnSize.Lg,
-                enabled = !sending && !isZoneBlocked,
+                enabled = !sending && !isZoneBlocked && !aaActive,
                 modifier = Modifier.weight(1f),
             )
             NavBeamIconButton(
@@ -602,8 +638,10 @@ internal fun routeStartButtonLabel(
     isZoneBlocked: Boolean,
     routing: Boolean,
     connStage: ConnStage,
+    aaActive: Boolean = false,
 ): String = when {
     sending -> "Starting..."
+    aaActive -> "Stop AA First"
     isZoneBlocked -> "Zone Required"
     routing -> "Routing..."
     connStage == ConnStage.CONNECTED || connStage == ConnStage.STREAMING -> "Start Navigation"

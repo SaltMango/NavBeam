@@ -71,7 +71,12 @@ class PhoneVoice(
         return null
     }
 
-    override fun read(into: ShortArray): Int = recorder?.read(into, 0, into.size) ?: -1
+    override fun read(into: ShortArray): Int = try {
+        recorder?.read(into, 0, into.size) ?: -1
+    } catch (_: IllegalStateException) {
+        // Expected if close() concurrently stops/releases AudioRecord to unblock the mic thread.
+        -1
+    }
 
     @Synchronized
     override fun close() {

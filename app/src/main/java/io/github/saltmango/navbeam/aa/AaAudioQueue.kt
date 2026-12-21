@@ -36,6 +36,7 @@ class AaAudioQueue(private val maxBytes: Int) {
     fun clear() = lock.withLock {
         chunks.clear()
         bytes = 0
+        arrived.signalAll()
     }
 
     companion object {

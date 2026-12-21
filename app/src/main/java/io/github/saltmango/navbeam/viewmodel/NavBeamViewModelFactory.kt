@@ -68,6 +68,11 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
                 container.onZoomChanged = null
                 container.onHeadingUpChanged = null
             },
+            aaUiState = container.aaController.state,
+            onStopAa = {
+                container.aaController.stop()
+                container.dashConnectionCoordinator.clearModeConflictError()
+            },
         )
         vm
     }
@@ -92,6 +97,12 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         AndroidAutoViewModel(
             appContext = app.applicationContext,
             controller = container.aaController,
+            dashConnectionState = container.dashConnectionCoordinator.state,
+            onStopMapStream = {
+                container.dashConnectionCoordinator.stopProjection()
+                container.aaController.clearModeConflictError()
+            },
+            dispatchers = container.appDispatchers,
         )
     }
     initializer {

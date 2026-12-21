@@ -114,15 +114,18 @@ internal class LocationFixFilter {
  * GPS position wrapper that selects the best available provider at construction
  * time and applies [LocationFixFilter] before publishing fixes.
  */
-class LocationTracker(
+class LocationTracker internal constructor(
     private val context: Context,
     scope: CoroutineScope,
+    providerOverride: LocationProvider?,
 ) {
+    constructor(context: Context, scope: CoroutineScope) : this(context, scope, null)
+
     companion object {
         private const val TAG = "LocationTracker"
     }
 
-    private val provider: LocationProvider = run {
+    private val provider: LocationProvider = providerOverride ?: run {
         val available = GoogleApiAvailability.getInstance()
             .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
         if (available) {

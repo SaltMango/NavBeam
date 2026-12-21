@@ -211,8 +211,18 @@ class AppContainer(context: Context) {
 
     val cameraController: CameraController by lazy { DefaultCameraController(timeSource) }
     val frameStreamer: H264FrameStreamer by lazy { H264FrameStreamer(appDispatchers, timeSource) }
+    private val projectionModeLock = Any()
 
     val aaController: io.github.saltmango.navbeam.aa.AaController by lazy {
+        io.github.saltmango.navbeam.aa.AaLog.sink = { line ->
+            DiagLogStore.log("aa", line)
+        }
+        io.github.saltmango.navbeam.aa.AaLog.phoneNow = {
+            val pm = appContext.getSystemService(PowerManager::class.java)
+            val interactive = pm?.isInteractive ?: true
+            val doze = pm?.isDeviceIdleMode ?: false
+            "screen=${if (interactive) "on" else "off"}, doze=$doze"
+        }
         val logger = object : io.github.saltmango.navbeam.aa.AaLogger {
             override fun d(tag: String, message: String) { AppLog.d(tag) { message } }
             override fun i(tag: String, message: String) { AppLog.i(tag) { message } }
@@ -223,18 +233,47 @@ class AppContainer(context: Context) {
             override fun loadConfig() = SettingsStore.loadAaSessionConfig(appContext)
         }
         val navSink = object : io.github.saltmango.navbeam.aa.AaNavSink {
+            @Volatile private var aaOwnedNav = false
+
             override fun onNavigationUpdate(update: io.github.saltmango.navbeam.aa.AaNavUpdate) {
+                if (navigationEngine.currentRoute() != null) return
+                aaOwnedNav = true
+                val profile = DashProfileRepository.activeProfile.value
+                val (primaryDist, primaryUnit) = io.github.saltmango.navbeam.dash.link.DashNavFormatter.toDashDistance(
+                    profile,
+                    update.distanceMeters.toDouble(),
+                )
+                val (totalDist, totalUnit) = if (update.distanceRemainingMeters >= 0) {
+                    io.github.saltmango.navbeam.dash.link.DashNavFormatter.toDashDistance(
+                        profile,
+                        update.distanceRemainingMeters.toDouble(),
+                    )
+                } else {
+                    0 to io.github.saltmango.navbeam.dash.protocol.DashCommands.unitMeters(profile)
+                }
+                val etaHHMM = update.estimatedTimeAtArrival
+                    ?: update.timeToArrivalSeconds.takeIf { it >= 0L }?.let { sec ->
+                        io.github.saltmango.navbeam.dash.link.DashNavFormatter.formatEtaHHMM(
+                            sec.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                            timeSource.wallTimeMs(),
+                        )
+                    }
                 dashSession.updateNavInfo(
                     maneuver = update.maneuverCode,
-                    primaryDist = update.distanceMeters,
-                    primaryUnit = update.distanceUnit,
-                    totalDist = 0,
-                    totalUnit = update.distanceUnit,
-                    etaHHMM = null,
+                    primaryDist = primaryDist,
+                    primaryUnit = primaryUnit,
+                    totalDist = totalDist,
+                    totalUnit = totalUnit,
+                    etaHHMM = etaHHMM,
                 )
             }
+
             override fun onNavigationStopped() {
-                dashSession.resetNavForNewRoute()
+                if (!aaOwnedNav) return
+                aaOwnedNav = false
+                if (navigationEngine.currentRoute() == null) {
+                    dashSession.resetNavForNewRoute()
+                }
             }
         }
         val mediaSink = object : io.github.saltmango.navbeam.aa.AaMediaSink {
@@ -266,6 +305,10 @@ class AppContainer(context: Context) {
                 callSink = callSink,
                 videoSink = videoSink,
             ),
+            dispatchers = appDispatchers,
+            timeSource = timeSource,
+            isMapStreamActive = { dashConnectionCoordinator.isMapStreamActive() },
+            modeGuardLock = projectionModeLock,
         )
     }
     val navigationEngine: NavigationEngine by lazy { DefaultNavigationEngine(timeSource) }
@@ -739,6 +782,8 @@ class AppContainer(context: Context) {
             navModeProvider = { SettingsStore.getNavMode(appContext) },
             streamQualityProvider = { SettingsStore.getStreamQuality(appContext) },
             thermalThrottledProvider = { dashFramePipeline.isThermalThrottled() },
+            aaActiveProvider = { aaController.isModeActive() },
+            modeGuardLock = projectionModeLock,
         )
     }
 

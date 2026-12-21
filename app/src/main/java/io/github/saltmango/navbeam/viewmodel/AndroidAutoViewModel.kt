@@ -3,14 +3,22 @@ package io.github.saltmango.navbeam.viewmodel
 import android.content.Context
 import android.view.Surface
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import io.github.saltmango.navbeam.aa.AaController
 import io.github.saltmango.navbeam.aa.AaFitDefaults
 import io.github.saltmango.navbeam.aa.AaFitParams
 import io.github.saltmango.navbeam.aa.AaInfoRingConfig
 import io.github.saltmango.navbeam.aa.AaUiState
 import io.github.saltmango.navbeam.aa.PhoneTouch
+import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.SettingsStore
+import io.github.saltmango.navbeam.dash.coordinator.ConnectionCoordinatorState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /**
  * ViewModel backing the Android Auto tab. Delegates protocol/session lifecycle to [AaController]
@@ -19,15 +27,37 @@ import kotlinx.coroutines.flow.StateFlow
 class AndroidAutoViewModel(
     private val appContext: Context,
     private val controller: AaController,
+    dashConnectionState: StateFlow<ConnectionCoordinatorState> = MutableStateFlow(ConnectionCoordinatorState()),
+    private val onStopMapStream: () -> Unit = {},
+    dispatchers: AppDispatchers = AppDispatchers,
 ) : ViewModel() {
 
     val uiState: StateFlow<AaUiState> = controller.state
 
+    val mapStreamActive: StateFlow<Boolean> = dashConnectionState
+        .map { it.mapStreamActive }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, dashConnectionState.value.mapStreamActive)
+
+    init {
+        viewModelScope.launch(dispatchers.main) {
+            mapStreamActive.collect { active ->
+                if (!active) controller.clearModeConflictError()
+            }
+        }
+    }
+
     fun refresh() = controller.refreshStatus()
+
+    fun dialSoon() = controller.dialSoon()
 
     fun start() = controller.start()
 
     fun stop() = controller.stop()
+
+    fun stopMapStream() {
+        onStopMapStream()
+        controller.clearModeConflictError()
+    }
 
     fun setPreviewSurface(surface: Surface?, width: Int = 0, height: Int = 0) =
         controller.setPreviewSurface(surface, width, height)

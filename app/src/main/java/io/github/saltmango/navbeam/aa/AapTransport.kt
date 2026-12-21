@@ -52,7 +52,7 @@ class AapTransport(
     @Volatile var onQuit: ((Boolean) -> Unit)? = null
 
     /** Where video focus changes and sensor requests are counted; null counts nothing. */
-    @Volatile var stats: Any? = null
+    @Volatile var stats: AaStats? = null
 
     private var pollHandler: Handler? = null
     private val pollHandlerCallback = Handler.Callback {
@@ -82,6 +82,7 @@ class AapTransport(
         get() = pollThread?.isAlive ?: false
 
     private val keyframeGate = KeyframeCycleGate()
+    private val focusTiming = FocusCycleTiming()
     private val focusHold = VideoFocusHold()
 
     /**
@@ -135,19 +136,15 @@ class AapTransport(
                 AaLog.i("AapTransport: keyframe cycle waits for the second to pass, ${keyframeGate.waitLeftMs(now)} ms left")
             else -> {
                 AaLog.w("AapTransport: keyframe cycle held back: ${holdName(verdict)}, ${keyframeGate.waitLeftMs(now) / 1000} s left")
-                // watchdog("keyframe-gate")
             }
         }
     }
 
     /** Once a second: lets out a keyframe request that had to wait. */
     internal fun keyframeTick() {
-        // Debug builds only: a press of "Focus cycle" asks for the keyframe now, through the same gate as a stalled picture would.
-        if (false) {
-            AaLog.w("AapTransport: a keyframe asked for by the debug build's focus cycle trigger")
-            triggerFocusCycleRecovery()
-        }
-        if (!videoFocusHeld && keyframeGate.takePending(SystemClock.elapsedRealtime(), keyframeBlocked())) {
+        val now = SystemClock.elapsedRealtime()
+        focusTiming.overdue(now)?.let { AaLog.w("AapTransport: $it") }
+        if (!videoFocusHeld && keyframeGate.takePending(now, keyframeBlocked())) {
             AaLog.i("AapTransport: the keyframe request that waited goes out")
             cycleVideoFocus()
         }
@@ -159,10 +156,11 @@ class AapTransport(
     private fun cycleVideoFocus() {
         val gapMs = FocusGap.DEFAULT_MS
         AaLog.w("AapTransport: Requesting recovery keyframe via focus cycle.")
+        focusTiming.cycled(SystemClock.elapsedRealtime(), gapMs)
         send(VideoFocusEvent(gain = false, unsolicited = false))
         // The gain goes out on the send thread, not the main one: a main thread held up (a slow frame, the cold start) would leave Android Auto without focus.
         sendHandler?.postDelayed({
-            // The dash went analog in the gap: the focus stays away.
+            // The focus was held away in the gap: stay without video focus.
             if (isAlive && !videoFocusHeld) {
                 send(VideoFocusEvent(gain = true, unsolicited = true))
                 onFocusBack?.invoke("a keyframe cycle")
@@ -172,10 +170,12 @@ class AapTransport(
 
     /** A keyframe of Android Auto arrived: the first one after a focus cycle says how long it took ([FocusCycleTiming]). */
     internal fun keyframeArrived() {
+        focusTiming.keyframe(SystemClock.elapsedRealtime())?.let { AaLog.i("AapTransport: $it") }
     }
 
     internal fun startSensor(type: Int) {
         startedSensors.add(type)
+        stats?.sensor()
     }
 
     /** The last night value we reported (also the value sent when AA starts the NIGHT sensor). */
@@ -417,7 +417,7 @@ class AapTransport(
             AaLog.i("Cannot send message, handler is null (quitting?)")
         } else {
             if (AaLog.LOG_VERBOSE) AaLog.v(message.toString())
-            
+            if (message is VideoFocusEvent) stats?.focus()
             handler.sendMessage(handler.obtainMessage(MSG_SEND, 0, message.size, message.data))
         }
     }

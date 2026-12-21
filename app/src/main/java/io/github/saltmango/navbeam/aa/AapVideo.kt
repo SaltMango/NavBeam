@@ -7,7 +7,7 @@
 //   the way it lets VideoFragmentAssembler decide and asks for a keyframe on every anomaly.
 // Changes: the decoder is a function, so this class runs in a plain JVM test; the buffer size and the clock are
 // parameters; open-headunit's frame pool, video thread and periodic anomaly report are not here.
-// What goes through is counted in [Any] (units, pieces, frames rebuilt and lost).
+// What goes through is counted in [AaStats] (units, pieces, frames rebuilt and lost).
 package io.github.saltmango.navbeam.aa
 
 import java.nio.ByteBuffer
@@ -32,7 +32,7 @@ internal class AapVideo(
     private val onFrameCorrupted: () -> Unit,
     bufferBytes: Int = DEFAULT_BUFFER_BYTES,
     private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private val stats: Any? = null,
+    private val stats: AaStats? = null,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
     private val assembler = VideoFragmentAssembler()
@@ -45,7 +45,7 @@ internal class AapVideo(
         val buf = message.data
         val len = message.size
         val flags = message.flags.toInt()
-        
+        if (flags in PIECE_FLAGS) stats?.piece()
         val wasCorrupt = assembler.isFrameCorrupt
         val decision = assembler.onMessage(
             flags,
@@ -54,7 +54,7 @@ internal class AapVideo(
         )
         decision.anomaly?.let {
             // A run already known broken loses no second frame to each orphan piece behind it.
-            if (it != VideoFragmentAssembler.Anomaly.ORPHANED_FRAGMENT || !wasCorrupt) 
+            if (it != VideoFragmentAssembler.Anomaly.ORPHANED_FRAGMENT || !wasCorrupt) stats?.lost()
             requestKeyframe("video stream broken ($it)")
         }
 
@@ -76,7 +76,7 @@ internal class AapVideo(
             VideoFragmentAssembler.Action.AppendAndDecode -> {
                 if (append(buf, 0, len)) {
                     count(messageBuffer.array(), 0, messageBuffer.position())
-                    
+                    stats?.assembled()
                     timedDecode(messageBuffer.array(), 0, messageBuffer.position())
                 }
                 true
@@ -97,7 +97,7 @@ internal class AapVideo(
             messageBuffer.put(data, offset, length)
             return true
         }
-        
+        stats?.lost()
         requestKeyframe("video stream broken (${assembler.onOverflow()})")
         return false
     }
@@ -108,12 +108,12 @@ internal class AapVideo(
         try {
             decode(buffer, offset, length)
         } finally {
-            // stats?.readHeld(nanoTime() - start)
+            stats?.readHeld(nanoTime() - start)
         }
     }
 
     private fun count(buffer: ByteArray, offset: Int, length: Int) {
-        // stats?.unit(length, Any.hasIdr(buffer, offset, length))
+        stats?.unit(length, AaStats.hasIdr(buffer, offset, length))
     }
 
     /**
@@ -127,7 +127,7 @@ internal class AapVideo(
      * does this, whoever saw it; a lost reference frame spoils the picture until the next keyframe.
      */
     fun frameLost(why: String) {
-        
+        stats?.lost()
         requestKeyframe(why)
     }
 
