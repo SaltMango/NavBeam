@@ -606,6 +606,8 @@ class AppContainer(context: Context) {
             dispatchers = appDispatchers,
             timeSource = timeSource,
             apkPackageValidator = { apkFile -> apkInstaller.isValidNavBeamApk(apkFile) },
+            apkInstallExecutor = { apkFile -> apkInstaller.installWithPackageInstaller(apkFile) },
+            installEvents = io.github.saltmango.navbeam.update.AppUpdateInstallEvents.events,
         )
     }
 
@@ -626,7 +628,7 @@ class AppContainer(context: Context) {
                 apkInstaller.installPermissionSettingsIntent(forActivityResult)
             override fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean): Intent =
                 apkInstaller.fallbackInstallPermissionSettingsIntent(forActivityResult)
-            override fun launchInstall(apkPath: String): Boolean = apkInstaller.launchInstall(apkPath)
+            override fun launchInstall(apkPath: String): Boolean = appUpdater.installUpdate(apkPath)
             override fun openReleaseUrl(url: String): Boolean = appSystemPort.openExternalUrl(url)
         }
     }

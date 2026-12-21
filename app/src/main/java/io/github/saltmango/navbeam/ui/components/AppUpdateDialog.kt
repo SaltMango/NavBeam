@@ -63,6 +63,7 @@ fun AppUpdateDialog(
         is AppUpdateState.Available -> "Update available"
         is AppUpdateState.Downloading -> "Downloading update"
         is AppUpdateState.ReadyToInstall -> "Ready to install"
+        is AppUpdateState.Installing -> "Installing update"
         is AppUpdateState.UpToDate -> "Up to date"
         is AppUpdateState.Error -> "Update check failed"
         AppUpdateState.Checking, AppUpdateState.Idle -> "Checking for updates"
@@ -72,6 +73,7 @@ fun AppUpdateDialog(
         is AppUpdateState.Available -> "v$currentVersion → v${state.release.versionName}"
         is AppUpdateState.Downloading -> "NavBeam v${state.release.versionName}"
         is AppUpdateState.ReadyToInstall -> "NavBeam v${state.release.versionName}"
+        is AppUpdateState.Installing -> "NavBeam v${state.release.versionName}"
         is AppUpdateState.UpToDate -> "NavBeam v${state.currentVersion}"
         is AppUpdateState.Error -> state.release?.let { "NavBeam v${it.versionName}" } ?: "SaltMango/NavBeam"
         AppUpdateState.Checking, AppUpdateState.Idle -> "SaltMango/NavBeam · GitHub Releases"
@@ -79,7 +81,9 @@ fun AppUpdateDialog(
 
     Dialog(
         onDismissRequest = {
-            if (state !is AppUpdateState.Downloading) onDismiss()
+            if (state !is AppUpdateState.Downloading && state !is AppUpdateState.Installing) {
+                onDismiss()
+            }
         },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
@@ -151,7 +155,7 @@ fun AppUpdateDialog(
                     )
                 }
 
-                if (state !is AppUpdateState.Downloading) {
+                if (state !is AppUpdateState.Downloading && state !is AppUpdateState.Installing) {
                     Spacer(Modifier.width(8.dp))
                     Box(
                         contentAlignment = Alignment.Center,
@@ -357,6 +361,17 @@ fun AppUpdateDialog(
                         }
                     }
 
+                    is AppUpdateState.Installing -> {
+                        Text(
+                            text = "Installing update in the background via Android PackageInstaller…",
+                            color = colors.textMid,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            fontFamily = GeistFamily,
+                        )
+                        NavBeamProgressBar(progress = null, height = 6.dp)
+                    }
+
                     is AppUpdateState.Error -> {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -471,6 +486,16 @@ fun AppUpdateDialog(
                             size = BtnSize.Sm,
                             onClick = onDismiss,
                             modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    is AppUpdateState.Installing -> {
+                        Text(
+                            text = "NavBeam may briefly close while Android finishes replacing the app.",
+                            color = colors.textLo,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            fontFamily = GeistFamily,
                         )
                     }
 

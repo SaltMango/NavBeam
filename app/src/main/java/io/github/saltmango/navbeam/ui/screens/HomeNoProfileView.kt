@@ -67,7 +67,8 @@ fun NoProfileHomeContent(
             if (onOpenUpdates != null &&
                 (updateState is AppUpdateState.Available ||
                     updateState is AppUpdateState.Downloading ||
-                    updateState is AppUpdateState.ReadyToInstall)
+                    updateState is AppUpdateState.ReadyToInstall ||
+                    updateState is AppUpdateState.Installing)
             ) {
                 HomeAppUpdateBanner(
                     state = updateState,
@@ -223,6 +224,7 @@ fun NoProfileHomeContent(
                         is AppUpdateState.Available -> "Update Available (v${updateState.release.versionName})"
                         is AppUpdateState.Downloading -> "Downloading Update…"
                         is AppUpdateState.ReadyToInstall -> "Install Update (v${updateState.release.versionName})"
+                        is AppUpdateState.Installing -> "Installing Update…"
                         AppUpdateState.Checking -> "Checking for Updates…"
                         else -> if (currentVersion.isNotBlank()) "Check for Updates · v$currentVersion" else "Check for Updates"
                     }

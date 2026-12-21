@@ -239,6 +239,12 @@ fun MenuScreen(
                         chip = "Install",
                         tone = ChipTone.Success,
                     )
+                    is AppUpdateState.Installing -> UpdateMenuRowModel(
+                        title = "Installing update…",
+                        sub = "Applying NavBeam v${st.release.versionName} in background",
+                        chip = "Installing",
+                        tone = ChipTone.Primary,
+                    )
                     is AppUpdateState.Error -> UpdateMenuRowModel(
                         title = "Check for updates",
                         sub = st.message,
@@ -252,6 +258,7 @@ fun MenuScreen(
                         is AppUpdateState.Available,
                         is AppUpdateState.Downloading,
                         is AppUpdateState.ReadyToInstall,
+                        is AppUpdateState.Installing,
                         -> IconTone.Primary
                         is AppUpdateState.Error -> IconTone.Alert
                         is AppUpdateState.UpToDate -> IconTone.Success

@@ -35,8 +35,22 @@ sealed interface AppUpdateState {
         val apkPath: String,
         val sha256Verified: Boolean,
     ) : AppUpdateState
+    data class Installing(
+        val release: GitHubRelease,
+        val apkPath: String,
+        val sha256Verified: Boolean,
+    ) : AppUpdateState
     data class Error(
         val message: String,
         val release: GitHubRelease? = null,
     ) : AppUpdateState
+}
+
+sealed interface ApkInstallEvent {
+    val apkPath: String?
+
+    data class PendingUserAction(override val apkPath: String?) : ApkInstallEvent
+    data class Succeeded(override val apkPath: String?) : ApkInstallEvent
+    data class Cancelled(override val apkPath: String?) : ApkInstallEvent
+    data class Failed(override val apkPath: String?, val message: String) : ApkInstallEvent
 }

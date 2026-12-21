@@ -288,7 +288,8 @@ fun HomeScreen(
                 }
                 if (updateState is AppUpdateState.Available ||
                     updateState is AppUpdateState.Downloading ||
-                    updateState is AppUpdateState.ReadyToInstall
+                    updateState is AppUpdateState.ReadyToInstall ||
+                    updateState is AppUpdateState.Installing
                 ) {
                     HomeAppUpdateBanner(
                         state = updateState,
@@ -1259,6 +1260,13 @@ internal fun HomeAppUpdateBanner(
             chipLabel = "READY"
             chipTone = ChipTone.Success
         }
+        is AppUpdateState.Installing -> {
+            badgeText = "INSTALLING UPDATE"
+            titleText = "NavBeam v${state.release.versionName}"
+            detailText = "Installing in the background via Android PackageInstaller…"
+            chipLabel = "INSTALLING"
+            chipTone = ChipTone.Primary
+        }
         else -> return
     }
 
@@ -1316,8 +1324,8 @@ internal fun HomeAppUpdateBanner(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            if (state is AppUpdateState.Downloading) {
-                val progress = if (state.totalBytes > 0L) {
+            if (state is AppUpdateState.Downloading || state is AppUpdateState.Installing) {
+                val progress = if (state is AppUpdateState.Downloading && state.totalBytes > 0L) {
                     (state.downloadedBytes.toFloat() / state.totalBytes.toFloat()).coerceIn(0f, 1f)
                 } else {
                     null
@@ -1386,6 +1394,15 @@ internal fun HomeAppUpdateBanner(
                         )
                     }
                 }
+                is AppUpdateState.Installing -> {
+                    NavBeamButton(
+                        label = "Installing in Background…",
+                        onClick = onOpenDialog,
+                        variant = BtnVariant.Secondary,
+                        size = BtnSize.Sm,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 else -> Unit
             }
         }
@@ -1446,6 +1463,13 @@ private fun HomeAppUpdateSection(
             sub = "NavBeam v${state.release.versionName} ready · Tap to install",
             chipLabel = "Install",
             chipTone = ChipTone.Success,
+            iconTone = IconTone.Primary,
+        )
+        is AppUpdateState.Installing -> UpdateRowPresentation(
+            title = "Installing Update…",
+            sub = "Applying NavBeam v${state.release.versionName} in background",
+            chipLabel = "Installing",
+            chipTone = ChipTone.Primary,
             iconTone = IconTone.Primary,
         )
         is AppUpdateState.Error -> UpdateRowPresentation(

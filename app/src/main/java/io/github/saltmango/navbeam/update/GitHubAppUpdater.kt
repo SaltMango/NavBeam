@@ -9,9 +9,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -46,9 +48,13 @@ fun interface ApkPackageValidator {
     fun isValidApk(apkFile: File): Boolean
 }
 
+fun interface ApkInstallExecutor {
+    fun install(apkFile: File): Result<Unit>
+}
+
 /**
  * Checks GitHub Releases (`SaltMango/NavBeam`), downloads the signed APK into app-private cache,
- * verifies its SHA-256 digest when `.sha256` is published, and tracks UI state via [state].
+ * verifies its SHA-256 digest when `.sha256` is published, and installs via Android PackageInstaller.
  */
 class GitHubAppUpdater(
     private val updatesDir: File,
@@ -58,6 +64,10 @@ class GitHubAppUpdater(
     private val timeSource: TimeSource = AndroidTimeSource,
     private val httpOpener: UpdateHttpOpener = defaultHttpOpener(currentVersionProvider()),
     private val apkPackageValidator: ApkPackageValidator = ApkPackageValidator { true },
+    private val apkInstallExecutor: ApkInstallExecutor = ApkInstallExecutor {
+        Result.failure(UnsupportedOperationException("APK installer is not configured."))
+    },
+    private val installEvents: Flow<ApkInstallEvent> = emptyFlow(),
     private val latestReleaseApiUrl: String = GitHubReleaseParser.LATEST_RELEASE_API_URL,
 ) {
     private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
@@ -66,10 +76,21 @@ class GitHubAppUpdater(
     private val jobLock = Any()
     private var activeJob: Job? = null
 
+    init {
+        scope.launch(dispatchers.main) {
+            installEvents.collect(::handleInstallEvent)
+        }
+    }
+
     fun checkForUpdates() {
         synchronized(jobLock) {
             val current = _state.value
-            if (current is AppUpdateState.Checking || current is AppUpdateState.Downloading) return
+            if (current is AppUpdateState.Checking ||
+                current is AppUpdateState.Downloading ||
+                current is AppUpdateState.Installing
+            ) {
+                return
+            }
             _state.value = AppUpdateState.Checking
             activeJob = scope.launch(dispatchers.networking) {
                 try {
@@ -81,6 +102,7 @@ class GitHubAppUpdater(
                     )
                     val release = GitHubReleaseParser.parseLatestRelease(json)
                     if (!AppVersionComparator.isNewer(release.versionName, currentVersion)) {
+                        cleanUpdatesDir()
                         _state.value = AppUpdateState.UpToDate(
                             currentVersion = currentVersion,
                             checkedAtMs = timeSource.wallTimeMs(),
@@ -109,7 +131,7 @@ class GitHubAppUpdater(
     fun downloadUpdate(release: GitHubRelease) {
         synchronized(jobLock) {
             val current = _state.value
-            if (current is AppUpdateState.Downloading) return
+            if (current is AppUpdateState.Downloading || current is AppUpdateState.Installing) return
 
             val cachedReady = findVerifiedCachedApk(release)
             if (cachedReady != null) {
@@ -224,13 +246,82 @@ class GitHubAppUpdater(
         }
     }
 
+    fun installUpdate(apkPath: String): Boolean {
+        val (release, resolvedPath, _) = synchronized(jobLock) {
+            val current = _state.value
+            if (current is AppUpdateState.Installing) return true
+            val resolved = when (current) {
+                is AppUpdateState.ReadyToInstall -> current
+                is AppUpdateState.Error -> current.release?.let(::findVerifiedCachedApk)
+                else -> null
+            } ?: return false
+            val file = File(apkPath)
+            if (resolved.apkPath != apkPath || !file.isFile) return false
+            val installing = AppUpdateState.Installing(
+                release = resolved.release,
+                apkPath = resolved.apkPath,
+                sha256Verified = resolved.sha256Verified,
+            )
+            _state.value = installing
+            installing
+        }
+
+        scope.launch(dispatchers.io) {
+            val result = runCatching {
+                apkInstallExecutor.install(File(resolvedPath)).getOrThrow()
+            }
+            result.onFailure { err ->
+                if (err is CancellationException) throw err
+                AppLog.w(TAG, "PackageInstaller commit failed", err)
+                _state.value = AppUpdateState.Error(
+                    message = err.message?.takeIf { it.isNotBlank() } ?: "Failed to install update.",
+                    release = release,
+                )
+            }
+        }
+        return true
+    }
+
     fun dismissError() {
         val current = _state.value
         if (current is AppUpdateState.Error) {
-            _state.value = if (current.release != null) {
-                AppUpdateState.Available(current.release)
+            val release = current.release
+            _state.value = if (release != null) {
+                findVerifiedCachedApk(release) ?: AppUpdateState.Available(release)
             } else {
                 AppUpdateState.Idle
+            }
+        }
+    }
+
+    private fun handleInstallEvent(event: ApkInstallEvent) {
+        val current = _state.value
+        if (current !is AppUpdateState.Installing) return
+        val eventPath = event.apkPath
+        if (eventPath != null && eventPath != current.apkPath) return
+
+        when (event) {
+            is ApkInstallEvent.PendingUserAction,
+            is ApkInstallEvent.Cancelled,
+            -> {
+                _state.value = AppUpdateState.ReadyToInstall(
+                    release = current.release,
+                    apkPath = current.apkPath,
+                    sha256Verified = current.sha256Verified,
+                )
+            }
+            is ApkInstallEvent.Succeeded -> {
+                cleanUpdatesDir()
+                _state.value = AppUpdateState.UpToDate(
+                    currentVersion = currentVersionProvider(),
+                    checkedAtMs = timeSource.wallTimeMs(),
+                )
+            }
+            is ApkInstallEvent.Failed -> {
+                _state.value = AppUpdateState.Error(
+                    message = event.message,
+                    release = current.release,
+                )
             }
         }
     }

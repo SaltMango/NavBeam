@@ -1,5 +1,6 @@
 package io.github.saltmango.navbeam.update
 
+import android.content.pm.PackageInstaller
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
@@ -7,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -18,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -367,5 +370,255 @@ class GitHubAppUpdaterTest {
         assertEquals(AppUpdateState.Available(release), updater.state.value)
         assertFalse(File(updatesDir, "NavBeam-v1.3.5.apk.part").exists())
         scope.cancel()
+    }
+
+    @Test
+    fun `installUpdate commits session and transitions to UpToDate on Succeeded event`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val updatesDir = tmp.newFolder("updates")
+        val apkBytes = "VALID_APK_BYTES".toByteArray(Charsets.UTF_8)
+        val apkSha = sha256(apkBytes)
+        val json = releaseJson(tag = "v1.3.5", apkSize = apkBytes.size.toLong())
+        val installEvents = MutableSharedFlow<ApkInstallEvent>(extraBufferCapacity = 8)
+        var installedFile: File? = null
+        var currentVersion = "1.3.4"
+
+        val updater = GitHubAppUpdater(
+            updatesDir = updatesDir,
+            currentVersionProvider = { currentVersion },
+            scope = scope,
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = fixedTimeSource,
+            httpOpener = { url, _ ->
+                when {
+                    url.toString() == GitHubReleaseParser.LATEST_RELEASE_API_URL -> {
+                        val b = json.toByteArray(Charsets.UTF_8)
+                        UpdateHttpResponse(200, b.size.toLong(), null, "application/json", ByteArrayInputStream(b))
+                    }
+                    url.toString().endsWith(".apk") -> {
+                        UpdateHttpResponse(200, apkBytes.size.toLong(), null, "application/octet-stream", ByteArrayInputStream(apkBytes))
+                    }
+                    else -> {
+                        val b = "$apkSha  NavBeam-v1.3.5.apk\n".toByteArray(Charsets.UTF_8)
+                        UpdateHttpResponse(200, b.size.toLong(), null, "text/plain", ByteArrayInputStream(b))
+                    }
+                }
+            },
+            apkPackageValidator = { true },
+            apkInstallExecutor = { file ->
+                installedFile = file
+                Result.success(Unit)
+            },
+            installEvents = installEvents,
+        )
+
+        updater.checkForUpdates()
+        advanceUntilIdle()
+        val release = (updater.state.value as AppUpdateState.Available).release
+        updater.downloadUpdate(release)
+        advanceUntilIdle()
+
+        val ready = updater.state.value as AppUpdateState.ReadyToInstall
+        assertTrue(updater.installUpdate(ready.apkPath))
+        assertTrue(updater.state.value is AppUpdateState.Installing)
+
+        // Calling installUpdate for a non-matching path while not ReadyToInstall is ignored,
+        // while duplicate calls while Installing stay Installing.
+        assertTrue(updater.installUpdate(ready.apkPath))
+
+        advanceUntilIdle()
+        assertEquals(ready.apkPath, installedFile?.absolutePath)
+
+        // Unrelated APK path events must be ignored.
+        installEvents.emit(ApkInstallEvent.Cancelled("/tmp/other.apk"))
+        advanceUntilIdle()
+        assertTrue(updater.state.value is AppUpdateState.Installing)
+
+        currentVersion = "1.3.5"
+        installEvents.emit(ApkInstallEvent.Succeeded(ready.apkPath))
+        advanceUntilIdle()
+
+        val upToDate = updater.state.value as AppUpdateState.UpToDate
+        assertEquals("1.3.5", upToDate.currentVersion)
+        assertEquals(0, updatesDir.listFiles()?.size ?: 0)
+        scope.cancel()
+    }
+
+    @Test
+    fun `installUpdate restores ReadyToInstall on PendingUserAction or Cancelled events`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val updatesDir = tmp.newFolder("updates")
+        val apkBytes = "VALID_APK_BYTES".toByteArray(Charsets.UTF_8)
+        val json = releaseJson(tag = "v1.3.5", apkSize = apkBytes.size.toLong(), shaUrl = null)
+        val installEvents = MutableSharedFlow<ApkInstallEvent>(extraBufferCapacity = 8)
+
+        val updater = GitHubAppUpdater(
+            updatesDir = updatesDir,
+            currentVersionProvider = { "1.3.4" },
+            scope = scope,
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = fixedTimeSource,
+            httpOpener = { url, _ ->
+                if (url.toString() == GitHubReleaseParser.LATEST_RELEASE_API_URL) {
+                    val b = json.toByteArray(Charsets.UTF_8)
+                    UpdateHttpResponse(200, b.size.toLong(), null, "application/json", ByteArrayInputStream(b))
+                } else {
+                    UpdateHttpResponse(200, apkBytes.size.toLong(), null, "application/octet-stream", ByteArrayInputStream(apkBytes))
+                }
+            },
+            apkPackageValidator = { true },
+            apkInstallExecutor = { Result.success(Unit) },
+            installEvents = installEvents,
+        )
+
+        updater.checkForUpdates()
+        advanceUntilIdle()
+        updater.downloadUpdate((updater.state.value as AppUpdateState.Available).release)
+        advanceUntilIdle()
+        val ready = updater.state.value as AppUpdateState.ReadyToInstall
+
+        assertTrue(updater.installUpdate(ready.apkPath))
+        advanceUntilIdle()
+        installEvents.emit(ApkInstallEvent.PendingUserAction(ready.apkPath))
+        advanceUntilIdle()
+        assertEquals(ready, updater.state.value)
+
+        assertTrue(updater.installUpdate(ready.apkPath))
+        advanceUntilIdle()
+        installEvents.emit(ApkInstallEvent.Cancelled(ready.apkPath))
+        advanceUntilIdle()
+        assertEquals(ready, updater.state.value)
+        scope.cancel()
+    }
+
+    @Test
+    fun `installUpdate surfaces executor and receiver failures and dismissError restores cached APK`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val updatesDir = tmp.newFolder("updates")
+        val apkBytes = "VALID_APK_BYTES".toByteArray(Charsets.UTF_8)
+        val json = releaseJson(tag = "v1.3.5", apkSize = apkBytes.size.toLong(), shaUrl = null)
+        val installEvents = MutableSharedFlow<ApkInstallEvent>(extraBufferCapacity = 8)
+        var shouldFailExecutor = true
+
+        val updater = GitHubAppUpdater(
+            updatesDir = updatesDir,
+            currentVersionProvider = { "1.3.4" },
+            scope = scope,
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = fixedTimeSource,
+            httpOpener = { url, _ ->
+                if (url.toString() == GitHubReleaseParser.LATEST_RELEASE_API_URL) {
+                    val b = json.toByteArray(Charsets.UTF_8)
+                    UpdateHttpResponse(200, b.size.toLong(), null, "application/json", ByteArrayInputStream(b))
+                } else {
+                    UpdateHttpResponse(200, apkBytes.size.toLong(), null, "application/octet-stream", ByteArrayInputStream(apkBytes))
+                }
+            },
+            apkPackageValidator = { true },
+            apkInstallExecutor = {
+                if (shouldFailExecutor) Result.failure(IOException("Session commit refused"))
+                else Result.success(Unit)
+            },
+            installEvents = installEvents,
+        )
+
+        // Calling installUpdate before ReadyToInstall returns false.
+        assertFalse(updater.installUpdate("/nonexistent.apk"))
+
+        updater.checkForUpdates()
+        advanceUntilIdle()
+        updater.downloadUpdate((updater.state.value as AppUpdateState.Available).release)
+        advanceUntilIdle()
+        val ready = updater.state.value as AppUpdateState.ReadyToInstall
+
+        assertTrue(updater.installUpdate(ready.apkPath))
+        advanceUntilIdle()
+        val execErr = updater.state.value as AppUpdateState.Error
+        assertEquals("Session commit refused", execErr.message)
+
+        updater.dismissError()
+        assertEquals(ready, updater.state.value)
+
+        shouldFailExecutor = false
+        assertTrue(updater.installUpdate(ready.apkPath))
+        advanceUntilIdle()
+        installEvents.emit(ApkInstallEvent.Failed(ready.apkPath, "Signing key mismatch"))
+        advanceUntilIdle()
+        val eventErr = updater.state.value as AppUpdateState.Error
+        assertEquals("Signing key mismatch", eventErr.message)
+
+        updater.dismissError()
+        assertEquals(ready, updater.state.value)
+        scope.cancel()
+    }
+
+    @Test
+    fun `checkForUpdates cleans stale cached APKs when already UpToDate`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val updatesDir = tmp.newFolder("updates")
+        File(updatesDir, "NavBeam-v1.3.4.apk").writeText("old apk")
+        File(updatesDir, "NavBeam-v1.3.4.apk.verified").writeText("marker")
+        val json = releaseJson(tag = "v1.3.4")
+
+        val updater = GitHubAppUpdater(
+            updatesDir = updatesDir,
+            currentVersionProvider = { "1.3.4" },
+            scope = scope,
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = fixedTimeSource,
+            httpOpener = { _, _ ->
+                val bytes = json.toByteArray(Charsets.UTF_8)
+                UpdateHttpResponse(200, bytes.size.toLong(), null, "application/json", ByteArrayInputStream(bytes))
+            },
+        )
+
+        updater.checkForUpdates()
+        advanceUntilIdle()
+
+        assertTrue(updater.state.value is AppUpdateState.UpToDate)
+        assertEquals(0, updatesDir.listFiles()?.size ?: 0)
+        scope.cancel()
+    }
+
+    @Test
+    fun `formatFailureMessage describes PackageInstaller failure statuses clearly`() {
+        assertTrue(
+            AppUpdateInstallReceiver
+                .formatFailureMessage(PackageInstaller.STATUS_FAILURE_CONFLICT, "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+                .contains("signing key mismatch", ignoreCase = true)
+        )
+        assertTrue(
+            AppUpdateInstallReceiver
+                .formatFailureMessage(PackageInstaller.STATUS_FAILURE_STORAGE, null)
+                .contains("storage", ignoreCase = true)
+        )
+        assertTrue(
+            AppUpdateInstallReceiver
+                .formatFailureMessage(PackageInstaller.STATUS_FAILURE_BLOCKED, null)
+                .contains("blocked", ignoreCase = true)
+        )
+        assertTrue(
+            AppUpdateInstallReceiver
+                .formatFailureMessage(PackageInstaller.STATUS_FAILURE_INVALID, null)
+                .contains("invalid", ignoreCase = true)
+        )
+        assertTrue(
+            AppUpdateInstallReceiver
+                .formatFailureMessage(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE, null)
+                .contains("incompatible", ignoreCase = true)
+        )
+        assertEquals(
+            "Custom OEM message",
+            AppUpdateInstallReceiver.formatFailureMessage(PackageInstaller.STATUS_FAILURE, "Custom OEM message"),
+        )
+        assertTrue(
+            AppUpdateInstallReceiver
+                .formatFailureMessage(PackageInstaller.STATUS_FAILURE, "   ")
+                .contains("code ${PackageInstaller.STATUS_FAILURE}")
+        )
     }
 }
