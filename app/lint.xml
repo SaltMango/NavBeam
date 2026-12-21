@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Public head-unit TLS private key from headunit-revived / OpenCfMoto (AGPL-3.0).
+         Required as the client identity in Google Android Auto's AAP TLS handshake,
+         not an app secret or signing credential. -->
+    <issue id="PackagedPrivateKey">
+        <ignore path="src/main/res/raw/aa_privkey" />
+    </issue>
+</lint>
