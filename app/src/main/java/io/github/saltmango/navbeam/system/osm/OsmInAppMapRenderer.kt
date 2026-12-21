@@ -1,7 +1,12 @@
 package io.github.saltmango.navbeam.system.osm
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.location.Location
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,10 +31,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.R
 import io.github.saltmango.navbeam.core.AppDispatchers
+import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.core.map.InAppMapRenderer
 import io.github.saltmango.navbeam.core.map.MapPreview
@@ -47,6 +55,11 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.LocationComponentOptions
+import org.maplibre.android.location.engine.LocationEngineRequest
+import org.maplibre.android.location.modes.CameraMode
+import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
@@ -59,6 +72,40 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import java.io.File
 
 private const val OSM_FLOW_LAYER_ID = "route-flow-layer"
+private const val OSM_FOLLOW_ZOOM = 15.5
+private const val OSM_TAG = "OsmInAppMapRenderer"
+
+internal fun shouldEnableOsmUserLocation(
+    hasLocationPermission: Boolean,
+    fineGranted: Boolean,
+    coarseGranted: Boolean,
+): Boolean = hasLocationPermission && (fineGranted || coarseGranted)
+
+internal fun resolveOsmLocationRenderMode(navMode: Boolean): Int =
+    if (navMode) RenderMode.GPS else RenderMode.COMPASS
+
+internal fun resolveOsmLocationPriority(fineGranted: Boolean): Int =
+    if (fineGranted) {
+        LocationEngineRequest.PRIORITY_HIGH_ACCURACY
+    } else {
+        LocationEngineRequest.PRIORITY_BALANCED_POWER_ACCURACY
+    }
+
+internal fun buildUserLocationFix(
+    lat: Double,
+    lng: Double,
+    bearing: Float = 0f,
+    accuracyMeters: Float = 15f,
+    timeMs: Long = System.currentTimeMillis(),
+    elapsedNanos: Long = SystemClock.elapsedRealtimeNanos(),
+): Location = Location("navbeam").apply {
+    latitude = lat
+    longitude = lng
+    this.bearing = bearing
+    accuracy = accuracyMeters
+    time = timeMs
+    elapsedRealtimeNanos = elapsedNanos
+}
 
 /** Presents the same local vector archives and styles on the phone. */
 @Suppress("DEPRECATION") // The SDK's built-in markers own their native map lifecycle.
@@ -150,7 +197,15 @@ internal class OsmInAppMapRenderer(
                                 onClick = {
                                     onRequestCurrentLocation { lat, lng ->
                                         mapScope.launch(dispatchers.main) {
-                                            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.0))
+                                            val activeMap = map ?: return@launch
+                                            pushLocationFixToMap(activeMap, lat, lng)
+                                            activeMap.animateCamera(
+                                                CameraUpdateFactory.newLatLngZoom(
+                                                    LatLng(lat, lng),
+                                                    OSM_FOLLOW_ZOOM,
+                                                ),
+                                                450,
+                                            )
                                         }
                                     }
                                 },
@@ -453,12 +508,18 @@ internal class OsmInAppMapRenderer(
             preview.routeOptions,
             preview.selectedRouteIndex,
             preview.routeColor,
+            preview.navMode,
         ) {
             if (activeStyle == null) return@LaunchedEffect
             calloutMarkerRoutes.clear()
             ready.annotations.toList().forEach { ready.removeAnnotation(it) }
             val icons = IconFactory.getInstance(context)
-            for (marker in buildRouteMapMarkers(preview.routePoints, preview.stops, preview.dest)) {
+            for (marker in buildRouteMapMarkers(
+                routePoints = preview.routePoints,
+                stops = preview.stops,
+                dest = preview.dest,
+                showStartMarker = !preview.navMode,
+            )) {
                 val bitmap: Bitmap = when (val kind = marker.kind) {
                     RouteMarkerKind.Start -> routeStartDotBitmap()
                     is RouteMarkerKind.Stop -> routeStopBadgeBitmap(kind.label)
@@ -486,6 +547,93 @@ internal class OsmInAppMapRenderer(
                 }
             }
         }
+
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val locationEnabled = shouldEnableOsmUserLocation(
+            hasLocationPermission = preview.hasLocationPermission,
+            fineGranted = fineGranted,
+            coarseGranted = coarseGranted,
+        )
+        val locationScope = rememberCoroutineScope()
+        val locationOptions = remember(context) {
+            LocationComponentOptions.builder(context)
+                .foregroundDrawable(R.drawable.navbeam_user_location_dot)
+                .foregroundDrawableStale(R.drawable.navbeam_user_location_dot)
+                .backgroundDrawable(R.drawable.navbeam_user_location_bg)
+                .backgroundDrawableStale(R.drawable.navbeam_user_location_bg)
+                .bearingDrawable(R.drawable.navbeam_user_location_bearing)
+                .accuracyColor(android.graphics.Color.rgb(66, 133, 244))
+                .accuracyAlpha(0.15f)
+                .enableStaleState(false)
+                .build()
+        }
+
+        LaunchedEffect(ready, activeStyle, locationEnabled, fineGranted, preview.navMode) {
+            val styleObj = activeStyle ?: return@LaunchedEffect
+            if (!styleObj.isFullyLoaded) return@LaunchedEffect
+            val lc = ready.locationComponent
+            if (!locationEnabled) {
+                if (lc.isLocationComponentActivated) {
+                    runCatching { lc.isLocationComponentEnabled = false }
+                }
+                return@LaunchedEffect
+            }
+            val priority = resolveOsmLocationPriority(fineGranted)
+            runCatching {
+                if (!lc.isLocationComponentActivated) {
+                    lc.activateLocationComponent(
+                        LocationComponentActivationOptions.builder(context, styleObj)
+                            .locationComponentOptions(locationOptions)
+                            .useDefaultLocationEngine(true)
+                            .locationEngineRequest(
+                                LocationEngineRequest.Builder(1000L)
+                                    .setFastestInterval(0L)
+                                    .setPriority(priority)
+                                    .build()
+                            )
+                            .build()
+                    )
+                } else {
+                    lc.applyStyle(locationOptions)
+                }
+                enableOsmLocationComponent(lc)
+                lc.cameraMode = CameraMode.NONE
+                lc.renderMode = resolveOsmLocationRenderMode(preview.navMode)
+                if (preview.riderLat == null && preview.riderLng == null && lc.lastKnownLocation == null) {
+                    preview.onRequestCurrentLocation?.invoke { lat, lng ->
+                        locationScope.launch(dispatchers.main) {
+                            if (map === ready) {
+                                pushLocationFixToMap(ready, lat, lng)
+                            }
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                AppLog.w(OSM_TAG, "Failed to activate OSM location component: ${err.message}")
+            }
+        }
+
+        LaunchedEffect(
+            ready,
+            activeStyle,
+            locationEnabled,
+            preview.riderLat,
+            preview.riderLng,
+            preview.riderBearing,
+        ) {
+            if (!locationEnabled || activeStyle == null) return@LaunchedEffect
+            val lat = preview.riderLat ?: return@LaunchedEffect
+            val lng = preview.riderLng ?: return@LaunchedEffect
+            pushLocationFixToMap(ready, lat, lng, preview.riderBearing)
+        }
+
         val top = preview.offlineZones?.topOverlayOverlapPx
             ?: with(density) { preview.viewportPadding.calculateTopPadding().roundToPx() }
         val bottom = preview.offlineZones?.settledBottomOverlapPx
@@ -493,24 +641,80 @@ internal class OsmInAppMapRenderer(
         val fitPoints = remember(preview.routeOptions, preview.routePoints) {
             if (preview.routeOptions.size > 1) preview.routeOptions.flatMap { it.geometry } else preview.routePoints
         }
-        LaunchedEffect(ready, fitPoints, preview.dest, preview.navMode, preview.riderLat, preview.riderLng, top, bottom) {
-            val route = fitPoints
+        val hasRouteToFit = fitPoints.distinct().size >= 2
+
+        LaunchedEffect(ready, fitPoints, preview.navMode, preview.riderLat, preview.riderLng, top, bottom) {
             val riderLat = preview.riderLat
             val riderLng = preview.riderLng
-            val dest = preview.dest
             when {
                 preview.navMode && riderLat != null && riderLng != null -> {
                     ready.cameraPosition = CameraPosition.Builder().target(LatLng(riderLat, riderLng))
                         .zoom(15.0).bearing(preview.riderBearing.toDouble()).build()
                 }
-                route.distinct().size >= 2 -> {
-                    val bounds = LatLngBounds.Builder().includes(route.map { LatLng(it.lat, it.lng) }).build()
+                hasRouteToFit -> {
+                    val bounds = LatLngBounds.Builder().includes(fitPoints.map { LatLng(it.lat, it.lng) }).build()
                     ready.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 32, top + 32, 32, bottom + 32))
                 }
+            }
+        }
+
+        val allowAutoCenterOnUser by rememberUpdatedState(
+            !preview.navMode &&
+                !hasRouteToFit &&
+                preview.dest == null &&
+                preview.riderLat == null &&
+                preview.riderLng == null
+        )
+
+        LaunchedEffect(ready, preview.dest, preview.navMode, hasRouteToFit, locationEnabled) {
+            if (preview.navMode || hasRouteToFit) return@LaunchedEffect
+            val dest = preview.dest
+            val riderLat = preview.riderLat
+            val riderLng = preview.riderLng
+            when {
                 dest != null -> ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(dest.first, dest.second), 13.0))
+                riderLat != null && riderLng != null -> {
+                    ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(riderLat, riderLng), OSM_FOLLOW_ZOOM))
+                }
+                locationEnabled && preview.onRequestCurrentLocation != null -> {
+                    if (ready.cameraPosition.zoom < 5.0) {
+                        ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(20.5937, 78.9629), 4.0))
+                    }
+                    preview.onRequestCurrentLocation.invoke { lat, lng ->
+                        locationScope.launch(dispatchers.main) {
+                            if (map === ready) {
+                                pushLocationFixToMap(ready, lat, lng)
+                                if (allowAutoCenterOnUser) {
+                                    ready.animateCamera(
+                                        CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), OSM_FOLLOW_ZOOM),
+                                        450,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 else -> ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(20.5937, 78.9629), 4.0))
             }
         }
         return ready
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun enableOsmLocationComponent(locationComponent: org.maplibre.android.location.LocationComponent) {
+        locationComponent.isLocationComponentEnabled = true
+    }
+
+    private fun pushLocationFixToMap(
+        map: MapLibreMap,
+        lat: Double,
+        lng: Double,
+        bearing: Float = 0f,
+    ) {
+        val lc = map.locationComponent
+        if (!lc.isLocationComponentActivated || !lc.isLocationComponentEnabled) return
+        val fix = buildUserLocationFix(lat = lat, lng = lng, bearing = bearing)
+        runCatching { lc.forceLocationUpdate(fix) }
+            .onFailure { AppLog.w(OSM_TAG, "Failed to update OSM user location: ${it.message}") }
     }
 }

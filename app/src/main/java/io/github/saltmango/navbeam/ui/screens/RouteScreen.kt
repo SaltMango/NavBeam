@@ -185,6 +185,8 @@ fun RouteScreen(
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    var locationPermissionGranted by remember { mutableStateOf(hasLocationPermission()) }
+
     fun hasEssentialNavPermissions() = essentialNavPermissions.all {
         ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
     }
@@ -196,6 +198,7 @@ fun RouteScreen(
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                locationPermissionGranted = hasLocationPermission()
                 appViewModel.refreshSystemReadiness()
                 menuViewModel.refreshState()
                 routeViewModel.onMapProviderModeChanged()
@@ -265,6 +268,9 @@ fun RouteScreen(
     val navPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { perms ->
+        locationPermissionGranted = hasLocationPermission() ||
+            perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         val essentialOk = essentialNavPermissions.all {
             perms[it] == true || ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
         }
@@ -465,7 +471,7 @@ fun RouteScreen(
                                 },
                                 selectedRouteIndex = routeState.selectedRouteIndex,
                                 onSelectRouteOption = routeViewModel::selectRouteOption,
-                                hasLocationPermission = hasLocationPermission(),
+                                hasLocationPermission = locationPermissionGranted,
                                 fitRoute = true,
                                 routeColor = currentRouteColor,
                                 routeWidth = menuUi.routeLineWidth,
