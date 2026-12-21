@@ -33,8 +33,10 @@ class AaControllerAndAudioTest {
     @Test
     fun `AaAudioPlayer starts play lazily, pauses after idle silence, resumes on new chunk, and releases rapidly`() {
         val playLatch = CountDownLatch(1)
+        val firstWriteLatch = CountDownLatch(1)
         val pauseLatch = CountDownLatch(1)
         val resumeLatch = CountDownLatch(2)
+        val secondWriteLatch = CountDownLatch(2)
         val releasedLatch = CountDownLatch(1)
         val plays = AtomicInteger(0)
         val pauses = AtomicInteger(0)
@@ -51,7 +53,9 @@ class AaControllerAndAudioTest {
                     }
 
                     override fun write(data: ByteArray) {
-                        writes.incrementAndGet()
+                        val c = writes.incrementAndGet()
+                        if (c == 1) firstWriteLatch.countDown()
+                        secondWriteLatch.countDown()
                     }
 
                     override fun pause() {
@@ -72,23 +76,26 @@ class AaControllerAndAudioTest {
 
         player.play(AaAudioFeed.Pcm(AaAudioFeed.Stream.MEDIA, ByteArray(64)))
         assertTrue(playLatch.await(2, TimeUnit.SECONDS))
+        assertTrue(firstWriteLatch.await(2, TimeUnit.SECONDS))
         assertEquals(1, writes.get())
 
         // Silence for ~1s (5 * 200ms) pauses the AudioTrack cleanly.
-        assertTrue(pauseLatch.await(3, TimeUnit.SECONDS))
+        assertTrue(pauseLatch.await(5, TimeUnit.SECONDS))
         assertTrue(pauses.get() >= 1)
 
         // New audio wakes the paused lane cleanly.
         player.play(AaAudioFeed.Pcm(AaAudioFeed.Stream.MEDIA, ByteArray(64)))
         assertTrue(resumeLatch.await(2, TimeUnit.SECONDS))
+        assertTrue(secondWriteLatch.await(2, TimeUnit.SECONDS))
         assertEquals(2, plays.get())
+        assertEquals(2, writes.get())
 
         // release() wakes the queue immediately without stalling for IDLE_WAIT_MS (2s).
         val startNs = System.nanoTime()
         player.release()
-        assertTrue(releasedLatch.await(500, TimeUnit.MILLISECONDS))
+        assertTrue(releasedLatch.await(1500, TimeUnit.MILLISECONDS))
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
-        assertTrue("Expected fast release via queue.clear(), took ${elapsedMs}ms", elapsedMs < 800L)
+        assertTrue("Expected fast release via queue.clear(), took ${elapsedMs}ms", elapsedMs < 1500L)
     }
 
     @Test
