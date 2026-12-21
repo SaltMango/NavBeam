@@ -230,6 +230,7 @@ fun AppNavigation(
     val showFirstTimePermissionsModal by appViewModel.showFirstTimePermissionsModal.collectAsState()
     val updateState by appViewModel.updateState.collectAsState()
     val showStartupUpdatePrompt by appViewModel.showStartupUpdatePrompt.collectAsState()
+    val showManualUpdateDialog by appViewModel.showManualUpdateDialog.collectAsState()
 
     LaunchedEffect(routeState.destination?.lat, routeState.destination?.lng) {
         val d = routeState.destination
@@ -389,6 +390,15 @@ fun AppNavigation(
                             dashViewModel = dashViewModel,
                             aaUi = aaUi,
                             onStopAa = dashViewModel::stopAa,
+                            onInstallUpdate = { apkPath ->
+                                if (!appViewModel.canInstallUpdates()) {
+                                    pendingStartupInstallApkPath = apkPath
+                                    launchStartupInstallPermission()
+                                } else {
+                                    pendingStartupInstallApkPath = null
+                                    appViewModel.installStartupUpdate(apkPath)
+                                }
+                            },
                             onNavigate = { dest ->
                                 when (dest) {
                                     "route" -> navigateTab(Screen.Route.route)
@@ -539,17 +549,18 @@ fun AppNavigation(
                 )
             }
 
-            if (showStartupUpdatePrompt &&
-                currentRoute == Screen.Home.route &&
-                pendingCrashReport == null &&
-                !showFirstTimePermissionsModal &&
-                !showBatteryOptimizationModal
-            ) {
+            val showUpdateModal = showManualUpdateDialog || (
+                showStartupUpdatePrompt &&
+                    pendingCrashReport == null &&
+                    !showFirstTimePermissionsModal &&
+                    !showBatteryOptimizationModal
+                )
+            if (currentRoute == Screen.Home.route && showUpdateModal) {
                 AppUpdateDialog(
                     state = updateState,
                     currentVersion = BuildConfig.VERSION_NAME,
                     canInstallPackages = canInstallUpdates,
-                    showSkipVersion = true,
+                    showSkipVersion = showStartupUpdatePrompt && !showManualUpdateDialog,
                     onCheckAgain = appViewModel::retryStartupUpdateCheck,
                     onDownload = appViewModel::downloadStartupUpdate,
                     onCancelDownload = appViewModel::cancelStartupUpdateDownload,

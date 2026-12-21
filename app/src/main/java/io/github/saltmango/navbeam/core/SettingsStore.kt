@@ -680,12 +680,20 @@ object SettingsStore {
         prefs(context).edit().putInt(key, value).apply()
     }
 
-    /** Optional opt-in check against GitHub Releases when the app starts. */
+    /** Automatically checks GitHub Releases on app launch (enabled by default). */
+    internal fun getAutoCheckUpdates(store: KeyStore): Boolean =
+        store.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
+
+    internal fun setAutoCheckUpdates(store: KeyStore, value: Boolean) {
+        store.putBoolean(KEY_AUTO_CHECK_UPDATES, value)
+    }
+
+    /** Automatically checks GitHub Releases on app launch (enabled by default). */
     fun getAutoCheckUpdates(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_AUTO_CHECK_UPDATES, false)
+        getAutoCheckUpdates(androidStore(context))
 
     fun setAutoCheckUpdates(context: Context, value: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AUTO_CHECK_UPDATES, value).apply()
+        setAutoCheckUpdates(androidStore(context), value)
     }
 
     /** Release tag (e.g. `v1.3.5`) dismissed by the rider for startup update prompts. */

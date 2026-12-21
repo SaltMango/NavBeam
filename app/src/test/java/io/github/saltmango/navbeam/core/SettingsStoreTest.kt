@@ -181,4 +181,16 @@ class SettingsStoreTest {
         SettingsStore.setAaInfoRingConfig(store, ring)
         assertEquals(ring, SettingsStore.getAaInfoRingConfig(store))
     }
+
+    @Test
+    fun settingsStore_autoCheckUpdatesDefaultsToTrueAndPersistsToggle() {
+        val store = FakeKeyStore()
+        assertTrue(SettingsStore.getAutoCheckUpdates(store))
+
+        SettingsStore.setAutoCheckUpdates(store, false)
+        assertFalse(SettingsStore.getAutoCheckUpdates(store))
+
+        SettingsStore.setAutoCheckUpdates(store, true)
+        assertTrue(SettingsStore.getAutoCheckUpdates(store))
+    }
 }

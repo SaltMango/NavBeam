@@ -59,7 +59,7 @@ data class MenuUiState(
     val exportingDiag: Boolean = false,
     val appVersion: String = "0",
     val downloadedZones: Set<InstalledZone> = emptySet(),
-    val autoCheckUpdates: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
     val canInstallUpdates: Boolean = false,
     val showUpdateDialog: Boolean = false,
     val showInstallPermissionDisclosure: Boolean = false,

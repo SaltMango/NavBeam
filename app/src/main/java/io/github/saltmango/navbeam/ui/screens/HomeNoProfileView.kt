@@ -28,6 +28,8 @@ import io.github.saltmango.navbeam.ui.components.NavBeamChip
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
+import io.github.saltmango.navbeam.update.AppUpdateState
+import io.github.saltmango.navbeam.update.GitHubRelease
 import io.github.saltmango.navbeam.viewmodel.ThemeMode
 
 private const val HOME_COMMUNITY_GITHUB_URL = "https://github.com/SaltMango/NavBeam"
@@ -44,6 +46,11 @@ fun NoProfileHomeContent(
     isImportingUrl: Boolean = false,
     importError: String? = null,
     onDismissImportError: () -> Unit = {},
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    currentVersion: String = "",
+    onOpenUpdates: (() -> Unit)? = null,
+    onDownloadUpdate: ((GitHubRelease) -> Unit)? = null,
+    onInstallUpdate: ((String) -> Unit)? = null,
 ) {
     val colors = NavBeamTheme.colors
 
@@ -57,6 +64,21 @@ fun NoProfileHomeContent(
                 .padding(horizontal = 16.dp)
                 .padding(top = 12.dp, bottom = 24.dp),
         ) {
+            if (onOpenUpdates != null &&
+                (updateState is AppUpdateState.Available ||
+                    updateState is AppUpdateState.Downloading ||
+                    updateState is AppUpdateState.ReadyToInstall)
+            ) {
+                HomeAppUpdateBanner(
+                    state = updateState,
+                    currentVersion = currentVersion,
+                    onOpenDialog = onOpenUpdates,
+                    onDownload = { release -> onDownloadUpdate?.invoke(release) ?: onOpenUpdates() },
+                    onInstall = { path -> onInstallUpdate?.invoke(path) ?: onOpenUpdates() },
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+
             if (importError != null) {
                 Row(
                     verticalAlignment = Alignment.Top,
@@ -193,6 +215,28 @@ fun NoProfileHomeContent(
                         variant = BtnVariant.Ghost,
                         size = BtnSize.Sm,
                         modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (onOpenUpdates != null) {
+                    val updateButtonLabel = when (updateState) {
+                        is AppUpdateState.Available -> "Update Available (v${updateState.release.versionName})"
+                        is AppUpdateState.Downloading -> "Downloading Update…"
+                        is AppUpdateState.ReadyToInstall -> "Install Update (v${updateState.release.versionName})"
+                        AppUpdateState.Checking -> "Checking for Updates…"
+                        else -> if (currentVersion.isNotBlank()) "Check for Updates · v$currentVersion" else "Check for Updates"
+                    }
+                    NavBeamButton(
+                        label = updateButtonLabel,
+                        onClick = onOpenUpdates,
+                        icon = NavBeamIcons.Download,
+                        variant = if (updateState is AppUpdateState.Available || updateState is AppUpdateState.ReadyToInstall) {
+                            BtnVariant.Primary
+                        } else {
+                            BtnVariant.Secondary
+                        },
+                        size = BtnSize.Sm,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

@@ -51,10 +51,10 @@ android {
         // don't pretend to support it. Also makes the API-26 notification paths always safe.
         minSdk = 29
         targetSdk = 36
-        // 1.3.3 = Google login button layout relocation to top card.
-        // versionCode 16 > 15 so it installs in place as an update.
-        versionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 16
-        versionName = project.findProperty("versionName")?.toString() ?: "1.3.4"
+        // Default version baseline for local builds; release tags override versionName via -PversionName.
+        // Bump versionCode ahead of the last tagged release (v1.1.0 = 16) so future updates install in place.
+        versionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 17
+        versionName = project.findProperty("versionName")?.toString() ?: "1.1.0"
 
         // Ship arm64-v8a only: every modern OEM phone (OnePlus/Samsung/Xiaomi/Nothing…) is
         // 64-bit ARM. Exclude unused ABI variants of all native libraries.

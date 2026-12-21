@@ -376,4 +376,47 @@ class AppViewModelTest {
         assertFalse(nextSessionVm.checkFirstTimePermissionsModal())
         assertFalse(nextSessionVm.showFirstTimePermissionsModal.value)
     }
+
+    @Test
+    fun `openUpdateDialog opens manual dialog and checks when idle upToDate or error`() {
+        val sampleRelease = GitHubRelease(
+            tagName = "v1.3.5",
+            versionName = "1.3.5",
+            name = "NavBeam v1.3.5",
+            body = "Fixes",
+            htmlUrl = "https://github.com/SaltMango/NavBeam/releases/tag/v1.3.5",
+            publishedAt = "2026-12-20T10:00:00Z",
+            apkAsset = ReleaseAsset(
+                "NavBeam-v1.3.5.apk",
+                "https://github.com/SaltMango/NavBeam/releases/download/v1.3.5/NavBeam-v1.3.5.apk",
+                1024L,
+            ),
+        )
+        val port = FakeUpdatePort().apply {
+            nextStateOnCheck = AppUpdateState.Available(sampleRelease)
+        }
+        val vm = createVm(updatePort = port)
+
+        assertEquals("1.3.4", vm.currentVersionName)
+        assertFalse(vm.showManualUpdateDialog.value)
+
+        // From Idle -> opens dialog and checks GitHub Releases
+        vm.openUpdateDialog()
+        assertTrue(vm.showManualUpdateDialog.value)
+        assertEquals(1, port.checkCalls)
+
+        // Already Available -> reopens dialog without redundant re-check
+        vm.dismissStartupUpdatePrompt()
+        assertFalse(vm.showManualUpdateDialog.value)
+        vm.openUpdateDialog()
+        assertTrue(vm.showManualUpdateDialog.value)
+        assertEquals(1, port.checkCalls)
+
+        // Error -> rechecks immediately when reopened
+        vm.dismissStartupUpdatePrompt()
+        port.state.value = AppUpdateState.Error("Offline")
+        vm.openUpdateDialog()
+        assertTrue(vm.showManualUpdateDialog.value)
+        assertEquals(2, port.checkCalls)
+    }
 }

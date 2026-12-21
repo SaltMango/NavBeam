@@ -45,6 +45,8 @@ import io.github.saltmango.navbeam.nav.voice.VoiceMode
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
+import io.github.saltmango.navbeam.update.AppUpdateState
+import io.github.saltmango.navbeam.update.GitHubRelease
 import io.github.saltmango.navbeam.viewmodel.AppViewModel
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import io.github.saltmango.navbeam.viewmodel.DashViewModel
@@ -68,6 +70,7 @@ fun HomeScreen(
     dashViewModel: DashViewModel,
     aaUi: AaUiState = AaUiState(),
     onStopAa: () -> Unit = {},
+    onInstallUpdate: (String) -> Unit = { appViewModel.installStartupUpdate(it) },
     onNavigate: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -79,6 +82,8 @@ fun HomeScreen(
     val activeProfile by appViewModel.activeProfile.collectAsState()
     val batteryOk by appViewModel.batteryOptimizationIgnored.collectAsState()
     val menuUi by menuViewModel.uiState.collectAsState()
+    val updateState by appViewModel.updateState.collectAsState()
+    val currentAppVersion = appViewModel.currentVersionName
 
     val essentialPermissions = remember {
         buildList {
@@ -253,6 +258,14 @@ fun HomeScreen(
                 isImportingUrl = profileUiState.isImportingUrl,
                 importError = profileUiState.importError,
                 onDismissImportError = { profileSetupViewModel.dismissImportError() },
+                updateState = updateState,
+                currentVersion = currentAppVersion,
+                onOpenUpdates = appViewModel::openUpdateDialog,
+                onDownloadUpdate = { release ->
+                    appViewModel.downloadStartupUpdate(release)
+                    appViewModel.openUpdateDialog()
+                },
+                onInstallUpdate = onInstallUpdate,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -271,6 +284,21 @@ fun HomeScreen(
                         model = aaActivityModel,
                         onStopAa = onStopAa,
                         onOpenTarget = { onNavigate(aaActivityModel.targetRoute) },
+                    )
+                }
+                if (updateState is AppUpdateState.Available ||
+                    updateState is AppUpdateState.Downloading ||
+                    updateState is AppUpdateState.ReadyToInstall
+                ) {
+                    HomeAppUpdateBanner(
+                        state = updateState,
+                        currentVersion = currentAppVersion,
+                        onOpenDialog = appViewModel::openUpdateDialog,
+                        onDownload = { release ->
+                            appViewModel.downloadStartupUpdate(release)
+                            appViewModel.openUpdateDialog()
+                        },
+                        onInstall = onInstallUpdate,
                     )
                 }
                 val activeDest = routeState.destination
@@ -924,6 +952,12 @@ fun HomeScreen(
                         }
                     }
                 }
+
+                HomeAppUpdateSection(
+                    state = updateState,
+                    currentVersion = currentAppVersion,
+                    onOpenUpdates = appViewModel::openUpdateDialog,
+                )
             }
         }
     }
@@ -1182,4 +1216,273 @@ private fun HomeAaActivityCard(
         }
     }
 }
+
+@Composable
+internal fun HomeAppUpdateBanner(
+    state: AppUpdateState,
+    currentVersion: String,
+    onOpenDialog: () -> Unit,
+    onDownload: (GitHubRelease) -> Unit,
+    onInstall: (String) -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    val badgeText: String
+    val titleText: String
+    val detailText: String
+    val chipLabel: String
+    val chipTone: ChipTone
+
+    when (state) {
+        is AppUpdateState.Available -> {
+            badgeText = "APP UPDATE"
+            titleText = "NavBeam v${state.release.versionName} available"
+            detailText = "Installed v$currentVersion · Ready to download from GitHub Releases"
+            chipLabel = "NEW"
+            chipTone = ChipTone.Primary
+        }
+        is AppUpdateState.Downloading -> {
+            val pct = if (state.totalBytes > 0L) {
+                "${((state.downloadedBytes * 100L) / state.totalBytes).coerceIn(0L, 100L)}%"
+            } else {
+                "…"
+            }
+            badgeText = "DOWNLOADING UPDATE"
+            titleText = "NavBeam v${state.release.versionName}"
+            detailText = "Downloading APK ($pct)"
+            chipLabel = pct
+            chipTone = ChipTone.Primary
+        }
+        is AppUpdateState.ReadyToInstall -> {
+            badgeText = "READY TO INSTALL"
+            titleText = "NavBeam v${state.release.versionName} downloaded"
+            detailText = if (state.sha256Verified) "SHA-256 verified · Tap to install update" else "Verified · Tap to install update"
+            chipLabel = "READY"
+            chipTone = ChipTone.Success
+        }
+        else -> return
+    }
+
+    NavBeamCard(
+        glow = true,
+        padding = 16.dp,
+        onClick = onOpenDialog,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (state is AppUpdateState.ReadyToInstall) colors.successTint else colors.primaryTint),
+                ) {
+                    Icon(
+                        imageVector = if (state is AppUpdateState.ReadyToInstall) NavBeamIcons.Verified else NavBeamIcons.Download,
+                        contentDescription = null,
+                        tint = if (state is AppUpdateState.ReadyToInstall) colors.success else colors.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = badgeText,
+                        color = if (state is AppUpdateState.ReadyToInstall) colors.success else colors.primary,
+                        style = NavBeamTheme.typography.badge,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = titleText,
+                        color = colors.textHi,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                NavBeamBadge(label = chipLabel, tone = chipTone)
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = detailText,
+                color = colors.textMid,
+                fontSize = 12.5.sp,
+                fontFamily = GeistFamily,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            if (state is AppUpdateState.Downloading) {
+                val progress = if (state.totalBytes > 0L) {
+                    (state.downloadedBytes.toFloat() / state.totalBytes.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    null
+                }
+                Spacer(Modifier.height(10.dp))
+                NavBeamProgressBar(
+                    progress = progress,
+                    height = 5.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            when (state) {
+                is AppUpdateState.Available -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        NavBeamButton(
+                            label = "Release Notes",
+                            onClick = onOpenDialog,
+                            variant = BtnVariant.Ghost,
+                            size = BtnSize.Sm,
+                            modifier = Modifier.weight(1f),
+                        )
+                        NavBeamButton(
+                            label = "Update App",
+                            onClick = { onDownload(state.release) },
+                            icon = NavBeamIcons.Download,
+                            variant = BtnVariant.Primary,
+                            size = BtnSize.Sm,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                is AppUpdateState.Downloading -> {
+                    NavBeamButton(
+                        label = "View Progress",
+                        onClick = onOpenDialog,
+                        variant = BtnVariant.Secondary,
+                        size = BtnSize.Sm,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                is AppUpdateState.ReadyToInstall -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        NavBeamButton(
+                            label = "Details",
+                            onClick = onOpenDialog,
+                            variant = BtnVariant.Ghost,
+                            size = BtnSize.Sm,
+                            modifier = Modifier.weight(1f),
+                        )
+                        NavBeamButton(
+                            label = "Install Update",
+                            onClick = { onInstall(state.apkPath) },
+                            icon = NavBeamIcons.Check,
+                            variant = BtnVariant.Primary,
+                            size = BtnSize.Sm,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAppUpdateSection(
+    state: AppUpdateState,
+    currentVersion: String,
+    onOpenUpdates: () -> Unit,
+) {
+    val (title, sub, chipLabel, chipTone, iconTone) = when (state) {
+        AppUpdateState.Idle -> UpdateRowPresentation(
+            title = "Check for Updates",
+            sub = "Current v$currentVersion · GitHub Releases",
+            chipLabel = "Check",
+            chipTone = ChipTone.Neutral,
+            iconTone = IconTone.Neutral,
+        )
+        AppUpdateState.Checking -> UpdateRowPresentation(
+            title = "Checking for Updates…",
+            sub = "Current v$currentVersion · GitHub Releases",
+            chipLabel = "Checking",
+            chipTone = ChipTone.Warn,
+            iconTone = IconTone.Warn,
+        )
+        is AppUpdateState.UpToDate -> UpdateRowPresentation(
+            title = "Check for Updates",
+            sub = "Up to date (v${state.currentVersion}) · Tap to recheck",
+            chipLabel = "Check",
+            chipTone = ChipTone.Success,
+            iconTone = IconTone.Success,
+        )
+        is AppUpdateState.Available -> UpdateRowPresentation(
+            title = "Update App",
+            sub = "v$currentVersion → v${state.release.versionName} · Tap to update",
+            chipLabel = "Update",
+            chipTone = ChipTone.Primary,
+            iconTone = IconTone.Primary,
+        )
+        is AppUpdateState.Downloading -> {
+            val pct = if (state.totalBytes > 0L) {
+                "${((state.downloadedBytes * 100L) / state.totalBytes).coerceIn(0L, 100L)}%"
+            } else {
+                "…"
+            }
+            UpdateRowPresentation(
+                title = "Downloading Update…",
+                sub = "NavBeam v${state.release.versionName} ($pct)",
+                chipLabel = pct,
+                chipTone = ChipTone.Primary,
+                iconTone = IconTone.Primary,
+            )
+        }
+        is AppUpdateState.ReadyToInstall -> UpdateRowPresentation(
+            title = "Install App Update",
+            sub = "NavBeam v${state.release.versionName} ready · Tap to install",
+            chipLabel = "Install",
+            chipTone = ChipTone.Success,
+            iconTone = IconTone.Primary,
+        )
+        is AppUpdateState.Error -> UpdateRowPresentation(
+            title = "Check for Updates",
+            sub = state.message,
+            chipLabel = "Retry",
+            chipTone = ChipTone.Alert,
+            iconTone = IconTone.Alert,
+        )
+    }
+
+    Column {
+        NavBeamEyebrow("App Updates", Modifier.padding(bottom = 8.dp, start = 2.dp))
+        NavBeamCard(modifier = Modifier.fillMaxWidth(), padding = 6.dp) {
+            NavBeamRow(
+                icon = NavBeamIcons.Download,
+                iconTone = iconTone,
+                title = title,
+                sub = sub,
+                trailingContent = {
+                    NavBeamChip(
+                        label = chipLabel,
+                        tone = chipTone,
+                        dot = state is AppUpdateState.Available || state is AppUpdateState.ReadyToInstall,
+                    )
+                },
+                onClick = onOpenUpdates,
+            )
+        }
+    }
+}
+
+private data class UpdateRowPresentation(
+    val title: String,
+    val sub: String,
+    val chipLabel: String,
+    val chipTone: ChipTone,
+    val iconTone: IconTone,
+)
 
