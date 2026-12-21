@@ -101,14 +101,8 @@ class AppViewModel(
 
     val updateState: StateFlow<AppUpdateState> = updatePort.state
 
-    val currentVersionName: String
-        get() = updatePort.currentVersionName()
-
     private val _showStartupUpdatePrompt = MutableStateFlow(false)
     val showStartupUpdatePrompt: StateFlow<Boolean> = _showStartupUpdatePrompt.asStateFlow()
-
-    private val _showManualUpdateDialog = MutableStateFlow(false)
-    val showManualUpdateDialog: StateFlow<Boolean> = _showManualUpdateDialog.asStateFlow()
 
     private val _conn = MutableStateFlow(ConnectionState.Connected)
     val conn: StateFlow<ConnectionState> = _conn.asStateFlow()
@@ -356,31 +350,18 @@ class AppViewModel(
         }
     }
 
-    fun openUpdateDialog() {
-        _showManualUpdateDialog.value = true
-        val current = updatePort.state.value
-        if (current is AppUpdateState.Idle ||
-            current is AppUpdateState.UpToDate ||
-            current is AppUpdateState.Error
-        ) {
-            updatePort.checkForUpdates()
-        }
-    }
-
     fun retryStartupUpdateCheck() {
         updatePort.checkForUpdates()
     }
 
     fun dismissStartupUpdatePrompt() {
         _showStartupUpdatePrompt.value = false
-        _showManualUpdateDialog.value = false
         updatePort.dismissError()
     }
 
     fun skipStartupUpdateVersion(tagName: String) {
         updatePort.setSkippedUpdateTag(tagName)
         _showStartupUpdatePrompt.value = false
-        _showManualUpdateDialog.value = false
     }
 
     fun downloadStartupUpdate(release: GitHubRelease) {

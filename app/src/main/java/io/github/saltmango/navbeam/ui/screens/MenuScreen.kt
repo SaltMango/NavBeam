@@ -194,116 +194,6 @@ fun MenuScreen(
                 )
             }
 
-            NavBeamSection("App Updates") {
-                val (updateTitle, updateSub, updateChip, chipTone) = when (val st = updateState) {
-                    AppUpdateState.Idle -> UpdateMenuRowModel(
-                        title = "Check for updates",
-                        sub = "Current version v${uiState.appVersion} · GitHub Releases",
-                        chip = "Check",
-                        tone = ChipTone.Neutral,
-                    )
-                    AppUpdateState.Checking -> UpdateMenuRowModel(
-                        title = "Checking for updates…",
-                        sub = "Current version v${uiState.appVersion}",
-                        chip = "Checking",
-                        tone = ChipTone.Warn,
-                    )
-                    is AppUpdateState.UpToDate -> UpdateMenuRowModel(
-                        title = "Up to date",
-                        sub = "Current version v${st.currentVersion} · Tap to recheck",
-                        chip = "Check",
-                        tone = ChipTone.Success,
-                    )
-                    is AppUpdateState.Available -> UpdateMenuRowModel(
-                        title = "Update available",
-                        sub = "v${uiState.appVersion} → v${st.release.versionName} · Tap to view & install",
-                        chip = "Update",
-                        tone = ChipTone.Primary,
-                    )
-                    is AppUpdateState.Downloading -> {
-                        val pct = if (st.totalBytes > 0L) {
-                            "${((st.downloadedBytes * 100L) / st.totalBytes).coerceIn(0L, 100L)}%"
-                        } else {
-                            "…"
-                        }
-                        UpdateMenuRowModel(
-                            title = "Downloading update…",
-                            sub = "NavBeam v${st.release.versionName} ($pct)",
-                            chip = pct,
-                            tone = ChipTone.Primary,
-                        )
-                    }
-                    is AppUpdateState.ReadyToInstall -> UpdateMenuRowModel(
-                        title = "Ready to install",
-                        sub = "NavBeam v${st.release.versionName} downloaded · Tap to install",
-                        chip = "Install",
-                        tone = ChipTone.Success,
-                    )
-                    is AppUpdateState.Installing -> UpdateMenuRowModel(
-                        title = "Installing update…",
-                        sub = "Applying NavBeam v${st.release.versionName} in background",
-                        chip = "Installing",
-                        tone = ChipTone.Primary,
-                    )
-                    is AppUpdateState.Error -> UpdateMenuRowModel(
-                        title = "Check for updates",
-                        sub = st.message,
-                        chip = "Retry",
-                        tone = ChipTone.Alert,
-                    )
-                }
-                NavBeamRow(
-                    icon = NavBeamIcons.Download,
-                    iconTone = when (updateState) {
-                        is AppUpdateState.Available,
-                        is AppUpdateState.Downloading,
-                        is AppUpdateState.ReadyToInstall,
-                        is AppUpdateState.Installing,
-                        -> IconTone.Primary
-                        is AppUpdateState.Error -> IconTone.Alert
-                        is AppUpdateState.UpToDate -> IconTone.Success
-                        else -> IconTone.Neutral
-                    },
-                    title = updateTitle,
-                    sub = updateSub,
-                    trailingContent = {
-                        NavBeamChip(
-                            label = updateChip,
-                            tone = chipTone,
-                            dot = updateState is AppUpdateState.Available ||
-                                updateState is AppUpdateState.ReadyToInstall,
-                        )
-                    },
-                    onClick = menuViewModel::openUpdateDialog,
-                )
-                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
-                NavBeamRow(
-                    icon = NavBeamIcons.Sync,
-                    title = "Check automatically on launch",
-                    sub = if (uiState.autoCheckUpdates) "Checks GitHub Releases once at app startup"
-                    else "Disabled · check manually from this screen",
-                    trailingContent = {
-                        NavBeamToggle(uiState.autoCheckUpdates) { menuViewModel.setAutoCheckUpdates(it) }
-                    },
-                )
-                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
-                NavBeamRow(
-                    icon = NavBeamIcons.Verified,
-                    iconTone = if (uiState.canInstallUpdates) IconTone.Success else IconTone.Warn,
-                    title = "Install unknown apps",
-                    sub = if (uiState.canInstallUpdates) "Allowed · can install downloaded APK updates"
-                    else "Not allowed · required to install updates from GitHub",
-                    trailingContent = {
-                        NavBeamChip(
-                            label = if (uiState.canInstallUpdates) "Allowed" else "Allow",
-                            tone = if (uiState.canInstallUpdates) ChipTone.Success else ChipTone.Warn,
-                            dot = true,
-                        )
-                    },
-                    onClick = menuViewModel::requestInstallPermissionSettings,
-                )
-            }
-
             NavBeamSection("Map & Routing API") {
                 val hasDirectionsKey = uiState.directionsApiKey.isNotBlank()
                 val hasRoutesKey = uiState.routesApiKey.isNotBlank()
@@ -727,6 +617,116 @@ fun MenuScreen(
                     sub = OsmAttribution.MENU_SUMMARY,
                     trailingIcon = true,
                     onClick = { showAttributionDialog = true },
+                )
+            }
+
+            NavBeamSection("App Updates") {
+                val (updateTitle, updateSub, updateChip, chipTone) = when (val st = updateState) {
+                    AppUpdateState.Idle -> UpdateMenuRowModel(
+                        title = "Check for updates",
+                        sub = "Current version v${uiState.appVersion} · GitHub Releases",
+                        chip = "Check",
+                        tone = ChipTone.Neutral,
+                    )
+                    AppUpdateState.Checking -> UpdateMenuRowModel(
+                        title = "Checking for updates…",
+                        sub = "Current version v${uiState.appVersion}",
+                        chip = "Checking",
+                        tone = ChipTone.Warn,
+                    )
+                    is AppUpdateState.UpToDate -> UpdateMenuRowModel(
+                        title = "Up to date",
+                        sub = "Current version v${st.currentVersion} · Tap to recheck",
+                        chip = "Check",
+                        tone = ChipTone.Success,
+                    )
+                    is AppUpdateState.Available -> UpdateMenuRowModel(
+                        title = "Update available",
+                        sub = "v${uiState.appVersion} → v${st.release.versionName} · Tap to view & install",
+                        chip = "Update",
+                        tone = ChipTone.Primary,
+                    )
+                    is AppUpdateState.Downloading -> {
+                        val pct = if (st.totalBytes > 0L) {
+                            "${((st.downloadedBytes * 100L) / st.totalBytes).coerceIn(0L, 100L)}%"
+                        } else {
+                            "…"
+                        }
+                        UpdateMenuRowModel(
+                            title = "Downloading update…",
+                            sub = "NavBeam v${st.release.versionName} ($pct)",
+                            chip = pct,
+                            tone = ChipTone.Primary,
+                        )
+                    }
+                    is AppUpdateState.ReadyToInstall -> UpdateMenuRowModel(
+                        title = "Ready to install",
+                        sub = "NavBeam v${st.release.versionName} downloaded · Tap to install",
+                        chip = "Install",
+                        tone = ChipTone.Success,
+                    )
+                    is AppUpdateState.Installing -> UpdateMenuRowModel(
+                        title = "Installing update…",
+                        sub = "Applying NavBeam v${st.release.versionName} in background",
+                        chip = "Installing",
+                        tone = ChipTone.Primary,
+                    )
+                    is AppUpdateState.Error -> UpdateMenuRowModel(
+                        title = "Check for updates",
+                        sub = st.message,
+                        chip = "Retry",
+                        tone = ChipTone.Alert,
+                    )
+                }
+                NavBeamRow(
+                    icon = NavBeamIcons.Download,
+                    iconTone = when (updateState) {
+                        is AppUpdateState.Available,
+                        is AppUpdateState.Downloading,
+                        is AppUpdateState.ReadyToInstall,
+                        is AppUpdateState.Installing,
+                        -> IconTone.Primary
+                        is AppUpdateState.Error -> IconTone.Alert
+                        is AppUpdateState.UpToDate -> IconTone.Success
+                        else -> IconTone.Neutral
+                    },
+                    title = updateTitle,
+                    sub = updateSub,
+                    trailingContent = {
+                        NavBeamChip(
+                            label = updateChip,
+                            tone = chipTone,
+                            dot = updateState is AppUpdateState.Available ||
+                                updateState is AppUpdateState.ReadyToInstall,
+                        )
+                    },
+                    onClick = menuViewModel::openUpdateDialog,
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Sync,
+                    title = "Check automatically on launch",
+                    sub = if (uiState.autoCheckUpdates) "Checks GitHub Releases once at app startup"
+                    else "Disabled · check manually from this screen",
+                    trailingContent = {
+                        NavBeamToggle(uiState.autoCheckUpdates) { menuViewModel.setAutoCheckUpdates(it) }
+                    },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    icon = NavBeamIcons.Verified,
+                    iconTone = if (uiState.canInstallUpdates) IconTone.Success else IconTone.Warn,
+                    title = "Install unknown apps",
+                    sub = if (uiState.canInstallUpdates) "Allowed · can install downloaded APK updates"
+                    else "Not allowed · required to install updates from GitHub",
+                    trailingContent = {
+                        NavBeamChip(
+                            label = if (uiState.canInstallUpdates) "Allowed" else "Allow",
+                            tone = if (uiState.canInstallUpdates) ChipTone.Success else ChipTone.Warn,
+                            dot = true,
+                        )
+                    },
+                    onClick = menuViewModel::requestInstallPermissionSettings,
                 )
             }
 
