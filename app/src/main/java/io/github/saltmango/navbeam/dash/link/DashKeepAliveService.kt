@@ -44,8 +44,7 @@ class DashKeepAliveService : Service() {
             val appCtx = context.applicationContext
             val i = Intent(appCtx, DashKeepAliveService::class.java).setAction(ACTION_START)
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) appCtx.startForegroundService(i)
-                else appCtx.startService(i)
+                appCtx.startForegroundService(i)
             }.onFailure { e ->
                 AppLog.w(TAG, "Unable to start DashKeepAliveService: ${e.message}")
             }
@@ -108,11 +107,7 @@ class DashKeepAliveService : Service() {
                 stopIntent,
             ).build()
 
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(context, CHANNEL_ID)
-            } else {
-                @Suppress("DEPRECATION") Notification.Builder(context)
-            }
+            val builder = Notification.Builder(context, CHANNEL_ID)
 
             builder
                 .setContentTitle(content.title)
@@ -203,14 +198,10 @@ class DashKeepAliveService : Service() {
         // otherwise Android 14+ throws SecurityException when starting from route preview before grant.
         // Calling start() again once projection starts upgrades the running service with LOCATION type.
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                if (hasLocationPermission()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                else AppLog.w(TAG, "Location not granted — starting FGS without the LOCATION type")
-                startForeground(NOTIF_ID, notification, type)
-            } else {
-                startForeground(NOTIF_ID, notification)
-            }
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (hasLocationPermission()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            else AppLog.w(TAG, "Location not granted — starting FGS without the LOCATION type")
+            startForeground(NOTIF_ID, notification, type)
             isForegroundActive = true
             lastPublishedContent = initialContent
             lastPublishedAtMs = nowMs
@@ -243,11 +234,9 @@ class DashKeepAliveService : Service() {
             wakeLock?.acquire()
         }
 
-        @Suppress("DEPRECATION")
         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         if (wifiLock == null) {
-            @Suppress("DEPRECATION")
-            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "navbeam:dash").apply {
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "navbeam:dash").apply {
                 setReferenceCounted(false)
             }
         }
@@ -274,7 +263,6 @@ class DashKeepAliveService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(

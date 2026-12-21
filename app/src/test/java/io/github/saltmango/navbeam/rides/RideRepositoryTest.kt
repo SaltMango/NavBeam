@@ -100,4 +100,24 @@ class RideRepositoryTest {
         assertEquals(0, repo.rides().size)
         assertEquals(1L, repo.revision.value)
     }
+
+    @Test
+    fun addRide_supportsSuspendingGeocoderResolver() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = FakeRideStore()
+        val repo = RideRepository(
+            store = store,
+            resolveStartLocationName = { _, _ ->
+                kotlinx.coroutines.yield()
+                "Cubbon Park, Bengaluru"
+            },
+            scope = this,
+            dispatchers = testDispatchers(dispatcher),
+        )
+
+        repo.addRide(sampleRide("r4"))
+        advanceUntilIdle()
+
+        assertEquals("Cubbon Park, Bengaluru", repo.rides().single().startLocationName)
+    }
 }

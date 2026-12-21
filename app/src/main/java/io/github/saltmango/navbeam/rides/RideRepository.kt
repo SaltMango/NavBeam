@@ -1,16 +1,15 @@
 package io.github.saltmango.navbeam.rides
 
 import android.content.Context
-import android.location.Geocoder
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.NavBeamDb
+import io.github.saltmango.navbeam.nav.data.AndroidGeocoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /**
  * Owns recorded ride persistence and start-location reverse geocoding independently of
@@ -18,7 +17,7 @@ import java.util.Locale
  */
 class RideRepository(
     private val store: RideStore,
-    private val resolveStartLocationName: (lat: Double, lng: Double) -> String?,
+    private val resolveStartLocationName: suspend (lat: Double, lng: Double) -> String?,
     private val scope: CoroutineScope,
     private val dispatchers: AppDispatchers,
 ) {
@@ -53,17 +52,13 @@ class RideRepository(
     }
 
     companion object {
-        @Suppress("DEPRECATION")
-        fun geocoderResolver(context: Context): (Double, Double) -> String? {
+        fun geocoderResolver(
+            context: Context,
+            dispatchers: AppDispatchers = AppDispatchers,
+        ): suspend (Double, Double) -> String? {
             val app = context.applicationContext
             return { lat, lng ->
-                val geocoder = Geocoder(app, Locale.getDefault())
-                val addresses = geocoder.getFromLocation(lat, lng, 1)
-                addresses?.firstOrNull()?.let { addr ->
-                    val street = addr.thoroughfare ?: addr.featureName
-                    val city = addr.locality ?: addr.subAdminArea
-                    if (street != null && city != null) "$street, $city" else street ?: city
-                }
+                AndroidGeocoder.reverse(app, lat, lng, dispatchers)
             }
         }
 
@@ -71,7 +66,7 @@ class RideRepository(
             val app = context.applicationContext
             return RideRepository(
                 store = SqliteRideStore(NavBeamDb.get(app)),
-                resolveStartLocationName = geocoderResolver(app),
+                resolveStartLocationName = geocoderResolver(app, AppDispatchers),
                 scope = CoroutineScope(SupervisorJob() + AppDispatchers.io),
                 dispatchers = AppDispatchers,
             )

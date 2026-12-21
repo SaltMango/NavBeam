@@ -12,6 +12,7 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
+import android.os.Build
 import android.os.PatternMatcher
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
@@ -116,7 +117,15 @@ class DashWifiManager(
         val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         @Suppress("DEPRECATION")
         wm.scanResults
-            .mapNotNull { it.SSID?.trim('"')?.takeIf { s -> s.isNotBlank() } }
+            .mapNotNull { scan ->
+                val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    scan.wifiSsid?.toString()
+                } else {
+                    @Suppress("DEPRECATION")
+                    scan.SSID
+                }
+                raw?.trim('"')?.takeIf { s -> s.isNotBlank() }
+            }
             .firstOrNull { it.startsWith(prefix) }
             .also { found ->
                 AppLog.i(TAG) { "Scan lookup for '$prefix*' -> ${found ?: "not found"}" }
@@ -229,7 +238,6 @@ class DashWifiManager(
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun resolveSsid(network: Network): String {
         val caps = cm.getNetworkCapabilities(network) ?: return ""
         val info = caps.transportInfo as? WifiInfo ?: return ""

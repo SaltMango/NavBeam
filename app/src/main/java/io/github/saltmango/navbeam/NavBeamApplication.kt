@@ -2,7 +2,6 @@ package io.github.saltmango.navbeam
 
 import android.app.Application
 import android.content.ComponentName
-import android.os.Build
 import android.service.notification.NotificationListenerService
 import io.github.saltmango.navbeam.core.AndroidAppLogger
 import io.github.saltmango.navbeam.core.AppContainer
@@ -46,7 +45,6 @@ class NavBeamApplication : Application() {
     }
 
     private fun rebindNotificationListener() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         runCatching {
             if (MediaInfoProvider.isAccessGranted(this)) {
                 NotificationListenerService.requestRebind(

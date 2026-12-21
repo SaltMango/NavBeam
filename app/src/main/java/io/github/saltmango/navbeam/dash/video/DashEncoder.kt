@@ -252,12 +252,10 @@ class DashEncoder(
 
     private fun selectHardwareEncoder(format: MediaFormat): String? {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            for (info in list.codecInfos) {
-                if (!info.isEncoder) continue
-                if (!info.supportedTypes.any { it.equals(MIME, true) }) continue
-                if (info.isHardwareAccelerated && !info.isSoftwareOnly) return info.name
-            }
+        for (info in list.codecInfos) {
+            if (!info.isEncoder) continue
+            if (!info.supportedTypes.any { it.equals(MIME, true) }) continue
+            if (info.isHardwareAccelerated && !info.isSoftwareOnly) return info.name
         }
         return runCatching { list.findEncoderForFormat(format) }.getOrNull()
     }

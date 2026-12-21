@@ -116,7 +116,7 @@ class AppContainer(context: Context) {
     val rideRepository: RideRepository by lazy {
         RideRepository(
             store = rideStore,
-            resolveStartLocationName = RideRepository.geocoderResolver(appContext),
+            resolveStartLocationName = RideRepository.geocoderResolver(appContext, appDispatchers),
             scope = applicationScope,
             dispatchers = appDispatchers,
         )
