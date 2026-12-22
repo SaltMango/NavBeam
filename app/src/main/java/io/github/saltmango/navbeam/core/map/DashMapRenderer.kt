@@ -77,10 +77,40 @@ enum class DashStylePreference {
         if (this == Night || this == Auto && systemNight) DashMapStyle.Night else DashMapStyle.Day
 }
 
+/**
+ * Circle geometry for round or upper-dome dash displays (`DisplayShape.CIRCLE`).
+ *
+ * When `width > height` (e.g., K1G 526×300), the active frame forms the upper dome of a circle
+ * of diameter `width` centered at `(width / 2, width / 2)`. When square (`width == height`),
+ * it forms a centered full circle of diameter `minOf(width, height)`.
+ */
+internal data class DashCircleGeometry(
+    val centerX: Float,
+    val centerY: Float,
+    val radius: Float,
+    val isTopDome: Boolean,
+) {
+    val topInset: Float get() = if (isTopDome) 24f else radius * 0.22f
+    val bottomInset: Float get() = if (isTopDome) 6f else radius * 0.22f
+}
+
+internal fun dashCircleGeometry(width: Int, height: Int): DashCircleGeometry {
+    val isTopDome = width > height
+    val radius = if (isTopDome) width / 2f else minOf(width, height) / 2f
+    val centerY = if (isTopDome) width / 2f else height / 2f
+    return DashCircleGeometry(
+        centerX = width / 2f,
+        centerY = centerY,
+        radius = radius,
+        isTopDome = isTopDome,
+    )
+}
+
 /** Width available to a HUD rectangle at vertical span `[top, bottom]` after allowing for a circular bezel. */
 internal fun hudHalfWidth(width: Int, height: Int, top: Float, bottom: Float, circle: Boolean): Float {
     if (!circle) return width / 2f - 8f
-    val radius = (minOf(width, height) / 2f - 8f).coerceAtLeast(0f)
-    val edge = maxOf(abs(top - height / 2f), abs(bottom - height / 2f))
+    val geom = dashCircleGeometry(width, height)
+    val radius = (geom.radius - 8f).coerceAtLeast(0f)
+    val edge = maxOf(abs(top - geom.centerY), abs(bottom - geom.centerY))
     return sqrt((radius * radius - edge * edge).coerceAtLeast(0f))
 }

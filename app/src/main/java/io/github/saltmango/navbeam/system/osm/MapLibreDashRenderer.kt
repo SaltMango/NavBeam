@@ -11,6 +11,7 @@ import io.github.saltmango.navbeam.core.map.DashMapFrame
 import io.github.saltmango.navbeam.core.map.DashMapRenderer
 import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
+import io.github.saltmango.navbeam.core.map.dashCircleGeometry
 import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,41 +139,49 @@ internal class MapLibreDashRenderer(
         }
 
         val circle = frame.displayShape == DisplayShape.CIRCLE
-        val inset = if (circle) (h - minOf(w, h)) / 2f + minOf(w, h) * .11f else 8f
+        val circleGeom = if (circle) dashCircleGeometry(w, h) else null
+        val topInset = circleGeom?.topInset ?: 8f
+        var bottomCursor = h - (circleGeom?.bottomInset ?: 6f)
         frame.etaPrimary?.let {
             val eta = frame.etaSecondary?.let { arrival -> "$it · $arrival" } ?: it
-            pill(canvas, eta, inset, circle, 19f)
+            pill(canvas, eta, topInset, circle, 19f)
         }
+        bottomCursor -= pillAbove(canvas, OsmAttribution.DASH_BADGE, bottomCursor, circle, 14f)
         val gps = when {
             frame.gpsLost -> "GPS lost"
             frame.gpsWeak -> "GPS weak"
             else -> "GPS OK"
         }
-        pill(canvas, gps, h - inset - 57f, circle, 15f)
-        pill(canvas, OsmAttribution.DASH_BADGE, h - inset - 27f, circle, 14f)
-        if (files.isEmpty()) pill(canvas, "Offline map required", h * .40f, circle, 20f)
+        bottomCursor -= pillAbove(canvas, gps, bottomCursor, circle, 15f)
         val fuelLabel = when {
             frame.fuelRangeText != null && frame.lowFuel -> "LOW · ${frame.fuelRangeText}"
             frame.fuelRangeText != null -> frame.fuelRangeText
             frame.lowFuel -> "LOW FUEL"
             else -> null
         }
-        frame.speedText?.let { pill(canvas, it, h - inset - 111f, circle, 16f) }
-        fuelLabel?.let { pill(canvas, it, h - inset - 84f, circle, 15f) }
+        fuelLabel?.let { bottomCursor -= pillAbove(canvas, it, bottomCursor, circle, 15f) }
+        frame.speedText?.let { pillAbove(canvas, it, bottomCursor, circle, 16f) }
+        if (files.isEmpty()) pill(canvas, "Offline map required", h * .40f, circle, 20f)
         frame.incomingCallCaller?.let { pill(canvas, "Incoming call · $it", h * .50f, circle, 22f) }
-        if (circle) {
-            val size = w.toLong() shl 32 or h.toLong()
+        if (circleGeom != null) {
+            val size = (w.toLong() shl 32) or (h.toLong() and 0xffffffffL)
             if (maskSize != size) {
                 maskSize = size
                 mask.reset()
                 mask.fillType = Path.FillType.INVERSE_WINDING
-                mask.addCircle(w / 2f, h / 2f, minOf(w, h) / 2f, Path.Direction.CW)
+                mask.addCircle(circleGeom.centerX, circleGeom.centerY, circleGeom.radius, Path.Direction.CW)
             }
             paint.color = Color.BLACK
             paint.isAntiAlias = false
             canvas.drawPath(mask, paint)
             paint.isAntiAlias = true
         }
+    }
+
+    private fun pillAbove(canvas: Canvas, label: String, bottom: Float, circle: Boolean, size: Float): Float {
+        val height = size + 9f
+        pill(canvas, label, bottom - height, circle, size)
+        return height + 4f
     }
 
     private fun pill(canvas: Canvas, label: String, top: Float, circle: Boolean, size: Float) {

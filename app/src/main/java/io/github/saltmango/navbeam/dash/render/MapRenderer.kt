@@ -15,6 +15,7 @@ import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapFrame
 import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.RouteWidthScale
+import io.github.saltmango.navbeam.core.map.dashCircleGeometry
 import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import kotlin.math.abs
@@ -354,8 +355,9 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
 
         if (rotate) canvas.restore()
 
-        val bezelInset = if (isCircle) (h - minOf(w, h)) / 2f + minOf(w, h) * 0.11f else 10f
-        var topCursor = bezelInset
+        val circleGeom = if (isCircle) dashCircleGeometry(w, h) else null
+        var topCursor = circleGeom?.topInset ?: 10f
+        var bottomCursor = h - (circleGeom?.bottomInset ?: 10f)
 
         f.maneuverText?.takeIf { it.isNotBlank() }?.let { rawTurn ->
             val padH = 14f
@@ -405,6 +407,13 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             }
         }
 
+        attribution?.let { badge ->
+            val baseline = bottomCursor - 2f
+            canvas.drawText(badge, w / 2f, baseline, attributionStrokePaint)
+            canvas.drawText(badge, w / 2f, baseline, attributionTextPaint)
+            bottomCursor -= 18f
+        }
+
         f.etaPrimary?.let { rawPrimary ->
             val rawSecondary = f.etaSecondary
             val padH = 16f
@@ -415,11 +424,7 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             val bigH = bigFm.descent - bigFm.ascent
             val smallH = if (rawSecondary != null) smallFm.descent - smallFm.ascent else 0f
             val pillH = padV * 2 + bigH + (if (rawSecondary != null) gap + smallH else 0f)
-            val bottom = if (isCircle) {
-                if (attribution != null) h - bezelInset - 20f else h - bezelInset
-            } else {
-                if (attribution != null) h - 22f else h - 12f
-            }
+            val bottom = bottomCursor
             val pillTop = bottom - pillH
             val maxHalf = hudHalfWidth(w, h, pillTop, bottom, isCircle)
             if (maxHalf > 18f) {
@@ -450,6 +455,7 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
                     baseline += bigFm.descent + gap - smallFm.ascent
                     canvas.drawText(secondary, cxp, baseline, etaSmallPaint)
                 }
+                bottomCursor = pillTop - 6f
             }
         }
 
@@ -460,19 +466,6 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             canvas.drawText(msg, (w - textBounds.width()) / 2f, h / 2f, standbyPaint)
         }
 
-        f.speedText?.let { speed ->
-            val cy = if (isCircle) h - bezelInset - 48f else h - 52f
-            val cx = if (isCircle) w / 2f else 56f
-            val maxHalf = hudHalfWidth(w, h, cy - 11f, cy + 11f, isCircle)
-            val textW = callOverlaySub.measureText(speed)
-            val half = minOf(textW / 2f + 10f, maxHalf).coerceAtLeast(24f)
-            pillRect.set(cx - half, cy - 11f, cx + half, cy + 11f)
-            callOverlayBg.color = 0xCC111827.toInt()
-            canvas.drawRoundRect(pillRect, 8f, 8f, callOverlayBg)
-            callOverlayBg.color = Color.argb(230, 12, 14, 18)
-            canvas.drawText(speed, cx, cy + 4f, callOverlaySub)
-        }
-
         val fuelLabel = when {
             f.fuelRangeText != null && f.lowFuel -> "LOW · ${f.fuelRangeText}"
             f.fuelRangeText != null -> f.fuelRangeText
@@ -480,15 +473,33 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             else -> null
         }
         if (fuelLabel != null) {
-            val cy = if (isCircle) h - bezelInset - 22f else h - 26f
-            val maxHalf = hudHalfWidth(w, h, cy - 11f, cy + 11f, isCircle)
+            val pillTop = bottomCursor - 22f
+            val pillBottom = bottomCursor
+            val cy = (pillTop + pillBottom) / 2f
+            val maxHalf = hudHalfWidth(w, h, pillTop, pillBottom, isCircle)
             val textW = callOverlaySub.measureText(fuelLabel)
             val half = minOf(textW / 2f + 10f, maxHalf).coerceAtLeast(24f)
-            pillRect.set(w / 2f - half, cy - 11f, w / 2f + half, cy + 11f)
+            pillRect.set(w / 2f - half, pillTop, w / 2f + half, pillBottom)
             callOverlayBg.color = if (f.lowFuel) 0xDDD32F2F.toInt() else 0xCC111827.toInt()
             canvas.drawRoundRect(pillRect, 8f, 8f, callOverlayBg)
             callOverlayBg.color = Color.argb(230, 12, 14, 18)
             canvas.drawText(fuelLabel, w / 2f, cy + 4f, callOverlaySub)
+            bottomCursor = pillTop - 4f
+        }
+
+        f.speedText?.let { speed ->
+            val pillTop = bottomCursor - 22f
+            val pillBottom = bottomCursor
+            val cy = (pillTop + pillBottom) / 2f
+            val cx = if (isCircle) w / 2f else 56f
+            val maxHalf = hudHalfWidth(w, h, pillTop, pillBottom, isCircle)
+            val textW = callOverlaySub.measureText(speed)
+            val half = minOf(textW / 2f + 10f, maxHalf).coerceAtLeast(24f)
+            pillRect.set(cx - half, pillTop, cx + half, pillBottom)
+            callOverlayBg.color = 0xCC111827.toInt()
+            canvas.drawRoundRect(pillRect, 8f, 8f, callOverlayBg)
+            callOverlayBg.color = Color.argb(230, 12, 14, 18)
+            canvas.drawText(speed, cx, cy + 4f, callOverlaySub)
         }
 
         f.incomingCallCaller?.let { caller ->
@@ -506,19 +517,13 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
             canvas.drawText("UP answer · DOWN reject", cxp, cyp + 19f, callOverlayAccent)
         }
 
-        attribution?.let { badge ->
-            val baseline = if (isCircle) h - bezelInset - 4f else h - 7f
-            canvas.drawText(badge, w / 2f, baseline, attributionStrokePaint)
-            canvas.drawText(badge, w / 2f, baseline, attributionTextPaint)
-        }
-
-        if (isCircle) {
+        if (circleGeom != null) {
             val size = (w.toLong() shl 32) or (h.toLong() and 0xffffffffL)
             if (maskSize != size) {
                 maskSize = size
                 maskPath.reset()
                 maskPath.fillType = Path.FillType.INVERSE_WINDING
-                maskPath.addCircle(w / 2f, h / 2f, minOf(w, h) / 2f, Path.Direction.CW)
+                maskPath.addCircle(circleGeom.centerX, circleGeom.centerY, circleGeom.radius, Path.Direction.CW)
             }
             canvas.drawPath(maskPath, maskPaint)
         }
