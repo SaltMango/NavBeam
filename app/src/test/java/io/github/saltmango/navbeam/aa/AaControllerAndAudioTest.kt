@@ -173,7 +173,7 @@ class AaControllerAndAudioTest {
     fun `AaController refreshStatus, restartIfActive, and preview detach handle state safely without active session`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var installed = true
-        var version: String? = "13.4"
+        var version: String? = "18.2"
         var config = AaSessionConfig(density = 180)
         val controller = newController(
             scope = this,
@@ -183,7 +183,7 @@ class AaControllerAndAudioTest {
             dial = { _, _, _ -> throw java.io.IOException("connection refused") },
         )
 
-        assertEquals("13.4", controller.state.value.gearheadVersion)
+        assertEquals("18.2", controller.state.value.gearheadVersion)
 
         installed = false
         version = null
@@ -200,7 +200,7 @@ class AaControllerAndAudioTest {
 
         // Re-enable Gearhead and start dialing, verify restartIfActive() & stop() while WAITING_FOR_SERVER.
         installed = true
-        version = "13.5"
+        version = "18.3"
         controller.start()
         runCurrent()
         assertEquals(AaConnectionState.WAITING_FOR_SERVER, controller.state.value.connectionState)
@@ -246,6 +246,126 @@ class AaControllerAndAudioTest {
         advanceUntilIdle()
     }
 
+    @Test
+    fun `AaController stop during blocking dial does not deadlock lifecycleMutex and start reconnects`() {
+        val ioDispatcher = kotlinx.coroutines.Dispatchers.IO
+        var nowMs = 10_000L
+        val timeSource = object : TimeSource {
+            override fun wallTimeMs(): Long = 1_700_000_000_000L + nowMs
+            override fun monotonicNanos(): Long = nowMs * 1_000_000L
+        }
+        val firstDialEntered = CountDownLatch(1)
+        val firstDialUnblocked = CountDownLatch(1)
+        val secondDialCalled = CountDownLatch(1)
+        val dials = AtomicInteger(0)
+
+        val ioOnlyDispatchers = object : AppDispatchers {
+            override val main: CoroutineDispatcher = ioDispatcher
+            override val io: CoroutineDispatcher = ioDispatcher
+            override val default: CoroutineDispatcher = ioDispatcher
+            override val location: CoroutineDispatcher = ioDispatcher
+            override val rendering: CoroutineDispatcher = ioDispatcher
+            override val encoder: CoroutineDispatcher = ioDispatcher
+            override val networking: CoroutineDispatcher = ioDispatcher
+        }
+
+        val ports = AaHostPorts(
+            logger = object : AaLogger {
+                override fun d(tag: String, message: String) = Unit
+                override fun i(tag: String, message: String) = Unit
+                override fun w(tag: String, message: String, error: Throwable?) = Unit
+                override fun e(tag: String, message: String, error: Throwable?) = Unit
+            },
+            settings = object : AaSettingsPort {
+                override fun loadConfig(): AaSessionConfig = AaSessionConfig()
+            },
+            navSink = object : AaNavSink {
+                override fun onNavigationUpdate(update: AaNavUpdate) = Unit
+                override fun onNavigationStopped() = Unit
+            },
+            mediaSink = object : AaMediaSink {
+                override fun onNowPlaying(update: AaMediaUpdate) = Unit
+            },
+            callSink = object : AaCallSink {
+                override fun onCallUpdate(update: AaCallUpdate) = Unit
+            },
+            videoSink = object : AaVideoOutputSink {
+                override fun onVideoStarted(width: Int, height: Int) = Unit
+                override fun onVideoStopped() = Unit
+            },
+        )
+
+        val bgScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + ioDispatcher)
+        val controller = AaController(
+            context = FakeContext(),
+            scope = bgScope,
+            ports = ports,
+            dispatchers = ioOnlyDispatchers,
+            timeSource = timeSource,
+            inspectPackage = { AaPackageStatus(installed = true, versionName = "18.2") },
+            initConscrypt = {},
+            wakeAa = {},
+            dialConnection = { _, _, trackSocket ->
+                if (dials.incrementAndGet() == 1) {
+                    val sock = object : java.net.Socket() {
+                        override fun close() {
+                            firstDialUnblocked.countDown()
+                            super.close()
+                        }
+                    }
+                    trackSocket(sock)
+                    firstDialEntered.countDown()
+                    assertTrue(
+                        "stop() should close tracked socket to unblock in-flight dial",
+                        firstDialUnblocked.await(5, TimeUnit.SECONDS),
+                    )
+                    throw java.io.IOException("socket closed by stop()")
+                } else {
+                    secondDialCalled.countDown()
+                    throw java.io.IOException("connection refused")
+                }
+            },
+            firstOfProcess = { false },
+        )
+
+        try {
+            controller.start()
+            assertTrue("First dial should start inside lifecycleMutex", firstDialEntered.await(5, TimeUnit.SECONDS))
+
+            // Calling stop() while runDialLoop holds lifecycleMutex must abort dial and complete teardown cleanly.
+            controller.stop()
+            assertEquals(AaConnectionState.IDLE, controller.state.value.connectionState)
+            assertTrue("stop() must unblock tracked dial socket", firstDialUnblocked.await(5, TimeUnit.SECONDS))
+
+            // Advance past AaRestartGap.GAP_MS and start again: dial 2 must run promptly without hanging on stopJob/lifecycleMutex.
+            nowMs += 1_500L
+            controller.start()
+            assertTrue("Second start() must reach dial after stop()", secondDialCalled.await(5, TimeUnit.SECONDS))
+        } finally {
+            controller.stop()
+        }
+    }
+
+    @Test
+    fun `AndroidAuto dialsIn, AaUpdatedServerOff, and AaProcessState report expected state`() {
+        assertTrue(AndroidAuto.dialsIn("17.3.123456-release"))
+        assertTrue(!AndroidAuto.dialsIn("17.4.000000-release"))
+        assertTrue(!AndroidAuto.dialsIn("18.2.664664-release"))
+        assertTrue(!AndroidAuto.dialsIn(null))
+
+        assertTrue(AaUpdatedServerOff.decide(serverWaiting = true, seenOnAt = 1_000L, updatedAt = 2_000L))
+        assertTrue(!AaUpdatedServerOff.decide(serverWaiting = true, seenOnAt = 2_000L, updatedAt = 2_000L))
+        assertTrue(!AaUpdatedServerOff.decide(serverWaiting = false, seenOnAt = 1_000L, updatedAt = 2_000L))
+
+        val line = AaProcessState.line(
+            AaProcessState.Mute(inARow = 2, mutedMs = 3_500L, sinceGoodEndMs = 90_000L, port = 5277, ownPackage = "io.github.saltmango.navbeam"),
+            AaProcessState.Reading(version = "18.2", installed = true, stopped = false, batteryExempt = true, backgroundMode = 0),
+        )
+        assertTrue(line.contains("handshake 2 in a row"))
+        assertTrue(line.contains("port 5277"))
+        assertTrue(line.contains("Android Auto 18.2"))
+    }
+
     private fun newController(
         scope: TestScope,
         dispatcher: CoroutineDispatcher,
@@ -253,7 +373,7 @@ class AaControllerAndAudioTest {
             override fun wallTimeMs(): Long = 1_700_000_000_000L
             override fun monotonicNanos(): Long = 1_000_000_000L
         },
-        inspectPackage: () -> AaPackageStatus = { AaPackageStatus(installed = true, versionName = "13.4") },
+        inspectPackage: () -> AaPackageStatus = { AaPackageStatus(installed = true, versionName = "18.2") },
         loadConfig: () -> AaSessionConfig = { AaSessionConfig() },
         wakeAa: () -> Unit = {},
         isMapStreamActive: () -> Boolean = { false },

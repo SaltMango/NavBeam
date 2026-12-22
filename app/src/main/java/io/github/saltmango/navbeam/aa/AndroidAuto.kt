@@ -17,6 +17,20 @@ object AndroidAuto {
 
     enum class Opened { ANDROID_AUTO_SETTINGS, APP_DETAILS, NOTHING }
 
+    /**
+     * Whether Android Auto [version] is 17.3 or older, which dials the head unit ([AaCallsIn])
+     * instead of listening on a head unit server port (17.4+).
+     */
+    fun dialsIn(version: String?): Boolean {
+        val numbers = version?.takeWhile { it.isDigit() || it == '.' }
+            ?.split('.')
+            ?.mapNotNull { it.toIntOrNull() }
+            ?: return false
+        val major = numbers.getOrNull(0) ?: return false
+        val minor = numbers.getOrNull(1) ?: 0
+        return major < 17 || (major == 17 && minor < 4)
+    }
+
     fun describe(version: String?): String =
         if (version == null) "Android Auto is not installed" else "Android Auto $version is installed"
 

@@ -26,7 +26,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 
 /** Snapshot exposed to the Android Auto tab UI. */
 data class AaUiState(
@@ -35,6 +37,7 @@ data class AaUiState(
     val errorMessage: String? = null,
     val gearheadInstalled: Boolean = false,
     val gearheadVersion: String? = null,
+    val aaUpdatedServerOff: Boolean = false,
     val config: AaSessionConfig = AaSessionConfig(),
     val videoSilent: Boolean = false,
 ) {
@@ -51,8 +54,8 @@ data class AaUiState(
  * [AaVideoPipe] -> [VideoDecoder]), media/call cards, audio forwarding, and Gemini mic.
  *
  * All socket, handshake, teardown, and restart work runs off the caller thread via [dispatchers],
- * with video focus held away whenever no preview [Surface] is attached so Android Auto does not
- * encode/stream H.264 frames while unviewed.
+ * with video focus withheld cleanly whenever no preview [Surface] is attached so Android Auto does
+ * not encode/stream H.264 frames while unviewed.
  */
 @Suppress("TooManyFunctions")
 class AaController internal constructor(
@@ -68,8 +71,14 @@ class AaController internal constructor(
     },
     private val dialConnection: suspend (String, Int, (Socket) -> Unit) -> AccessoryConnection =
         { host, port, trackSocket -> connectTcp(host, port, trackSocket) },
+    private val acceptCallInConnection: suspend (Int, Int, () -> Unit, (ServerSocket) -> Unit) -> AccessoryConnection? =
+        { port, waitMs, poke, trackServer -> acceptCallIn(port, waitMs, poke, trackServer) },
+    private val pokeCallsIn: () -> Unit = {
+        AaCallsIn.poke(context) { msg -> ports.logger.i(TAG, msg) }
+    },
     private val isMapStreamActive: () -> Boolean = { false },
     private val modeGuardLock: Any = Any(),
+    private val firstOfProcess: () -> Boolean = { FirstOfProcess.projection.take() },
 ) {
     constructor(
         context: Context,
@@ -107,6 +116,7 @@ class AaController internal constructor(
     private var previewHeight = 0
 
     private var dialledSocket: Socket? = null
+    private var callInServerSocket: ServerSocket? = null
     @Volatile private var activeTransport: AapTransport? = null
     @Volatile private var activeConnection: AccessoryConnection? = null
     @Volatile private var activeVideoSink: AaVideoSink? = null
@@ -156,12 +166,15 @@ class AaController internal constructor(
             val pkg = inspectPackage()
             val cfg = ports.settings.loadConfig()
             val streamActive = isMapStreamActive()
-            _state.update {
-                it.copy(
+            _state.update { current ->
+                val waiting = current.connectionState == AaConnectionState.WAITING_FOR_SERVER
+                val updatedOff = if (waiting) AaUpdatedServerOff.now(context, serverWaiting = true) else false
+                current.copy(
                     gearheadInstalled = pkg.installed,
                     gearheadVersion = pkg.versionName,
+                    aaUpdatedServerOff = updatedOff,
                     config = cfg,
-                    errorMessage = if (!streamActive && it.errorMessage == MAP_STREAM_ACTIVE_ERROR) null else it.errorMessage,
+                    errorMessage = if (!streamActive && current.errorMessage == MAP_STREAM_ACTIVE_ERROR) null else current.errorMessage,
                 )
             }
         }
@@ -263,6 +276,7 @@ class AaController internal constructor(
                         connectionState = AaConnectionState.WAITING_FOR_SERVER,
                         statusDetail = "Connecting to ${initialCfg.host}:${initialCfg.port}…",
                         errorMessage = null,
+                        aaUpdatedServerOff = false,
                         config = initialCfg,
                         videoSilent = false,
                     )
@@ -300,7 +314,7 @@ class AaController internal constructor(
             }
             initConscrypt()
             ports.logger.i(TAG, AndroidAuto.describe(pkg.versionName))
-            runDialLoop(mine)
+            runDialLoop(mine, pkg.versionName)
         }
         synchronized(stateLock) {
             if (generation == mine) sessionJob = launched
@@ -309,45 +323,56 @@ class AaController internal constructor(
 
     /**
      * Stop Android Auto immediately from the UI/caller perspective without blocking the caller thread.
-     * Socket disconnect, `ByeByeRequest`, thread joins, and `MediaCodec` release run asynchronously
-     * on [AppDispatchers.io] and are awaited by any subsequent [start].
+     *
+     * Aborts any pending dial/accept socket synchronously, sends `ByeByeRequest` and tears down
+     * the active transport/session **outside** [lifecycleMutex] so [stop] can never deadlock against
+     * [runDialLoop]. Any subsequent [start] joins `stopJob` before opening a fresh loop.
      */
     fun stop() {
+        val prevStop: Job?
         val jobToCancel: Job?
         val transport: AapTransport?
         val conn: AccessoryConnection?
         val dialSocket: Socket?
+        val callInServer: ServerSocket?
         synchronized(stateLock) {
             if (!desiredRunning && !_state.value.isActive && sessionJob == null) return
             desiredRunning = false
             generation++
+            prevStop = stopJob
             jobToCancel = sessionJob
             sessionJob = null
             transport = activeTransport
+            activeTransport = null
             conn = activeConnection
             dialSocket = dialledSocket
             dialledSocket = null
+            callInServer = callInServerSocket
+            callInServerSocket = null
         }
         pokeChannel.trySend(Unit)
-        // Abort any in-flight TCP connect() or read() immediately, then send clean ByeBye off Main.
         runCatching { dialSocket?.close() }
+        runCatching { callInServer?.close() }
         _state.update {
             it.copy(
                 connectionState = AaConnectionState.IDLE,
                 statusDetail = "Stopped",
                 errorMessage = null,
+                aaUpdatedServerOff = false,
                 videoSilent = false,
             )
         }
         val cleanup = scope.launch(dispatchers.io) {
+            prevStop?.join()
+            transport?.let { runCatching { it.stop() } }
+            conn?.let { runCatching { it.disconnect() } }
+            jobToCancel?.cancelAndJoin()
             lifecycleMutex.withLock {
-                transport?.let { runCatching { it.stop() } }
-                conn?.let { runCatching { it.disconnect() } }
-                jobToCancel?.cancelAndJoin()
                 closeActiveResources()
                 ports.videoSink.onVideoStopped()
                 clearSessionSinks()
                 AaRestartGap.stopped(context, elapsedMs(), timeSource.wallTimeMs())
+                ports.logger.i(TAG, "AaController: stopped")
             }
         }
         synchronized(stateLock) { stopJob = cleanup }
@@ -386,7 +411,13 @@ class AaController internal constructor(
         activeInput?.sendTouch(action, x.coerceIn(0, AaVideo.WIDTH - 1), y.coerceIn(0, AaVideo.HEIGHT - 1))
     }
 
-    private suspend fun runDialLoop(mine: Int) = lifecycleMutex.withLock {
+    private suspend fun runDialLoop(mine: Int, gearheadVersion: String?) = lifecycleMutex.withLock {
+        val usesCallIn = AndroidAuto.dialsIn(gearheadVersion)
+        val quickUnresponsive = !usesCallIn && firstOfProcess()
+        if (quickUnresponsive) {
+            AaLog.i("AaController: first projection of this process; first unanswered handshake flags unresponsive")
+        }
+
         AaRestartGap.restore(context, elapsedMs(), timeSource.wallTimeMs())?.let { ports.logger.i(TAG, it) }
         val waitAfterStop = AaRestartGap.delayMs(elapsedMs(), AaRestartGap.lastStoppedAtMs)
         if (waitAfterStop > 0L) {
@@ -395,12 +426,14 @@ class AaController internal constructor(
         }
         if (!isCurrent(mine)) return@withLock
 
-        AaRestartGap.dialBegun(elapsedMs())
-        val refused = RefusedDials(callIn = false)
-        val unanswered = HandshakeStreak()
+        if (!usesCallIn && !quickUnresponsive) {
+            AaRestartGap.dialBegun(elapsedMs())
+        }
+        val refused = RefusedDials(callIn = usesCallIn)
+        val unanswered = HandshakeStreak(quick = quickUnresponsive)
         val pace = DialPace()
         val waking = AaWake(
-            enabled = { true },
+            enabled = { !usesCallIn },
             wake = wakeAa,
             pause = { ms -> pauseWait(mine, ms) },
             say = { msg -> ports.logger.i(TAG, msg) },
@@ -411,126 +444,196 @@ class AaController internal constructor(
         var dials = 0
         var lastSocketClosedAtMs: Long? = null
 
-        while (isCurrent(mine)) {
-            val cfg = ports.settings.loadConfig()
-            val conn = waking.dialing(::elapsedMs, { AaRestartGap.lastEndedAtMs }) {
-                tryDial(mine, cfg, firstTry = refused.count == 0)
-            }
-            if (!isCurrent(mine)) {
-                runCatching { conn?.disconnect() }
-                break
-            }
-            if (conn == null) {
-                refused.refused(elapsedMs())
-                refused.progress(elapsedMs())?.let { ports.logger.i(TAG, it) }
-                AaRestartGap.portRefused()
-                updateIfCurrent(mine) {
-                    it.copy(
-                        connectionState = AaConnectionState.WAITING_FOR_SERVER,
-                        statusDetail = "Waiting for Head Unit Server on ${cfg.host}:${cfg.port}",
-                        errorMessage = "Open AA Settings → Developer mode → Start head unit server.",
-                        config = cfg,
-                        videoSilent = false,
-                    )
+        try {
+            while (isCurrent(mine)) {
+                val cfg = ports.settings.loadConfig()
+                val attemptStartedMs = elapsedMs()
+                val conn = waking.dialing(::elapsedMs, { AaRestartGap.lastEndedAtMs }) {
+                    nextConnection(mine, cfg, usesCallIn, firstTry = refused.count == 0)
                 }
-                pauseWait(mine, REDIAL_DELAY_MS)
-                continue
-            }
-
-            refused.connected(elapsedMs())?.let { ports.logger.i(TAG, it) }
-            val acceptNow = elapsedMs()
-            muteKind = PreviousSessionClosing.stateOnAccept(
-                current = muteKind,
-                nowMs = acceptNow,
-                stoppedAtMs = AaRestartGap.lastStoppedAtMs,
-                answeredSinceStart = unanswered.everAnswered,
-                maybeSinceMs = AaRestartGap.maybeClosingSinceMs,
-            )
-            dials++
-            ports.logger.i(TAG, DialLog.accepted(dials, lastSocketClosedAtMs?.let { acceptNow - it }))
-            if (muteKind == AaMuteKind.CONNECTING) {
-                updateIfCurrent(mine) {
-                    it.copy(
-                        connectionState = AaConnectionState.CONNECTING,
-                        statusDetail = "Opening session on ${cfg.host}:${cfg.port}…",
-                        errorMessage = null,
-                        config = cfg,
-                        videoSilent = false,
-                    )
+                if (!isCurrent(mine)) {
+                    runCatching { conn?.disconnect() }
+                    break
                 }
-            }
+                if (conn == null) {
+                    refused.refused(elapsedMs())
+                    refused.progress(elapsedMs())?.let { ports.logger.i(TAG, it) }
+                    if (!usesCallIn) AaRestartGap.portRefused()
+                    val updatedServerOff = !usesCallIn && AaUpdatedServerOff.now(context, serverWaiting = true)
+                    if (updatedServerOff && refused.count == 1) {
+                        ports.logger.w(TAG, AaUpdatedServerOff.LOG_LINE)
+                    }
+                    updateWaitingState(mine, cfg, usesCallIn, refused.count, updatedServerOff)
+                    val fastFailure = (elapsedMs() - attemptStartedMs) < REDIAL_DELAY_MS
+                    if (!usesCallIn || fastFailure) pauseWait(mine, REDIAL_DELAY_MS)
+                    continue
+                }
 
-            val outcome = runSession(mine, conn, cfg, dials, acceptNow)
-            val closedAt = elapsedMs()
-            lastSocketClosedAtMs = closedAt
-
-            if (!isCurrent(mine)) break
-
-            if (outcome == HandshakeOutcome.MUTE) {
-                waking.muteNegotiation()
-            }
-            val handshook = (outcome == HandshakeOutcome.DONE)
-            unanswered.after(handshook)
-
-            if (handshook) {
-                pace.answered()
-                muteKind = AaMuteKind.CONNECTING
-                lastUnansweredKind = null
-                AaRestartGap.sessionEnded(context, closedAt, timeSource.wallTimeMs())
-                pauseWait(mine, AFTER_DROP_DELAY_MS)
-            } else {
-                val now = elapsedMs()
-                val nextKind = PreviousSessionClosing.unansweredState(
-                    nowMs = now,
+                if (!usesCallIn) runCatching { AaUpdatedServerOff.markSeenOn(context) }
+                refused.connected(elapsedMs())?.let { ports.logger.i(TAG, it) }
+                val acceptNow = elapsedMs()
+                muteKind = PreviousSessionClosing.stateOnAccept(
+                    current = muteKind,
+                    nowMs = acceptNow,
                     stoppedAtMs = AaRestartGap.lastStoppedAtMs,
                     answeredSinceStart = unanswered.everAnswered,
                     maybeSinceMs = AaRestartGap.maybeClosingSinceMs,
                 )
-                if (PreviousSessionClosing.windowEnded(lastUnansweredKind, nextKind)) {
-                    ports.logger.w(
-                        TAG,
-                        "Closing window (${PreviousSessionClosing.WINDOW_MS / 1_000} s) elapsed while Android Auto stayed mute",
-                    )
-                }
-                lastUnansweredKind = nextKind
-                muteKind = if (unanswered.inARow >= unanswered.threshold) nextKind else AaMuteKind.CONNECTING
-
-                val detail: String
-                val err: String
-                when (muteKind) {
-                    AaMuteKind.CLOSING_PREVIOUS -> {
-                        detail = "Android Auto is closing previous session on ${cfg.host}:${cfg.port}…"
-                        err = "Previous session still shutting down (~70 s); retrying automatically."
+                dials++
+                ports.logger.i(TAG, DialLog.accepted(dials, lastSocketClosedAtMs?.let { acceptNow - it }))
+                if (muteKind == AaMuteKind.CONNECTING) {
+                    updateIfCurrent(mine) {
+                        it.copy(
+                            connectionState = AaConnectionState.CONNECTING,
+                            statusDetail = "Opening session on ${cfg.host}:${cfg.port}…",
+                            errorMessage = null,
+                            aaUpdatedServerOff = false,
+                            config = cfg,
+                            videoSilent = false,
+                        )
                     }
-                    AaMuteKind.UNRESPONSIVE -> {
-                        detail = "Android Auto not answering on ${cfg.host}:${cfg.port}"
-                        err = "Stop & restart Head Unit Server in Android Auto Developer settings."
-                    }
-                    AaMuteKind.CONNECTING -> {
-                        detail = "Handshake failed on ${cfg.host}:${cfg.port}"
-                        err = "Ensure Developer mode → Start head unit server is running."
-                    }
-                }
-                updateIfCurrent(mine) {
-                    it.copy(
-                        connectionState = AaConnectionState.WAITING_FOR_SERVER,
-                        statusDetail = detail,
-                        errorMessage = err,
-                        config = cfg,
-                        videoSilent = false,
-                    )
                 }
 
-                val waitMs = if (outcome == HandshakeOutcome.MUTE) pace.afterMute() else REDIAL_DELAY_MS
+                val outcome = runSession(mine, conn, cfg, dials, acceptNow)
+                val closedAt = elapsedMs()
+                lastSocketClosedAtMs = closedAt
+
+                if (!isCurrent(mine)) break
+
                 if (outcome == HandshakeOutcome.MUTE) {
-                    ports.logger.w(TAG, DialLog.mute(dials, closedAt - acceptNow, unanswered.inARow, waitMs))
+                    waking.muteNegotiation()
+                    reportMuteProcessState(unanswered.inARow + 1, acceptNow, cfg.port)
                 }
-                if (pauseWait(mine, waitMs)) {
-                    pace.hurry()
-                    ports.logger.i(TAG, DialLog.hurried("user returned / manual retry"))
+                val handshook = (outcome == HandshakeOutcome.DONE)
+                unanswered.after(handshook)
+
+                if (handshook) {
+                    pace.answered()
+                    muteKind = AaMuteKind.CONNECTING
+                    lastUnansweredKind = null
+                    AaRestartGap.sessionEnded(context, closedAt, timeSource.wallTimeMs())
+                    pauseWait(mine, AFTER_DROP_DELAY_MS)
+                } else {
+                    val now = elapsedMs()
+                    val nextKind = PreviousSessionClosing.unansweredState(
+                        nowMs = now,
+                        stoppedAtMs = AaRestartGap.lastStoppedAtMs,
+                        answeredSinceStart = unanswered.everAnswered,
+                        maybeSinceMs = AaRestartGap.maybeClosingSinceMs,
+                    )
+                    if (PreviousSessionClosing.windowEnded(lastUnansweredKind, nextKind)) {
+                        ports.logger.w(
+                            TAG,
+                            "Closing window (${PreviousSessionClosing.WINDOW_MS / 1_000} s) elapsed while Android Auto stayed mute",
+                        )
+                    }
+                    lastUnansweredKind = nextKind
+                    muteKind = if (unanswered.inARow >= unanswered.threshold) nextKind else AaMuteKind.CONNECTING
+
+                    val (detail, err) = muteStatusText(muteKind, cfg)
+                    updateIfCurrent(mine) {
+                        it.copy(
+                            connectionState = AaConnectionState.WAITING_FOR_SERVER,
+                            statusDetail = detail,
+                            errorMessage = err,
+                            aaUpdatedServerOff = false,
+                            config = cfg,
+                            videoSilent = false,
+                        )
+                    }
+
+                    val waitMs = if (outcome == HandshakeOutcome.MUTE) pace.afterMute() else REDIAL_DELAY_MS
+                    if (outcome == HandshakeOutcome.MUTE) {
+                        ports.logger.w(TAG, DialLog.mute(dials, closedAt - acceptNow, unanswered.inARow, waitMs))
+                    }
+                    if (pauseWait(mine, waitMs)) {
+                        pace.hurry()
+                        ports.logger.i(TAG, DialLog.hurried("user returned / manual retry"))
+                    }
                 }
             }
+        } finally {
+            closeCallInServer()
         }
+    }
+
+    private suspend fun nextConnection(
+        mine: Int,
+        cfg: AaSessionConfig,
+        usesCallIn: Boolean,
+        firstTry: Boolean,
+    ): AccessoryConnection? {
+        if (usesCallIn) {
+            return try {
+                acceptCallInConnection(AaCallsIn.PORT, AaCallsIn_WAIT_MS, pokeCallsIn) { server ->
+                    synchronized(stateLock) {
+                        if (!isCurrent(mine)) runCatching { server.close() } else callInServerSocket = server
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (firstTry) ports.logger.w(TAG, "Call-in accept failed on :${AaCallsIn.PORT}: ${e.message}")
+                null
+            } finally {
+                closeCallInServer()
+            }
+        }
+        return tryDial(mine, cfg, firstTry)
+    }
+
+    private fun updateWaitingState(
+        mine: Int,
+        cfg: AaSessionConfig,
+        usesCallIn: Boolean,
+        refusedCount: Int,
+        updatedServerOff: Boolean,
+    ) {
+        val (detail, error) = when {
+            usesCallIn && refusedCount >= CALL_IN_TRIES_BEFORE_SAYING ->
+                "Waiting for Android Auto call-in (127.0.0.1:${AaCallsIn.PORT})" to
+                    "Android Auto is not calling back. Tap Retry or open Android Auto settings."
+            usesCallIn ->
+                "Asking Android Auto to connect on 127.0.0.1:${AaCallsIn.PORT}…" to null
+            updatedServerOff ->
+                "Android Auto was updated · Head Unit Server is off" to
+                    "Open AA Settings → Developer mode → Start head unit server."
+            else ->
+                "Waiting for Head Unit Server on ${cfg.host}:${cfg.port}" to
+                    "Open AA Settings → Developer mode → Start head unit server."
+        }
+        updateIfCurrent(mine) {
+            it.copy(
+                connectionState = AaConnectionState.WAITING_FOR_SERVER,
+                statusDetail = detail,
+                errorMessage = error,
+                aaUpdatedServerOff = updatedServerOff,
+                config = cfg,
+                videoSilent = false,
+            )
+        }
+    }
+
+    private fun muteStatusText(kind: AaMuteKind, cfg: AaSessionConfig): Pair<String, String> = when (kind) {
+        AaMuteKind.CLOSING_PREVIOUS ->
+            "Android Auto is closing previous session on ${cfg.host}:${cfg.port}…" to
+                "Previous session still shutting down (~70 s); retrying automatically."
+        AaMuteKind.UNRESPONSIVE ->
+            "Android Auto not answering on ${cfg.host}:${cfg.port}" to
+                "Stop & restart Head Unit Server in Android Auto Developer settings."
+        AaMuteKind.CONNECTING ->
+            "Handshake failed on ${cfg.host}:${cfg.port}" to
+                "Ensure Developer mode → Start head unit server is running."
+    }
+
+    private fun reportMuteProcessState(inARow: Int, acceptNow: Long, port: Int) {
+        val now = elapsedMs()
+        val sinceGoodEnd = AaRestartGap.lastEndedAtMs?.let { now - it }?.takeIf { it >= 0 }
+        AaProcessState.report(
+            AaProcessState.Mute(inARow, now - acceptNow, sinceGoodEnd, port, context.packageName),
+            read = { AaProcessState.read(context, timeSource.wallTimeMs()) },
+            say = { line -> ports.logger.i(TAG, line) },
+        )
     }
 
     @Suppress("LongMethod")
@@ -546,13 +649,17 @@ class AaController internal constructor(
         val stats = AaStats(nowMs = ::elapsedMs)
         transport.stats = stats
         stats.onKeyframe = transport::keyframeArrived
+        // Set initial video focus hold WITHOUT transmitting on an unopened Channel 3 before Service Discovery.
+        val surfaceAtStart = synchronized(stateLock) { currentSurface }
+        transport.setInitialVideoFocusHeld(surfaceAtStart == null)
+
         val sink = AaVideoSink(stats = stats) { transport.triggerFocusCycleRecovery() }
         val silence = VideoSilence()
         var microphone: AaMicrophone? = null
         var audioPlayer: AaAudioPlayer? = null
+        var handshook = false
 
         activeConnection = conn
-        activeTransport = transport
         activeVideoSink = sink
         activeInput = AaInput(send = transport::send, log = { msg -> ports.logger.d(TAG, msg) })
 
@@ -564,15 +671,11 @@ class AaController internal constructor(
                 ports.logger.w(TAG, "AAP handshake failed")
                 return if (transport.versionAnswered) HandshakeOutcome.FAILED else HandshakeOutcome.MUTE
             }
+            handshook = true
             AaRestartGap.answered(context)
             ports.logger.i(TAG, DialLog.answered(dialNumber, elapsedMs() - acceptedAtMs))
 
-            val attachedSurface = synchronized(stateLock) { currentSurface }
-            if (attachedSurface == null) {
-                transport.holdVideoFocus()
-            } else {
-                sink.setSurface(attachedSurface)
-            }
+            synchronized(stateLock) { currentSurface }?.let { sink.setSurface(it) }
 
             val aaConfig = cfg.toAaConfig()
             microphone = if (cfg.geminiMic) {
@@ -591,38 +694,7 @@ class AaController internal constructor(
                 null
             }
 
-            val cards = if (cfg.mediaChannel || cfg.phoneChannel) {
-                AapCards(
-                    onNowPlaying = if (cfg.mediaChannel) {
-                        { np ->
-                            ports.mediaSink.onNowPlaying(
-                                AaMediaUpdate(
-                                    title = np?.song,
-                                    album = np?.album.orEmpty(),
-                                    artist = np?.artist.orEmpty(),
-                                ),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    onCaller = if (cfg.phoneChannel) {
-                        { caller ->
-                            ports.callSink.onCallUpdate(
-                                AaCallUpdate(
-                                    callerName = caller?.let { it.name.ifBlank { "Private number" } },
-                                    incoming = caller != null && !caller.inCall,
-                                ),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
-            } else {
-                null
-            }
-
+            val cards = buildCards(cfg)
             var firstPictureSettled = false
             val videoProcessor: (AapMessage) -> Boolean = { msg ->
                 sink.process(msg).also { isVideo ->
@@ -632,33 +704,12 @@ class AaController internal constructor(
                     }
                 }
             }
-            val countingVideo = object {
-                fun process(message: AapMessage): Boolean = videoProcessor(message)
-            }
 
             val dispatcher = AaMessageDispatcher(
                 transport = transport,
                 config = aaConfig,
-                processVideo = countingVideo::process,
-                onNavigation = { guidance ->
-                    if (!guidance.active) {
-                        if (!guidance.rerouting) {
-                            ports.navSink.onNavigationStopped()
-                        }
-                    } else {
-                        ports.navSink.onNavigationUpdate(
-                            AaNavUpdate(
-                                maneuverCode = guidance.maneuverType.coerceAtLeast(0),
-                                distanceMeters = guidance.distanceToManeuverMeters.coerceAtLeast(0),
-                                distanceUnit = 0,
-                                roadName = guidance.road.ifBlank { null },
-                                distanceRemainingMeters = guidance.distanceRemainingMeters,
-                                timeToArrivalSeconds = guidance.timeToArrivalSeconds,
-                                estimatedTimeAtArrival = guidance.estimatedTimeAtArrival.ifBlank { null },
-                            ),
-                        )
-                    }
-                },
+                processVideo = videoProcessor,
+                onNavigation = { guidance -> dispatchGuidance(guidance) },
                 onVideoFrame = {
                     if (!transport.videoFocusHeld && _state.value.connectionState != AaConnectionState.PROJECTING) {
                         updateIfCurrent(mine) {
@@ -678,12 +729,20 @@ class AaController internal constructor(
             )
 
             transport.startReading(AaStatsHandler(stats, dispatcher, nowMs = timeSource::wallTimeMs))
-            // Re-sync focus hold state if preview surface attached or detached during handshake.
-            val shouldHoldNow = synchronized(stateLock) { currentSurface == null }
-            if (shouldHoldNow) {
+            // Only publish activeTransport after handshake + read loop are up (so mid-handshake stop() aborts socket immediately).
+            activeTransport = if (isCurrent(mine)) transport else null
+            if (!isCurrent(mine)) {
+                runCatching { transport.stop() }
+                return HandshakeOutcome.DONE
+            }
+
+            // Re-sync focus/surface if Preview opened or closed while the handshake was running.
+            val surfaceNow = synchronized(stateLock) { currentSurface }
+            if (surfaceNow == null) {
                 transport.holdVideoFocus()
                 negotiation.settled("headless session")
             } else {
+                sink.setSurface(surfaceNow)
                 transport.releaseVideoFocus()
             }
 
@@ -696,6 +755,7 @@ class AaController internal constructor(
                         "Connected · waiting for video stream"
                     },
                     errorMessage = null,
+                    aaUpdatedServerOff = false,
                 )
             }
 
@@ -727,15 +787,80 @@ class AaController internal constructor(
             negotiation.over()
             AaLog.i(stats.windowLine() + " (session end)")
             withContext(kotlinx.coroutines.NonCancellable) {
+                if (activeTransport === transport) activeTransport = null
                 microphone?.stop("session ended")
-                audioPlayer?.release()
-                if (transport.isAlive) runCatching { transport.stop() }
+                awaitReadLoopGone(transport)
+                if (handshook && transport.isAlive) {
+                    runCatching { transport.stop() }
+                } else {
+                    runCatching { transport.quit() }
+                }
+                // Close the socket BEFORE releasing MediaCodec so a slow vendor decoder never leaves AA serving silence.
                 conn.disconnect()
                 sink.release()
+                audioPlayer?.release()
                 clearRefsIfOwned(transport, conn, sink, microphone, audioPlayer)
                 ports.videoSink.onVideoStopped()
                 clearSessionSinks()
             }
+        }
+    }
+
+    private fun buildCards(cfg: AaSessionConfig): AapCards? {
+        if (!cfg.mediaChannel && !cfg.phoneChannel) return null
+        return AapCards(
+            onNowPlaying = if (cfg.mediaChannel) {
+                { np ->
+                    ports.mediaSink.onNowPlaying(
+                        AaMediaUpdate(
+                            title = np?.song,
+                            album = np?.album.orEmpty(),
+                            artist = np?.artist.orEmpty(),
+                        ),
+                    )
+                }
+            } else {
+                null
+            },
+            onCaller = if (cfg.phoneChannel) {
+                { caller ->
+                    ports.callSink.onCallUpdate(
+                        AaCallUpdate(
+                            callerName = caller?.let { it.name.ifBlank { "Private number" } },
+                            incoming = caller != null && !caller.inCall,
+                        ),
+                    )
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    private fun dispatchGuidance(guidance: NavGuidance) {
+        if (!guidance.active) {
+            if (!guidance.rerouting) {
+                ports.navSink.onNavigationStopped()
+            }
+            return
+        }
+        ports.navSink.onNavigationUpdate(
+            AaNavUpdate(
+                maneuverCode = guidance.maneuverType.coerceAtLeast(0),
+                distanceMeters = guidance.distanceToManeuverMeters.coerceAtLeast(0),
+                distanceUnit = 0,
+                roadName = guidance.road.ifBlank { null },
+                distanceRemainingMeters = guidance.distanceRemainingMeters,
+                timeToArrivalSeconds = guidance.timeToArrivalSeconds,
+                estimatedTimeAtArrival = guidance.estimatedTimeAtArrival.ifBlank { null },
+            ),
+        )
+    }
+
+    private suspend fun awaitReadLoopGone(transport: AapTransport) {
+        val deadline = elapsedMs() + READ_LOOP_EXIT_MS
+        while (transport.isAlive && elapsedMs() < deadline) {
+            delay(READ_LOOP_POLL_MS)
         }
     }
 
@@ -783,6 +908,13 @@ class AaController internal constructor(
         } finally {
             synchronized(stateLock) { dialledSocket = null }
         }
+    }
+
+    private fun closeCallInServer() {
+        val server = synchronized(stateLock) {
+            callInServerSocket.also { callInServerSocket = null }
+        } ?: return
+        runCatching { server.close() }
     }
 
     /** Wait up to [ms], returning `true` if woken early by [dialSoon]. */
@@ -859,6 +991,10 @@ class AaController internal constructor(
         private const val AFTER_DROP_DELAY_MS = 1_000L
         private const val TICK_INTERVAL_MS = 1_000L
         private const val STATS_INTERVAL_TICKS = 5
+        private const val READ_LOOP_EXIT_MS = 1_500L
+        private const val READ_LOOP_POLL_MS = 10L
+        private const val AaCallsIn_WAIT_MS = 8_000
+        private const val CALL_IN_TRIES_BEFORE_SAYING = 5
         private val IPV4_LOOPBACK = byteArrayOf(127, 0, 0, 1)
 
         private fun connectTcp(host: String, port: Int, trackSocket: (Socket) -> Unit): AccessoryConnection {
@@ -878,6 +1014,34 @@ class AaController internal constructor(
             } catch (e: IOException) {
                 runCatching { socket.close() }
                 throw e
+            }
+        }
+
+        private fun acceptCallIn(
+            port: Int,
+            waitMs: Int,
+            poke: () -> Unit,
+            trackServer: (ServerSocket) -> Unit,
+        ): AccessoryConnection? {
+            val server = try {
+                ServerSocket(port, 1, InetAddress.getByAddress(IPV4_LOOPBACK))
+            } catch (e: IOException) {
+                AaLog.w("AaController: call-in port $port could not be opened (${e.message})")
+                return null
+            }
+            trackServer(server)
+            server.soTimeout = waitMs
+            poke()
+            return try {
+                val accepted = server.accept()
+                accepted.tcpNoDelay = true
+                SocketAccessoryConnection(accepted)
+            } catch (_: SocketTimeoutException) {
+                null
+            } catch (_: IOException) {
+                null
+            } finally {
+                runCatching { server.close() }
             }
         }
     }

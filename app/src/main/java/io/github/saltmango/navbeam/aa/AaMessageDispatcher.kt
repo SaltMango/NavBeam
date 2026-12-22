@@ -26,8 +26,11 @@ internal class AaMessageDispatcher(
             try {
                 control.execute(message)
             } catch (e: Exception) {
+                AaLog.e(e)
                 throw AapMessageHandler.HandleException(e)
             }
+        } else {
+            AaLog.e("Unknown msg_type: %d, flags: %d, channel: %d", msgType, message.flags, message.channel)
         }
     }
 

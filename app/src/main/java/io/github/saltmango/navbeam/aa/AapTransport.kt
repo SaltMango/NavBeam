@@ -23,6 +23,7 @@ import android.util.SparseIntArray
 import io.github.saltmango.navbeam.aa.proto.Control
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AapTransport(
     private val context: Context,
@@ -41,6 +42,7 @@ class AapTransport(
     // Released when Android Auto answers NavBeam's bye.
     private val byeAnswer = CountDownLatch(1)
     private val quitLock = Any()
+    private val byeSent = AtomicBoolean(false)
     // Written by the read thread (Android Auto starts a sensor) and read by whoever reports the night mode.
     private val startedSensors: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var connection: AccessoryConnection? = null
@@ -93,6 +95,14 @@ class AapTransport(
 
     /** The video focus came back to Android Auto (told with the reason, for the log): whoever asks the encoder for a quick keyframe hangs here. Null: nobody. */
     @Volatile internal var onFocusBack: ((String) -> Unit)? = null
+
+    /**
+     * Marks initial video focus hold before Service Discovery / Video Channel setup without sending a
+     * premature [VideoFocusEvent] on an unopened channel.
+     */
+    internal fun setInitialVideoFocusHeld(held: Boolean) {
+        if (held) focusHold.hold() else focusHold.release()
+    }
 
     /** Takes the video focus away from Android Auto (it stops drawing) and keeps it away until [releaseVideoFocus]. */
     internal fun holdVideoFocus() {
@@ -209,6 +219,10 @@ class AapTransport(
      * goes to the log, so a next crash shows the order.
      */
     internal fun stop() {
+        if (ending || sendHandler == null || !byeSent.compareAndSet(false, true)) {
+            quit()
+            return
+        }
         AaLog.i("AapTransport stopping and sending byebye")
         val byebye = Control.ByeByeRequest.newBuilder().setReason(Control.ByeByeReason.USER_SELECTION).build()
         val sentAt = SystemClock.elapsedRealtime()
