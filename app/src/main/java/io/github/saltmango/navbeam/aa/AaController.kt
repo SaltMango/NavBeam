@@ -273,8 +273,8 @@ class AaController internal constructor(
                 mine = ++generation
                 _state.update {
                     it.copy(
-                        connectionState = AaConnectionState.WAITING_FOR_SERVER,
-                        statusDetail = "Connecting to ${initialCfg.host}:${initialCfg.port}…",
+                        connectionState = AaConnectionState.CONNECTING,
+                        statusDetail = "Connecting to Android Auto…",
                         errorMessage = null,
                         aaUpdatedServerOff = false,
                         config = initialCfg,
@@ -485,7 +485,7 @@ class AaController internal constructor(
                     updateIfCurrent(mine) {
                         it.copy(
                             connectionState = AaConnectionState.CONNECTING,
-                            statusDetail = "Opening session on ${cfg.host}:${cfg.port}…",
+                            statusDetail = "Opening Android Auto session…",
                             errorMessage = null,
                             aaUpdatedServerOff = false,
                             config = cfg,
@@ -591,16 +591,16 @@ class AaController internal constructor(
     ) {
         val (detail, error) = when {
             usesCallIn && refusedCount >= CALL_IN_TRIES_BEFORE_SAYING ->
-                "Waiting for Android Auto call-in (127.0.0.1:${AaCallsIn.PORT})" to
+                "Waiting for Android Auto call-in" to
                     "Android Auto is not calling back. Tap Retry or open Android Auto settings."
             usesCallIn ->
-                "Asking Android Auto to connect on 127.0.0.1:${AaCallsIn.PORT}…" to null
+                "Asking Android Auto to connect…" to null
             updatedServerOff ->
                 "Android Auto was updated · Head Unit Server is off" to
-                    "Open AA Settings → Developer mode → Start head unit server."
+                    "Enable Developer mode → Start head unit server in Android Auto settings."
             else ->
-                "Waiting for Head Unit Server on ${cfg.host}:${cfg.port}" to
-                    "Open AA Settings → Developer mode → Start head unit server."
+                "Head Unit Server is not running" to
+                    "Enable Developer mode → Start head unit server in Android Auto settings."
         }
         updateIfCurrent(mine) {
             it.copy(
@@ -614,15 +614,15 @@ class AaController internal constructor(
         }
     }
 
-    private fun muteStatusText(kind: AaMuteKind, cfg: AaSessionConfig): Pair<String, String> = when (kind) {
+    private fun muteStatusText(kind: AaMuteKind, @Suppress("UNUSED_PARAMETER") cfg: AaSessionConfig): Pair<String, String> = when (kind) {
         AaMuteKind.CLOSING_PREVIOUS ->
-            "Android Auto is closing previous session on ${cfg.host}:${cfg.port}…" to
+            "Android Auto is closing previous session…" to
                 "Previous session still shutting down (~70 s); retrying automatically."
         AaMuteKind.UNRESPONSIVE ->
-            "Android Auto not answering on ${cfg.host}:${cfg.port}" to
+            "Android Auto is not answering" to
                 "Stop & restart Head Unit Server in Android Auto Developer settings."
         AaMuteKind.CONNECTING ->
-            "Handshake failed on ${cfg.host}:${cfg.port}" to
+            "Could not start Android Auto session" to
                 "Ensure Developer mode → Start head unit server is running."
     }
 

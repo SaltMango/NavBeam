@@ -444,6 +444,8 @@ fun AppNavigation(
                     composable(Screen.AndroidAuto.route) {
                         AndroidAutoScreen(
                             viewModel = androidAutoViewModel,
+                            dashViewModel = dashViewModel,
+                            appViewModel = appViewModel,
                             onOpenPreview = { navController.navigate(Screen.AndroidAutoPreview.route) },
                         )
                     }

@@ -2,10 +2,12 @@ package io.github.saltmango.navbeam.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -39,24 +42,30 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.saltmango.navbeam.aa.AaConnectionState
 import io.github.saltmango.navbeam.aa.AaFitDefaults
 import io.github.saltmango.navbeam.aa.AndroidAuto
+import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.BtnSize
+import io.github.saltmango.navbeam.ui.components.BtnVariant
 import io.github.saltmango.navbeam.ui.components.ChipTone
+import io.github.saltmango.navbeam.ui.components.NavBeamButton
 import io.github.saltmango.navbeam.ui.components.NavBeamCard
 import io.github.saltmango.navbeam.ui.components.NavBeamChip
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
@@ -65,21 +74,31 @@ import io.github.saltmango.navbeam.ui.components.NavBeamScreenHeader
 import io.github.saltmango.navbeam.ui.components.NavBeamSection
 import io.github.saltmango.navbeam.ui.components.NavBeamSegmentedControl
 import io.github.saltmango.navbeam.ui.components.NavBeamToggle
-import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
+import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
 import io.github.saltmango.navbeam.viewmodel.AndroidAutoViewModel
+import io.github.saltmango.navbeam.viewmodel.AppViewModel
+import io.github.saltmango.navbeam.viewmodel.ConnStage
+import io.github.saltmango.navbeam.viewmodel.DashUiState
+import io.github.saltmango.navbeam.viewmodel.DashViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @Composable
 fun AndroidAutoScreen(
     viewModel: AndroidAutoViewModel,
+    dashViewModel: DashViewModel? = null,
+    appViewModel: AppViewModel? = null,
     onOpenPreview: () -> Unit = {},
 ) {
     val colors = NavBeamTheme.colors
     val ctx = LocalContext.current
     val ui by viewModel.uiState.collectAsState()
     val mapStreamActive by viewModel.mapStreamActive.collectAsState()
+    val dashUi by (dashViewModel?.ui ?: remember { MutableStateFlow(DashUiState()) }).collectAsState()
+    val activeProfile by DashProfileRepository.activeProfile.collectAsState()
 
     var showHostDialog by remember { mutableStateOf(false) }
+    var autoOpenSettingsPending by rememberSaveable { mutableStateOf(false) }
     var micGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
@@ -93,6 +112,68 @@ fun AndroidAutoScreen(
         if (!granted) {
             Toast.makeText(ctx, "Microphone permission required for Gemini voice.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    val essentialDashPermissions = remember {
+        buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
+        }.toTypedArray()
+    }
+    val requestedDashPermissions = remember {
+        buildList {
+            addAll(essentialDashPermissions)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+    }
+
+    fun hasEssentialDashPermissions() = essentialDashPermissions.all {
+        ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        appViewModel?.refreshSystemReadiness()
+        dashViewModel?.connect()
+    }
+
+    fun connectDashWithCheck() {
+        val dv = dashViewModel ?: return
+        val av = appViewModel
+        if (av == null) {
+            dv.connect()
+            return
+        }
+        if (!av.isWifiEnabled()) {
+            dv.connect()
+            runCatching { ctx.startActivity(av.wifiPanelIntent()) }
+            return
+        }
+        if (!hasEssentialDashPermissions()) {
+            return
+        }
+        val intent = av.consumeBatteryExemptionPromptIfNeeded()
+        if (intent != null) {
+            val launched = runCatching { batteryLauncher.launch(intent) }.isSuccess
+            if (!launched) dv.connect()
+        } else {
+            dv.connect()
+        }
+    }
+
+    val dashPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val essentialOk = essentialDashPermissions.all { results[it] == true }
+        if (essentialOk) connectDashWithCheck()
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -118,6 +199,30 @@ fun AndroidAutoScreen(
         }
     }
 
+    LaunchedEffect(ui.connectionState, autoOpenSettingsPending, ui.gearheadInstalled) {
+        when (ui.connectionState) {
+            AaConnectionState.WAITING_FOR_SERVER -> {
+                if (autoOpenSettingsPending && ui.gearheadInstalled) {
+                    autoOpenSettingsPending = false
+                    Toast.makeText(
+                        ctx,
+                        "Enable Developer options → Start head unit server",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    openAndroidAutoSettings()
+                }
+            }
+            AaConnectionState.CONNECTED,
+            AaConnectionState.PROJECTING,
+            AaConnectionState.IDLE,
+            AaConnectionState.ERROR,
+            -> {
+                autoOpenSettingsPending = false
+            }
+            AaConnectionState.CONNECTING -> Unit
+        }
+    }
+
     val (badgeLabel, badgeTone) = when (ui.connectionState) {
         AaConnectionState.PROJECTING -> "Live" to ChipTone.Primary
         AaConnectionState.CONNECTED -> "Connected" to ChipTone.Primary
@@ -139,257 +244,341 @@ fun AndroidAutoScreen(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Sleek hero connection card.
-            NavBeamCard(modifier = Modifier.fillMaxWidth(), padding = 18.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+            val aaLiveOrConnected = ui.connectionState == AaConnectionState.CONNECTED ||
+                ui.connectionState == AaConnectionState.PROJECTING
+            val isDashConnected = dashUi.stage == ConnStage.CONNECTED || dashUi.stage == ConnStage.STREAMING
+            val isDashSearching = dashUi.stage == ConnStage.WIFI || dashUi.stage == ConnStage.AUTH
+            val blockedByMapStream = !ui.isActive && mapStreamActive
+
+            // Unified Connection Hub card combining Android Auto + Motorcycle Dash link.
+            NavBeamCard(
+                glow = aaLiveOrConnected || isDashConnected,
+                padding = 0.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Android Auto status & primary controls.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (ui.connectionState == AaConnectionState.CONNECTED ||
-                                        ui.connectionState == AaConnectionState.PROJECTING
-                                    ) {
-                                        colors.primaryTint
-                                    } else {
-                                        colors.surf2
-                                    },
-                                ),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = NavBeamIcons.Dash,
-                                contentDescription = null,
-                                tint = if (ui.connectionState == AaConnectionState.CONNECTED ||
-                                    ui.connectionState == AaConnectionState.PROJECTING
-                                ) {
-                                    colors.primary
-                                } else {
-                                    colors.textMid
-                                },
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Android Auto Receiver",
-                                color = colors.textHi,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = if (ui.gearheadInstalled) {
-                                    "v${ui.gearheadVersion ?: "—"} · ${ui.config.host}:${ui.config.port}"
-                                } else {
-                                    "Android Auto not installed"
-                                },
-                                color = colors.textLo,
-                                fontSize = 11.5.sp,
-                                fontFamily = GeistMonoFamily,
-                            )
-                        }
-                        NavBeamChip(label = badgeLabel, tone = badgeTone, dot = true)
-                    }
-
-                    val blockedByMapStream = !ui.isActive && mapStreamActive
-                    Text(
-                        text = when {
-                            ui.errorMessage != null -> ui.errorMessage!!
-                            blockedByMapStream -> "Map Stream is active. Stop Map Stream before starting Android Auto."
-                            else -> ui.statusDetail
-                        },
-                        color = if (ui.errorMessage != null || blockedByMapStream) colors.warn else colors.textMid,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                    )
-
-                    when (ui.connectionState) {
-                        AaConnectionState.CONNECTED,
-                        AaConnectionState.PROJECTING,
-                        -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Button(
-                                    onClick = onOpenPreview,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primary,
-                                        contentColor = colors.onPrimary,
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (aaLiveOrConnected) colors.primaryTint else colors.surf2)
+                                    .border(
+                                        1.dp,
+                                        if (aaLiveOrConnected) colors.primaryTint2 else colors.line,
+                                        RoundedCornerShape(12.dp),
                                     ),
-                                    contentPadding = PaddingValues(vertical = 13.dp),
-                                    modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = NavBeamIcons.Dash,
+                                    contentDescription = null,
+                                    tint = if (aaLiveOrConnected) colors.primary else colors.textMid,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Android Auto",
+                                    color = colors.textHi,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = GeistFamily,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = when {
+                                        !ui.gearheadInstalled -> "Android Auto app not installed"
+                                        ui.errorMessage != null -> ui.errorMessage!!
+                                        blockedByMapStream -> "Stop Map Stream before starting"
+                                        else -> ui.statusDetail
+                                    },
+                                    color = if (ui.errorMessage != null || blockedByMapStream) colors.warn else colors.textLo,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    fontFamily = GeistFamily,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            NavBeamChip(label = badgeLabel, tone = badgeTone, dot = true)
+                        }
+
+                        if (ui.connectionState == AaConnectionState.WAITING_FOR_SERVER && ui.gearheadInstalled) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.warnTint)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = "Open Developer options → tap \"Start head unit server\" in Android Auto settings, then return here.",
+                                    color = colors.warn,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    fontFamily = GeistFamily,
+                                )
+                            }
+                        }
+
+                        when (ui.connectionState) {
+                            AaConnectionState.CONNECTED,
+                            AaConnectionState.PROJECTING,
+                            -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = if (ui.connectionState == AaConnectionState.PROJECTING) "Open Live Screen" else "Open Preview",
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                    NavBeamButton(
+                                        label = if (ui.connectionState == AaConnectionState.PROJECTING) {
+                                            "Open Live Screen"
+                                        } else {
+                                            "Open Preview"
+                                        },
+                                        onClick = onOpenPreview,
+                                        variant = BtnVariant.Primary,
+                                        size = BtnSize.Md,
+                                        modifier = Modifier.weight(1f),
                                     )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.surf2),
-                                ) {
-                                    androidx.compose.material3.IconButton(onClick = viewModel::stop) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(NavBeamTheme.shapes.button)
+                                            .background(colors.alertTint)
+                                            .border(1.dp, colors.alert.copy(alpha = 0.25f), NavBeamTheme.shapes.button)
+                                            .clickable(onClick = viewModel::stop),
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Stop,
                                             contentDescription = "Stop",
                                             tint = colors.alert,
-                                            modifier = Modifier.size(22.dp),
+                                            modifier = Modifier.size(21.dp),
                                         )
                                     }
                                 }
                             }
-                        }
-                        AaConnectionState.CONNECTING,
-                        AaConnectionState.WAITING_FOR_SERVER,
-                        -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Button(
-                                    onClick = viewModel::dialSoon,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.surf2,
-                                        contentColor = colors.textMid,
-                                    ),
-                                    contentPadding = PaddingValues(vertical = 13.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.primary,
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = if (ui.connectionState == AaConnectionState.CONNECTING) "Connecting…" else "Retry Now",
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.surf2),
-                                ) {
-                                    androidx.compose.material3.IconButton(onClick = viewModel::stop) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Stop,
-                                            contentDescription = "Stop",
-                                            tint = colors.alert,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        AaConnectionState.IDLE,
-                        AaConnectionState.ERROR,
-                        -> {
-                            if (mapStreamActive) {
+                            AaConnectionState.CONNECTING,
+                            AaConnectionState.WAITING_FOR_SERVER,
+                            -> {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Button(
-                                        onClick = viewModel::start,
-                                        enabled = false,
-                                        shape = RoundedCornerShape(12.dp),
+                                        onClick = viewModel::dialSoon,
+                                        shape = NavBeamTheme.shapes.button,
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = colors.primary,
-                                            contentColor = colors.onPrimary,
+                                            containerColor = colors.surf2,
+                                            contentColor = colors.textHi,
                                         ),
-                                        contentPadding = PaddingValues(vertical = 13.dp),
+                                        contentPadding = PaddingValues(vertical = 12.dp),
                                         modifier = Modifier.weight(1f),
                                     ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.primary,
+                                        )
+                                        Spacer(Modifier.width(9.dp))
                                         Text(
-                                            text = "Stop Stream First",
+                                            text = if (ui.connectionState == AaConnectionState.CONNECTING) "Connecting…" else "Retry Now",
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            fontFamily = GeistFamily,
                                         )
                                     }
-                                    Button(
-                                        onClick = viewModel::stopMapStream,
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colors.alertTint,
-                                            contentColor = colors.alert,
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp),
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(NavBeamTheme.shapes.button)
+                                            .background(colors.alertTint)
+                                            .border(1.dp, colors.alert.copy(alpha = 0.25f), NavBeamTheme.shapes.button)
+                                            .clickable(onClick = viewModel::stop),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Stop,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Stop Map Stream",
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
+                                            contentDescription = "Stop",
+                                            tint = colors.alert,
+                                            modifier = Modifier.size(21.dp),
                                         )
                                     }
                                 }
-                            } else {
-                                Button(
-                                    onClick = viewModel::start,
-                                    enabled = ui.gearheadInstalled,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primary,
-                                        contentColor = colors.onPrimary,
-                                    ),
-                                    contentPadding = PaddingValues(vertical = 13.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("Start Android Auto", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            AaConnectionState.IDLE,
+                            AaConnectionState.ERROR,
+                            -> {
+                                if (mapStreamActive) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        NavBeamButton(
+                                            label = "Stop Stream First",
+                                            onClick = {},
+                                            enabled = false,
+                                            variant = BtnVariant.Ghost,
+                                            size = BtnSize.Md,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        NavBeamButton(
+                                            label = "Stop Map Stream",
+                                            onClick = viewModel::stopMapStream,
+                                            variant = BtnVariant.Danger,
+                                            size = BtnSize.Md,
+                                        )
+                                    }
+                                } else {
+                                    NavBeamButton(
+                                        label = "Start Android Auto",
+                                        onClick = {
+                                            autoOpenSettingsPending = true
+                                            viewModel.start()
+                                        },
+                                        enabled = ui.gearheadInstalled,
+                                        variant = BtnVariant.Primary,
+                                        size = BtnSize.Md,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                 }
                             }
                         }
                     }
 
+                    // Integrated compact Motorcycle Dash row inside the same card.
+                    if (dashViewModel != null) {
+                        NavBeamDivider()
+                        val dashStatusText = when (dashUi.stage) {
+                            ConnStage.STREAMING -> "Streaming Live Map"
+                            ConnStage.CONNECTED -> "Connected to bike"
+                            ConnStage.WIFI, ConnStage.AUTH -> "Searching for dash…"
+                            ConnStage.ERROR -> dashUi.errorMessage ?: "Connection failed"
+                            ConnStage.OFFLINE -> if (activeProfile.isConfigured) "Offline" else "Set up profile on Home"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        when {
+                                            isDashConnected -> colors.primaryTint
+                                            isDashSearching -> colors.warnTint
+                                            else -> colors.surf2
+                                        },
+                                    ),
+                            ) {
+                                Icon(
+                                    imageVector = if (isDashConnected) NavBeamIcons.Motor else NavBeamIcons.Wifi,
+                                    contentDescription = null,
+                                    tint = when {
+                                        isDashConnected -> colors.primary
+                                        isDashSearching -> colors.warn
+                                        else -> colors.textLo
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Motorcycle Dash",
+                                    color = colors.textHi,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = GeistFamily,
+                                )
+                                Text(
+                                    text = dashStatusText,
+                                    color = when {
+                                        isDashConnected -> colors.primary
+                                        dashUi.stage == ConnStage.ERROR || isDashSearching -> colors.warn
+                                        else -> colors.textLo
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontFamily = GeistFamily,
+                                )
+                            }
+                            if (dashUi.stage == ConnStage.OFFLINE || dashUi.stage == ConnStage.ERROR) {
+                                NavBeamButton(
+                                    label = "Connect to Dash",
+                                    onClick = {
+                                        if (appViewModel != null && !appViewModel.isWifiEnabled()) {
+                                            dashViewModel.connect()
+                                            runCatching { ctx.startActivity(appViewModel.wifiPanelIntent()) }
+                                        } else if (hasEssentialDashPermissions()) {
+                                            connectDashWithCheck()
+                                        } else {
+                                            dashPermLauncher.launch(requestedDashPermissions)
+                                        }
+                                    },
+                                    enabled = activeProfile.isConfigured,
+                                    variant = BtnVariant.Secondary,
+                                    size = BtnSize.Sm,
+                                )
+                            } else {
+                                NavBeamButton(
+                                    label = if (isDashConnected) "Disconnect" else "Cancel",
+                                    onClick = { dashViewModel.disconnect() },
+                                    variant = if (isDashConnected) BtnVariant.Danger else BtnVariant.Ghost,
+                                    size = BtnSize.Sm,
+                                )
+                            }
+                        }
+                    }
+
+                    // Muted footer strip for AA settings and advanced host config.
+                    NavBeamDivider()
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surf2)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(
                             onClick = ::openAndroidAutoSettings,
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
-                                text = "Open Android Auto settings",
+                                text = "AA Settings",
                                 color = colors.primary,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
+                                fontFamily = GeistFamily,
                             )
                         }
                         TextButton(
                             onClick = { showHostDialog = true },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = "Edit server",
-                                color = colors.textMid,
-                                fontSize = 12.5.sp,
+                                color = colors.textLo,
+                                fontSize = 12.sp,
+                                fontFamily = GeistFamily,
                             )
                         }
                     }

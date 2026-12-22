@@ -343,6 +343,9 @@ class AaControllerAndAudioTest {
             assertTrue("Second start() must reach dial after stop()", secondDialCalled.await(5, TimeUnit.SECONDS))
         } finally {
             controller.stop()
+            kotlinx.coroutines.runBlocking {
+                bgScope.coroutineContext[kotlinx.coroutines.Job]?.children?.toList()?.forEach { it.join() }
+            }
         }
     }
 
