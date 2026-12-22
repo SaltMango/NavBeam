@@ -186,10 +186,13 @@ internal class AapControlSensor(private val aapTransport: AapTransport) : AapCon
             )
         )
         aapTransport.startSensor(request.type.number)
-        // Once AA starts the NIGHT sensor, immediately report the current day/night so Maps picks the
-        // right map theme from the first frame (and later toggles go through AapTransport.sendNightMode).
-        if (request.type.number == SENSOR_NIGHT) {
-            aapTransport.send(NightModeEvent(aapTransport.nightMode))
+        // Once AA starts the NIGHT or DRIVING_STATUS sensor, immediately report the current state so
+        // Maps/other apps pick the right theme and allow unrestricted search/keyboard interaction.
+        when (request.type.number) {
+            SENSOR_NIGHT -> aapTransport.send(NightModeEvent(aapTransport.nightMode))
+            Sensors.SensorType.DRIVING_STATUS_VALUE -> aapTransport.send(
+                DrivingStatusEvent(Sensors.SensorBatch.DrivingStatusData.Status.UNRESTRICTED),
+            )
         }
         return 0
     }
