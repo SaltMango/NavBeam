@@ -55,6 +55,7 @@ data class DashUiState(
     val frameCount: Int = 0,
     val lastButton: String? = null,
     val ssid: String = "",
+    val ssidPrefix: String = "",
     val wifiPassword: String = "",
     val destinationName: String? = null,
     val errorMessage: String? = null,
@@ -126,6 +127,7 @@ class DashViewModel(
     private val _ui = MutableStateFlow(
         DashUiState(
             ssid = connectionCoordinator.state.value.ssid,
+            ssidPrefix = connectionCoordinator.state.value.ssidPrefix,
             wifiPassword = connectionCoordinator.state.value.wifiPassword,
             streamQuality = settingsPort.getStreamQuality(),
             navMode = settingsPort.getNavMode(),
@@ -179,6 +181,7 @@ class DashViewModel(
                     current.copy(
                         stage = stage,
                         ssid = conn.ssid,
+                        ssidPrefix = conn.ssidPrefix,
                         wifiPassword = conn.wifiPassword,
                         errorMessage = visibleError,
                         retryAttempt = conn.retryAttempt,
@@ -243,6 +246,8 @@ class DashViewModel(
     // ── Dash Settings ─────────────────────────────────────────────────────
 
     fun setSsid(s: String) = connectionCoordinator.setSsid(s)
+
+    fun setSsidPrefix(prefix: String) = connectionCoordinator.setSsidPrefix(prefix)
 
     fun setWifiPassword(p: String) = connectionCoordinator.setWifiPassword(p)
 

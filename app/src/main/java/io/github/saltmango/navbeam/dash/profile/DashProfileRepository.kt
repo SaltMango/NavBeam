@@ -95,6 +95,26 @@ object DashProfileRepository {
                     return
                 }
             }
+        } else if (bundledStream != null) {
+            // Migrate legacy bundled standard_k1g profiles that still carry the redacted "DASH_" prefix.
+            val existing = profilesMap["standard_k1g"]
+            if (existing != null && existing.network.defaultSsidPrefix == "DASH_") {
+                val bundled = loadBundledProfile(bundledStream)
+                if (bundled != null && bundled.network.defaultSsidPrefix != "DASH_") {
+                    val updated = existing.copy(
+                        network = existing.network.copy(
+                            defaultSsidPrefix = bundled.network.defaultSsidPrefix,
+                        ),
+                    )
+                    runCatching {
+                        File(dir, "standard_k1g.json").writeText(
+                            DashProfileJsonCodec.toJson(updated),
+                            Charsets.UTF_8,
+                        )
+                        reloadProfiles()
+                    }
+                }
+            }
         }
 
         if (savedId != null && profilesMap.containsKey(savedId)) {

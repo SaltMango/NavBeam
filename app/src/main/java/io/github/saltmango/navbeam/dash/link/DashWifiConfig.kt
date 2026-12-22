@@ -18,14 +18,21 @@ class DashWifiConfig(
 
     /** Match across dash variants; rider-overridable. */
     var ssidPrefix: String
-        get() = prefs.getString(KEY_PREFIX, null)
+        get() = prefs.getString(KEY_PREFIX, null)?.takeIf { it.isNotBlank() }
             ?: activeProfileProvider().network.defaultSsidPrefix
-        set(v) = prefs.edit().putString(KEY_PREFIX, v).apply()
+        set(v) {
+            val trimmed = v.trim()
+            if (trimmed.isEmpty()) {
+                prefs.edit().remove(KEY_PREFIX).apply()
+            } else {
+                prefs.edit().putString(KEY_PREFIX, trimmed).apply()
+            }
+        }
 
     /** The exact SSID once learned/entered. Empty = not yet known -> discover by prefix. */
     var ssid: String
         get() = prefs.getString(KEY_SSID, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_SSID, v).apply()
+        set(v) = prefs.edit().putString(KEY_SSID, v.trim()).apply()
 
     var password: String
         get() {

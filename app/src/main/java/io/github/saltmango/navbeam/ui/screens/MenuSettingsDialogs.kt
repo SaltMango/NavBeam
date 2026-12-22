@@ -317,6 +317,69 @@ fun BikeNameDialog(
 }
 
 @Composable
+fun DashWifiCredentialsDialog(
+    initialSsid: String,
+    initialPrefix: String,
+    initialPassword: String,
+    defaultPrefix: String,
+    onSave: (ssid: String, prefix: String, password: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    var ssidValue by remember(initialSsid) { mutableStateOf(TextFieldValue(initialSsid)) }
+    var prefixValue by remember(initialPrefix) { mutableStateOf(TextFieldValue(initialPrefix)) }
+    var passwordValue by remember(initialPassword) { mutableStateOf(TextFieldValue(initialPassword)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { onSave(ssidValue.text, prefixValue.text, passwordValue.text) }) {
+                Text("Save", color = colors.primary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.textMid)
+            }
+        },
+        title = { Text("Dash Wi-Fi", color = colors.textHi) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Enter your dash's exact SSID (e.g. RE_...) or leave SSID blank to auto-discover by prefix.",
+                    color = colors.textLo,
+                    fontSize = 12.sp,
+                )
+                OutlinedTextField(
+                    value = ssidValue,
+                    onValueChange = { ssidValue = it },
+                    label = { Text("Wi-Fi SSID (optional)") },
+                    placeholder = { Text("RE_AB12_345678") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = prefixValue,
+                    onValueChange = { prefixValue = it },
+                    label = { Text("Discovery prefix") },
+                    placeholder = { Text(defaultPrefix.ifBlank { "RE_" }) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = passwordValue,
+                    onValueChange = { passwordValue = it },
+                    label = { Text("Password") },
+                    placeholder = { Text("12345678") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        containerColor = colors.surf1,
+    )
+}
+
+@Composable
 fun DataAttributionDialog(
     onDismiss: () -> Unit,
 ) {

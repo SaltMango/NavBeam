@@ -12,6 +12,7 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
+import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -47,6 +48,7 @@ interface DashWifiPort {
     fun isWifiEnabled(): Boolean
     fun connect(ssid: String, password: String = "", prefixMatch: Boolean = false)
     fun findDashSsid(prefix: String): String?
+    fun syncSuggestion(enabled: Boolean, ssid: String, password: String) = Unit
     fun disconnect()
 }
 
@@ -147,7 +149,7 @@ class DashWifiManager(
     override fun findDashSsid(prefix: String): String? = try {
         val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         @Suppress("DEPRECATION")
-        wm.scanResults
+        val found = wm.scanResults
             .mapNotNull { scan ->
                 val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     decodeWifiSsid(scan.wifiSsid?.bytes, scan.wifiSsid?.toString())
@@ -158,12 +160,41 @@ class DashWifiManager(
                 ssid.takeIf { it.isNotBlank() }
             }
             .firstOrNull { matchesSsid(it, prefix, prefixMatch = true) }
-            .also { found ->
-                AppLog.i(TAG) { "Scan lookup for '$prefix*' -> ${found ?: "not found"}" }
-            }
+        if (found == null) {
+            @Suppress("DEPRECATION")
+            runCatching { wm.startScan() }
+        }
+        AppLog.i(TAG) { "Scan lookup for '$prefix*' -> ${found ?: "not found"}" }
+        found
     } catch (e: Exception) {
         AppLog.w(TAG, "Scan lookup failed: ${e.message}")
         null
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun syncSuggestion(enabled: Boolean, ssid: String, password: String) {
+        val cleanSsid = ssid.trim()
+        if (!enabled || cleanSsid.isBlank()) {
+            runCatching { wifi.removeNetworkSuggestions(emptyList()) }
+                .onFailure { AppLog.w(TAG, "removeNetworkSuggestions failed: ${it.message}") }
+            return
+        }
+        val suggestion = try {
+            WifiNetworkSuggestion.Builder()
+                .setSsid(cleanSsid)
+                .apply { if (password.isNotBlank()) setWpa2Passphrase(password) }
+                .build()
+        } catch (e: Exception) {
+            AppLog.w(TAG, "Invalid WifiNetworkSuggestion for '$cleanSsid': ${e.message}")
+            return
+        }
+        runCatching {
+            wifi.removeNetworkSuggestions(emptyList())
+            val status = wifi.addNetworkSuggestions(listOf(suggestion))
+            AppLog.i(TAG) { "Synced WifiNetworkSuggestion for '$cleanSsid' -> status=$status" }
+        }.onFailure { e ->
+            AppLog.w(TAG, "addNetworkSuggestions failed: ${e.message}")
+        }
     }
 
     override fun disconnect() {

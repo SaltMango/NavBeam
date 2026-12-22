@@ -501,7 +501,10 @@ class AppContainer(context: Context) {
     val menuSettingsPort: MenuSettingsPort by lazy {
         object : MenuSettingsPort {
             override fun getAutoConnect(): Boolean = SettingsStore.getAutoConnect(appContext)
-            override fun setAutoConnect(value: Boolean) = SettingsStore.setAutoConnect(appContext, value)
+            override fun setAutoConnect(value: Boolean) {
+                SettingsStore.setAutoConnect(appContext, value)
+                dashConnectionCoordinator.syncWifiSuggestion()
+            }
             override fun getScreenOff(): Boolean = SettingsStore.getScreenOff(appContext)
             override fun setScreenOff(value: Boolean) = SettingsStore.setScreenOff(appContext, value)
             override fun getKeepAwake(): Boolean = SettingsStore.getKeepAwake(appContext)
@@ -785,6 +788,7 @@ class AppContainer(context: Context) {
             streamQualityProvider = { SettingsStore.getStreamQuality(appContext) },
             thermalThrottledProvider = { dashFramePipeline.isThermalThrottled() },
             aaActiveProvider = { aaController.isModeActive() },
+            autoConnectProvider = { SettingsStore.getAutoConnect(appContext) },
             modeGuardLock = projectionModeLock,
         )
     }

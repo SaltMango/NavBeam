@@ -48,6 +48,7 @@ class DashProfileRepositoryTest {
         assertEquals("K1G ", profile.protocol.magic)
         assertEquals("RSA_AES_256", profile.protocol.authType)
         assertEquals("192.168.1.1", profile.network.gatewayIp)
+        assertEquals("RE_", profile.network.defaultSsidPrefix)
         assertEquals(2000, profile.network.controlTxPort)
         assertEquals(2002, profile.network.controlRxPort)
         assertEquals(5000, profile.network.videoRtpPort)
@@ -183,5 +184,27 @@ class DashProfileRepositoryTest {
         assertTrue(DashProfileRepository.deleteCustomProfile("standard_k1g"))
         assertFalse(DashProfileRepository.hasProfile())
         assertTrue(DashProfileRepository.availableProfiles.value.isEmpty())
+    }
+
+    @Test
+    fun legacySeededStandardK1g_migratesDashPrefixToRe() {
+        val profilesDir = tempFolder.newFolder("profiles")
+        val assetFile = bundledAssetFile()
+        val legacy = loadBundledProfile().let {
+            it.copy(network = it.network.copy(defaultSsidPrefix = "DASH_"))
+        }
+        File(profilesDir, "standard_k1g.json").writeText(
+            DashProfileJsonCodec.toJson(legacy),
+            Charsets.UTF_8,
+        )
+
+        DashProfileRepository.configureForTest(
+            profilesDir = profilesDir,
+            bundledSeeded = true,
+            bundledStream = { assetFile.inputStream() },
+            savedId = "standard_k1g",
+        )
+
+        assertEquals("RE_", DashProfileRepository.activeProfile.value.network.defaultSsidPrefix)
     }
 }

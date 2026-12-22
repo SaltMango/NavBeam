@@ -57,6 +57,7 @@ fun MenuScreen(
     var showNavModeDialog by remember { mutableStateOf(false) }
     var showCustomConfigDialog by remember { mutableStateOf(false) }
     var showBikeNameDialog by remember { mutableStateOf(false) }
+    var showDashWifiDialog by remember { mutableStateOf(false) }
     var showMapProviderSheet by remember { mutableStateOf(false) }
     var showJoystickSheet by remember { mutableStateOf(false) }
     var showAttributionDialog by remember { mutableStateOf(false) }
@@ -259,10 +260,23 @@ fun MenuScreen(
                 NavBeamRow(
                     icon = NavBeamIcons.Sync,
                     title = "Auto-connect on start",
-                    sub = "Link when the bike is near",
+                    sub = "Suggest paired Wi-Fi so Android joins when near",
                     trailingContent = {
                         NavBeamToggle(uiState.autoConnect) { menuViewModel.setAutoConnect(it) }
                     },
+                )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                val dashWifiSummary = if (dashUi.ssid.isNotBlank()) {
+                    dashUi.ssid
+                } else {
+                    val prefix = dashUi.ssidPrefix.ifBlank { activeProfile.network.defaultSsidPrefix }
+                    "Auto-discover ($prefix*)"
+                }
+                NavBeamRow(
+                    icon = NavBeamIcons.Wifi,
+                    title = "Dash Wi-Fi (SSID & password)",
+                    sub = dashWifiSummary,
+                    onClick = { showDashWifiDialog = true },
                 )
                 NavBeamDivider(Modifier.padding(horizontal = 6.dp))
                 val hasForgetOption = dashUi.ssid.isNotBlank()
@@ -779,6 +793,23 @@ fun MenuScreen(
                 showBikeNameDialog = false
             },
             onDismiss = { showBikeNameDialog = false },
+        )
+    }
+
+    if (showDashWifiDialog) {
+        val fallbackPrefix = activeProfile.network.defaultSsidPrefix.ifBlank { "RE_" }
+        DashWifiCredentialsDialog(
+            initialSsid = dashUi.ssid,
+            initialPrefix = dashUi.ssidPrefix.ifBlank { fallbackPrefix },
+            initialPassword = dashUi.wifiPassword,
+            defaultPrefix = fallbackPrefix,
+            onSave = { ssid, prefix, password ->
+                dashViewModel.setSsid(ssid)
+                dashViewModel.setSsidPrefix(prefix)
+                dashViewModel.setWifiPassword(password)
+                showDashWifiDialog = false
+            },
+            onDismiss = { showDashWifiDialog = false },
         )
     }
 

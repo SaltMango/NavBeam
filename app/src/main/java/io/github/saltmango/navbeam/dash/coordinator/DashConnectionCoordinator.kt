@@ -39,6 +39,7 @@ enum class LinkConnectionStage { OFFLINE, WIFI, AUTH, CONNECTED, STREAMING, ERRO
 data class ConnectionCoordinatorState(
     val stage: LinkConnectionStage = LinkConnectionStage.OFFLINE,
     val ssid: String = "",
+    val ssidPrefix: String = "",
     val wifiPassword: String = "",
     val errorMessage: String? = null,
     val retryAttempt: Int = 0,
@@ -77,6 +78,7 @@ class DashConnectionCoordinator(
     private val startKeepAlive: (Context) -> Unit = DashKeepAliveService::start,
     private val stopKeepAlive: (Context) -> Unit = DashKeepAliveService::stop,
     private val aaActiveProvider: () -> Boolean = { false },
+    private val autoConnectProvider: () -> Boolean = { true },
     private val modeGuardLock: Any = Any(),
 ) {
     companion object {
@@ -95,6 +97,7 @@ class DashConnectionCoordinator(
     private val _state = MutableStateFlow(
         ConnectionCoordinatorState(
             ssid = dashConfig.ssid,
+            ssidPrefix = dashConfig.ssidPrefix,
             wifiPassword = dashConfig.password,
         )
     )
@@ -121,7 +124,9 @@ class DashConnectionCoordinator(
         wifiManager.onSsidResolved = { learned ->
             dashConfig.ssid = learned
             _state.update { it.copy(ssid = learned) }
+            syncWifiSuggestion()
         }
+        syncWifiSuggestion()
 
         session.onError = { msg ->
             AppLog.diag("error", msg)
@@ -142,6 +147,7 @@ class DashConnectionCoordinator(
                         s.errorMessage == MISSING_PROFILE_ERROR
                     s.copy(
                         ssid = dashConfig.ssid,
+                        ssidPrefix = dashConfig.ssidPrefix,
                         wifiPassword = dashConfig.password,
                         errorMessage = if (clearMissingProfileErr) null else s.errorMessage,
                     )
@@ -372,6 +378,7 @@ class DashConnectionCoordinator(
             wifiManager.findDashSsid(dashConfig.ssidPrefix)?.let { found ->
                 dashConfig.ssid = found
                 _state.update { it.copy(ssid = found) }
+                syncWifiSuggestion()
             }
         }
 
@@ -466,16 +473,32 @@ class DashConnectionCoordinator(
         val trimmed = s.trim()
         dashConfig.ssid = trimmed
         _state.update { it.copy(ssid = trimmed) }
+        syncWifiSuggestion()
+    }
+
+    fun setSsidPrefix(prefix: String) {
+        dashConfig.ssidPrefix = prefix
+        _state.update { it.copy(ssidPrefix = dashConfig.ssidPrefix) }
     }
 
     fun setWifiPassword(p: String) {
         dashConfig.password = p
-        _state.update { it.copy(wifiPassword = p) }
+        _state.update { it.copy(wifiPassword = dashConfig.password) }
+        syncWifiSuggestion()
     }
 
     fun forgetDash() {
         dashConfig.forgetDash()
         _state.update { it.copy(ssid = "") }
+        syncWifiSuggestion()
+    }
+
+    fun syncWifiSuggestion() {
+        wifiManager.syncSuggestion(
+            enabled = autoConnectProvider(),
+            ssid = dashConfig.ssid,
+            password = dashConfig.password,
+        )
     }
 
     fun incrementReconnectCount() {

@@ -5,7 +5,7 @@
   "firmwareVersion": "11.63",
   "description": "Standard profile for K1G round TFT displays on firmware 11.63",
   "network": {
-    "defaultSsidPrefix": "DASH_",
+    "defaultSsidPrefix": "RE_",
     "defaultPassword": "12345678",
     "gatewayIp": "192.168.1.1",
     "broadcastIp": "192.168.1.255",
