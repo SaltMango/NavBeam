@@ -9,7 +9,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -620,5 +622,120 @@ class GitHubAppUpdaterTest {
                 .formatFailureMessage(PackageInstaller.STATUS_FAILURE, "   ")
                 .contains("code ${PackageInstaller.STATUS_FAILURE}")
         )
+    }
+
+    @Test
+    fun `downloadUpdate with autoInstall transitions directly to Installing when permission granted`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val updatesDir = tmp.newFolder("updates")
+        val apkBytes = "AUTO_INSTALL_APK".toByteArray(Charsets.UTF_8)
+        val apkSha = sha256(apkBytes)
+        val json = releaseJson(tag = "v1.3.5", apkSize = apkBytes.size.toLong())
+        val installEvents = MutableSharedFlow<ApkInstallEvent>(extraBufferCapacity = 8)
+        val seenStates = mutableListOf<AppUpdateState>()
+        var installedFile: File? = null
+
+        val updater = GitHubAppUpdater(
+            updatesDir = updatesDir,
+            currentVersionProvider = { "1.3.4" },
+            scope = scope,
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = fixedTimeSource,
+            httpOpener = { url, _ ->
+                when {
+                    url.toString() == GitHubReleaseParser.LATEST_RELEASE_API_URL -> {
+                        val b = json.toByteArray(Charsets.UTF_8)
+                        UpdateHttpResponse(200, b.size.toLong(), null, "application/json", ByteArrayInputStream(b))
+                    }
+                    url.toString().endsWith(".apk") -> {
+                        UpdateHttpResponse(200, apkBytes.size.toLong(), null, "application/octet-stream", ByteArrayInputStream(apkBytes))
+                    }
+                    else -> {
+                        val b = "$apkSha  NavBeam-v1.3.5.apk\n".toByteArray(Charsets.UTF_8)
+                        UpdateHttpResponse(200, b.size.toLong(), null, "text/plain", ByteArrayInputStream(b))
+                    }
+                }
+            },
+            apkPackageValidator = { true },
+            apkInstallExecutor = { file ->
+                installedFile = file
+                Result.success(Unit)
+            },
+            canInstallPackages = { true },
+            installEvents = installEvents,
+        )
+
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            updater.state.collect { seenStates.add(it) }
+        }
+
+        updater.checkForUpdates()
+        advanceUntilIdle()
+        val release = (updater.state.value as AppUpdateState.Available).release
+
+        updater.downloadUpdate(release, autoInstall = true)
+        advanceUntilIdle()
+
+        assertTrue(updater.state.value is AppUpdateState.Installing)
+        assertFalse(seenStates.any { it is AppUpdateState.ReadyToInstall })
+        assertTrue(installedFile?.isFile == true)
+
+        // Subsequent call with cached verified APK also goes straight to Installing.
+        installEvents.emit(ApkInstallEvent.Cancelled(installedFile!!.absolutePath))
+        advanceUntilIdle()
+        assertTrue(updater.state.value is AppUpdateState.ReadyToInstall)
+
+        installedFile = null
+        updater.downloadUpdate(release, autoInstall = true)
+        advanceUntilIdle()
+        assertTrue(updater.state.value is AppUpdateState.Installing)
+        assertTrue(installedFile?.isFile == true)
+
+        collector.cancel()
+        scope.cancel()
+    }
+
+    @Test
+    fun `downloadUpdate with autoInstall falls back to ReadyToInstall when install permission missing`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val updatesDir = tmp.newFolder("updates")
+        val apkBytes = "PERM_MISSING_APK".toByteArray(Charsets.UTF_8)
+        val json = releaseJson(tag = "v1.3.5", apkSize = apkBytes.size.toLong(), shaUrl = null)
+        var installCalls = 0
+
+        val updater = GitHubAppUpdater(
+            updatesDir = updatesDir,
+            currentVersionProvider = { "1.3.4" },
+            scope = scope,
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = fixedTimeSource,
+            httpOpener = { url, _ ->
+                if (url.toString() == GitHubReleaseParser.LATEST_RELEASE_API_URL) {
+                    val b = json.toByteArray(Charsets.UTF_8)
+                    UpdateHttpResponse(200, b.size.toLong(), null, "application/json", ByteArrayInputStream(b))
+                } else {
+                    UpdateHttpResponse(200, apkBytes.size.toLong(), null, "application/octet-stream", ByteArrayInputStream(apkBytes))
+                }
+            },
+            apkPackageValidator = { true },
+            apkInstallExecutor = {
+                installCalls++
+                Result.success(Unit)
+            },
+            canInstallPackages = { false },
+        )
+
+        updater.checkForUpdates()
+        advanceUntilIdle()
+        val release = (updater.state.value as AppUpdateState.Available).release
+
+        updater.downloadUpdate(release, autoInstall = true)
+        advanceUntilIdle()
+
+        assertTrue(updater.state.value is AppUpdateState.ReadyToInstall)
+        assertEquals(0, installCalls)
+        scope.cancel()
     }
 }

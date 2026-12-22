@@ -589,4 +589,85 @@ class MenuViewModelTest {
         vm.dismissPermissionsDialog()
         assertFalse(vm.uiState.value.showPermissionsDialog)
     }
+
+    @Test
+    fun `downloadUpdate auto-triggers install or permission request once download settles`() = runTest {
+        val release = GitHubRelease(
+            tagName = "v1.3.5",
+            versionName = "1.3.5",
+            name = "NavBeam v1.3.5",
+            body = "Notes",
+            htmlUrl = "https://github.com/SaltMango/NavBeam/releases/tag/v1.3.5",
+            publishedAt = "2026-12-20T10:00:00Z",
+            apkAsset = io.github.saltmango.navbeam.update.ReleaseAsset(
+                "NavBeam-v1.3.5.apk",
+                "https://github.com/SaltMango/NavBeam/releases/download/v1.3.5/NavBeam-v1.3.5.apk",
+                1024L,
+            ),
+        )
+        val fakeUpdatePort = object : AppUpdatePort {
+            override val state = MutableStateFlow<AppUpdateState>(AppUpdateState.Available(release))
+            var canInstall = false
+            var launchInstallCalls = 0
+            var lastInstalledPath: String? = null
+            override fun currentVersionName(): String = "1.3.4"
+            override fun getAutoCheckUpdates(): Boolean = false
+            override fun setAutoCheckUpdates(enabled: Boolean) {}
+            override fun getSkippedUpdateTag(): String = ""
+            override fun setSkippedUpdateTag(tag: String) {}
+            override fun checkForUpdates() {}
+            override fun downloadUpdate(release: GitHubRelease) {
+                state.value = AppUpdateState.Downloading(release, 512L, 1024L)
+            }
+            override fun cancelDownload() {}
+            override fun dismissError() {}
+            override fun canInstallPackages(): Boolean = canInstall
+            override fun installPermissionSettingsIntent(forActivityResult: Boolean): Intent =
+                Intent("test.INSTALL_PERM")
+            override fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean): Intent =
+                Intent("test.INSTALL_PERM_FALLBACK")
+            override fun launchInstall(apkPath: String): Boolean {
+                launchInstallCalls++
+                lastInstalledPath = apkPath
+                return true
+            }
+            override fun openReleaseUrl(url: String): Boolean = true
+        }
+
+        val vm = MenuViewModel(
+            settings = FakeSettingsPort(),
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+            updatePort = fakeUpdatePort,
+        )
+        val events = mutableListOf<MenuEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events.add(it) }
+        }
+
+        // Single click on downloadUpdate while permission is missing prompts permission once ReadyToInstall arrives.
+        vm.downloadUpdate(release)
+        advanceUntilIdle()
+        fakeUpdatePort.state.value = AppUpdateState.ReadyToInstall(release, "/cache/updates/NavBeam-v1.3.5.apk", true)
+        advanceUntilIdle()
+
+        assertEquals(1, events.count { it is MenuEvent.RequestInstallPermission })
+        assertEquals(0, fakeUpdatePort.launchInstallCalls)
+
+        // Granting permission resumes install automatically.
+        fakeUpdatePort.canInstall = true
+        vm.onInstallPermissionResult()
+        assertEquals(1, fakeUpdatePort.launchInstallCalls)
+        assertEquals("/cache/updates/NavBeam-v1.3.5.apk", fakeUpdatePort.lastInstalledPath)
+
+        // A later ReadyToInstall (e.g. from user cancelling system dialog) does not loop installUpdate.
+        fakeUpdatePort.state.value = AppUpdateState.Installing(release, "/cache/updates/NavBeam-v1.3.5.apk", true)
+        advanceUntilIdle()
+        fakeUpdatePort.state.value = AppUpdateState.ReadyToInstall(release, "/cache/updates/NavBeam-v1.3.5.apk", true)
+        advanceUntilIdle()
+        assertEquals(1, fakeUpdatePort.launchInstallCalls)
+
+        job.cancel()
+    }
 }

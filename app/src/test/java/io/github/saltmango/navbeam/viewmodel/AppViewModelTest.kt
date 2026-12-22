@@ -376,4 +376,66 @@ class AppViewModelTest {
         assertFalse(nextSessionVm.checkFirstTimePermissionsModal())
         assertFalse(nextSessionVm.showFirstTimePermissionsModal.value)
     }
+
+    @Test
+    fun `downloadStartupUpdate auto-triggers install or permission request once download completes`() = runTest {
+        val sampleRelease = GitHubRelease(
+            tagName = "v1.3.5",
+            versionName = "1.3.5",
+            name = "NavBeam v1.3.5",
+            body = "Fixes",
+            htmlUrl = "https://github.com/SaltMango/NavBeam/releases/tag/v1.3.5",
+            publishedAt = "2026-12-20T10:00:00Z",
+            apkAsset = ReleaseAsset(
+                "NavBeam-v1.3.5.apk",
+                "https://github.com/SaltMango/NavBeam/releases/download/v1.3.5/NavBeam-v1.3.5.apk",
+                1024L,
+            ),
+        )
+        val updatePort = object : AppUpdatePort {
+            override val state = MutableStateFlow<AppUpdateState>(AppUpdateState.Available(sampleRelease))
+            var canInstall = false
+            var launchCalls = 0
+            var launchedPath: String? = null
+            override fun currentVersionName(): String = "1.3.4"
+            override fun getAutoCheckUpdates(): Boolean = true
+            override fun setAutoCheckUpdates(enabled: Boolean) {}
+            override fun getSkippedUpdateTag(): String = ""
+            override fun setSkippedUpdateTag(tag: String) {}
+            override fun checkForUpdates() {}
+            override fun downloadUpdate(release: GitHubRelease) {
+                state.value = AppUpdateState.Downloading(release, 512L, 1024L)
+            }
+            override fun cancelDownload() {}
+            override fun dismissError() {}
+            override fun canInstallPackages(): Boolean = canInstall
+            override fun installPermissionSettingsIntent(forActivityResult: Boolean): Intent = Intent("test.PERM")
+            override fun launchInstall(apkPath: String): Boolean {
+                launchCalls++
+                launchedPath = apkPath
+                return true
+            }
+            override fun openReleaseUrl(url: String): Boolean = true
+        }
+        val vm = createVm(updatePort = updatePort)
+        val events = mutableListOf<AppEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events.add(it) }
+        }
+
+        vm.downloadStartupUpdate(sampleRelease)
+        advanceUntilIdle()
+        updatePort.state.value = AppUpdateState.ReadyToInstall(sampleRelease, "/cache/updates/NavBeam-v1.3.5.apk", true)
+        advanceUntilIdle()
+
+        assertEquals(1, events.count { it is AppEvent.RequestInstallPermission })
+        assertEquals(0, updatePort.launchCalls)
+
+        updatePort.canInstall = true
+        vm.onStartupInstallPermissionResult()
+        assertEquals(1, updatePort.launchCalls)
+        assertEquals("/cache/updates/NavBeam-v1.3.5.apk", updatePort.launchedPath)
+
+        job.cancel()
+    }
 }

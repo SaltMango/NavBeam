@@ -130,31 +130,11 @@ fun AppNavigation(
     }
 
     var canInstallUpdates by remember { mutableStateOf(appViewModel.canInstallUpdates()) }
-    var pendingStartupInstallApkPath by remember { mutableStateOf<String?>(null) }
     val startupInstallPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
-        val granted = appViewModel.canInstallUpdates()
-        canInstallUpdates = granted
-        val pendingPath = pendingStartupInstallApkPath
-        pendingStartupInstallApkPath = null
-        if (granted && pendingPath != null) {
-            appViewModel.installStartupUpdate(pendingPath)
-        }
-    }
-    fun launchStartupInstallPermission() {
-        val launched = runCatching {
-            startupInstallPermLauncher.launch(
-                appViewModel.installPermissionSettingsIntent(forActivityResult = true),
-            )
-        }.isSuccess || runCatching {
-            startupInstallPermLauncher.launch(
-                appViewModel.fallbackInstallPermissionSettingsIntent(forActivityResult = true),
-            )
-        }.isSuccess
-        if (!launched) {
-            Toast.makeText(ctx, "Unable to open install permission settings", Toast.LENGTH_SHORT).show()
-        }
+        canInstallUpdates = appViewModel.canInstallUpdates()
+        appViewModel.onStartupInstallPermissionResult()
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -173,6 +153,16 @@ fun AppNavigation(
             when (event) {
                 is AppEvent.ShowToast -> {
                     Toast.makeText(ctx, event.message, Toast.LENGTH_SHORT).show()
+                }
+                is AppEvent.RequestInstallPermission -> {
+                    val launched = runCatching {
+                        startupInstallPermLauncher.launch(event.primaryIntent)
+                    }.isSuccess || runCatching {
+                        startupInstallPermLauncher.launch(event.fallbackIntent)
+                    }.isSuccess
+                    if (!launched) {
+                        Toast.makeText(ctx, "Unable to open install permission settings", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -553,22 +543,11 @@ fun AppNavigation(
                     onCheckAgain = appViewModel::retryStartupUpdateCheck,
                     onDownload = appViewModel::downloadStartupUpdate,
                     onCancelDownload = appViewModel::cancelStartupUpdateDownload,
-                    onInstall = { apkPath ->
-                        if (!appViewModel.canInstallUpdates()) {
-                            pendingStartupInstallApkPath = apkPath
-                            launchStartupInstallPermission()
-                        } else {
-                            pendingStartupInstallApkPath = null
-                            appViewModel.installStartupUpdate(apkPath)
-                        }
-                    },
-                    onRequestInstallPermission = { launchStartupInstallPermission() },
+                    onInstall = appViewModel::installStartupUpdate,
+                    onRequestInstallPermission = appViewModel::requestStartupInstallPermission,
                     onSkipVersion = appViewModel::skipStartupUpdateVersion,
                     onViewOnGitHub = appViewModel::openUpdateReleasePage,
-                    onDismiss = {
-                        pendingStartupInstallApkPath = null
-                        appViewModel.dismissStartupUpdatePrompt()
-                    },
+                    onDismiss = appViewModel::dismissStartupUpdatePrompt,
                 )
             }
 

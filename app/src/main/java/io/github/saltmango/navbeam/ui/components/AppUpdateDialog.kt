@@ -435,7 +435,7 @@ fun AppUpdateDialog(
 
                     is AppUpdateState.Available -> {
                         NavBeamButton(
-                            label = "Download update",
+                            label = "Download & install",
                             icon = NavBeamIcons.Download,
                             variant = BtnVariant.Primary,
                             size = BtnSize.Md,

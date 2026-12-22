@@ -610,6 +610,7 @@ class AppContainer(context: Context) {
             timeSource = timeSource,
             apkPackageValidator = { apkFile -> apkInstaller.isValidNavBeamApk(apkFile) },
             apkInstallExecutor = { apkFile -> apkInstaller.installWithPackageInstaller(apkFile) },
+            canInstallPackages = { apkInstaller.canInstallPackages() },
             installEvents = io.github.saltmango.navbeam.update.AppUpdateInstallEvents.events,
         )
     }
@@ -623,7 +624,8 @@ class AppContainer(context: Context) {
             override fun getSkippedUpdateTag(): String = SettingsStore.getSkippedUpdateTag(appContext)
             override fun setSkippedUpdateTag(tag: String) = SettingsStore.setSkippedUpdateTag(appContext, tag)
             override fun checkForUpdates() = appUpdater.checkForUpdates()
-            override fun downloadUpdate(release: GitHubRelease) = appUpdater.downloadUpdate(release)
+            override fun downloadUpdate(release: GitHubRelease) =
+                appUpdater.downloadUpdate(release, autoInstall = true)
             override fun cancelDownload() = appUpdater.cancelDownload()
             override fun dismissError() = appUpdater.dismissError()
             override fun canInstallPackages(): Boolean = apkInstaller.canInstallPackages()

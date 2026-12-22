@@ -164,6 +164,7 @@ class MenuViewModel(
     val events: SharedFlow<MenuEvent> = _events.asSharedFlow()
 
     private var pendingInstallApkPath: String? = null
+    private var pendingAutoInstallTag: String? = null
 
     init {
         viewModelScope.launch(dispatchers.main) {
@@ -174,6 +175,33 @@ class MenuViewModel(
         viewModelScope.launch(dispatchers.main) {
             downloadedZonesFlow.collect { zones ->
                 _uiState.update { it.copy(downloadedZones = zones) }
+            }
+        }
+        viewModelScope.launch(dispatchers.main) {
+            updatePort.state.collect { state ->
+                when (state) {
+                    is AppUpdateState.ReadyToInstall -> {
+                        if (pendingAutoInstallTag == state.release.tagName) {
+                            pendingAutoInstallTag = null
+                            installUpdate(state.apkPath)
+                        }
+                    }
+                    is AppUpdateState.Installing,
+                    is AppUpdateState.UpToDate,
+                    is AppUpdateState.Idle,
+                    is AppUpdateState.Error,
+                    -> {
+                        pendingAutoInstallTag = null
+                    }
+                    is AppUpdateState.Available -> {
+                        if (pendingAutoInstallTag == state.release.tagName) {
+                            pendingAutoInstallTag = null
+                        }
+                    }
+                    is AppUpdateState.Checking,
+                    is AppUpdateState.Downloading,
+                    -> Unit
+                }
             }
         }
     }
@@ -587,6 +615,8 @@ class MenuViewModel(
     }
 
     fun dismissUpdateDialog() {
+        pendingAutoInstallTag = null
+        pendingInstallApkPath = null
         _uiState.update { it.copy(showUpdateDialog = false) }
         updatePort.dismissError()
     }
@@ -596,10 +626,17 @@ class MenuViewModel(
     }
 
     fun downloadUpdate(release: GitHubRelease) {
+        val current = updatePort.state.value
+        if (current is AppUpdateState.ReadyToInstall && current.release.tagName == release.tagName) {
+            installUpdate(current.apkPath)
+            return
+        }
+        pendingAutoInstallTag = release.tagName
         updatePort.downloadUpdate(release)
     }
 
     fun cancelUpdateDownload() {
+        pendingAutoInstallTag = null
         updatePort.cancelDownload()
     }
 

@@ -67,6 +67,7 @@ class GitHubAppUpdater(
     private val apkInstallExecutor: ApkInstallExecutor = ApkInstallExecutor {
         Result.failure(UnsupportedOperationException("APK installer is not configured."))
     },
+    private val canInstallPackages: () -> Boolean = { true },
     private val installEvents: Flow<ApkInstallEvent> = emptyFlow(),
     private val latestReleaseApiUrl: String = GitHubReleaseParser.LATEST_RELEASE_API_URL,
 ) {
@@ -128,15 +129,25 @@ class GitHubAppUpdater(
         }
     }
 
-    fun downloadUpdate(release: GitHubRelease) {
+    fun downloadUpdate(release: GitHubRelease, autoInstall: Boolean = false) {
+        var installToLaunch: Pair<GitHubRelease, String>? = null
         synchronized(jobLock) {
             val current = _state.value
             if (current is AppUpdateState.Downloading || current is AppUpdateState.Installing) return
 
             val cachedReady = findVerifiedCachedApk(release)
             if (cachedReady != null) {
-                _state.value = cachedReady
-                return
+                if (autoInstall && canInstallPackages()) {
+                    _state.value = AppUpdateState.Installing(
+                        release = cachedReady.release,
+                        apkPath = cachedReady.apkPath,
+                        sha256Verified = cachedReady.sha256Verified,
+                    )
+                    installToLaunch = cachedReady.release to cachedReady.apkPath
+                } else {
+                    _state.value = cachedReady
+                }
+                return@synchronized
             }
 
             _state.value = AppUpdateState.Downloading(
@@ -204,11 +215,24 @@ class GitHubAppUpdater(
                         Charsets.UTF_8,
                     )
 
-                    _state.value = AppUpdateState.ReadyToInstall(
+                    currentCoroutineContext().ensureActive()
+                    val ready = AppUpdateState.ReadyToInstall(
                         release = release,
                         apkPath = finalFile.absolutePath,
                         sha256Verified = sha256Verified,
                     )
+                    if (autoInstall && canInstallPackages()) {
+                        synchronized(jobLock) {
+                            _state.value = AppUpdateState.Installing(
+                                release = ready.release,
+                                apkPath = ready.apkPath,
+                                sha256Verified = ready.sha256Verified,
+                            )
+                        }
+                        launchInstallExecutor(ready.release, ready.apkPath)
+                    } else {
+                        _state.value = ready
+                    }
                 } catch (e: CancellationException) {
                     partFile.delete()
                     _state.value = AppUpdateState.Available(release)
@@ -224,6 +248,9 @@ class GitHubAppUpdater(
                     )
                 }
             }
+        }
+        installToLaunch?.let { (rel, path) ->
+            launchInstallExecutor(rel, path)
         }
     }
 
@@ -266,9 +293,14 @@ class GitHubAppUpdater(
             installing
         }
 
+        launchInstallExecutor(release, resolvedPath)
+        return true
+    }
+
+    private fun launchInstallExecutor(release: GitHubRelease, apkPath: String) {
         scope.launch(dispatchers.io) {
             val result = runCatching {
-                apkInstallExecutor.install(File(resolvedPath)).getOrThrow()
+                apkInstallExecutor.install(File(apkPath)).getOrThrow()
             }
             result.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -279,7 +311,6 @@ class GitHubAppUpdater(
                 )
             }
         }
-        return true
     }
 
     fun dismissError() {

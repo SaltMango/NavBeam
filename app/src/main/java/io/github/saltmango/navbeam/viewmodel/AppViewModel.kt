@@ -26,6 +26,10 @@ enum class ThemeMode { Light, Dark, System }
 
 sealed interface AppEvent {
     data class ShowToast(val message: String) : AppEvent
+    data class RequestInstallPermission(
+        val primaryIntent: Intent,
+        val fallbackIntent: Intent,
+    ) : AppEvent
 }
 
 sealed interface IncomingProfileImportState {
@@ -134,6 +138,38 @@ class AppViewModel(
     private var batteryModalCheckRan = false
     private var firstTimePermissionsCheckRan = false
     private var startupUpdateCheckRan = false
+    private var pendingStartupInstallApkPath: String? = null
+    private var pendingAutoInstallTag: String? = null
+
+    init {
+        viewModelScope.launch(dispatchers.main) {
+            updatePort.state.collect { state ->
+                when (state) {
+                    is AppUpdateState.ReadyToInstall -> {
+                        if (pendingAutoInstallTag == state.release.tagName) {
+                            pendingAutoInstallTag = null
+                            installStartupUpdate(state.apkPath)
+                        }
+                    }
+                    is AppUpdateState.Installing,
+                    is AppUpdateState.UpToDate,
+                    is AppUpdateState.Idle,
+                    is AppUpdateState.Error,
+                    -> {
+                        pendingAutoInstallTag = null
+                    }
+                    is AppUpdateState.Available -> {
+                        if (pendingAutoInstallTag == state.release.tagName) {
+                            pendingAutoInstallTag = null
+                        }
+                    }
+                    is AppUpdateState.Checking,
+                    is AppUpdateState.Downloading,
+                    -> Unit
+                }
+            }
+        }
+    }
 
     fun setConn(state: ConnectionState) {
         _conn.value = state
@@ -355,37 +391,72 @@ class AppViewModel(
     }
 
     fun dismissStartupUpdatePrompt() {
+        pendingAutoInstallTag = null
+        pendingStartupInstallApkPath = null
         _showStartupUpdatePrompt.value = false
         updatePort.dismissError()
     }
 
     fun skipStartupUpdateVersion(tagName: String) {
+        pendingAutoInstallTag = null
+        pendingStartupInstallApkPath = null
         updatePort.setSkippedUpdateTag(tagName)
         _showStartupUpdatePrompt.value = false
     }
 
     fun downloadStartupUpdate(release: GitHubRelease) {
+        val current = updatePort.state.value
+        if (current is AppUpdateState.ReadyToInstall && current.release.tagName == release.tagName) {
+            installStartupUpdate(current.apkPath)
+            return
+        }
+        pendingAutoInstallTag = release.tagName
         updatePort.downloadUpdate(release)
     }
 
     fun cancelStartupUpdateDownload() {
+        pendingAutoInstallTag = null
         updatePort.cancelDownload()
     }
 
     fun canInstallUpdates(): Boolean = updatePort.canInstallPackages()
 
-    fun installPermissionSettingsIntent(forActivityResult: Boolean = false): Intent =
-        updatePort.installPermissionSettingsIntent(forActivityResult)
+    fun requestStartupInstallPermission() {
+        emitRequestStartupInstallPermission()
+    }
 
-    fun fallbackInstallPermissionSettingsIntent(forActivityResult: Boolean = false): Intent =
-        updatePort.fallbackInstallPermissionSettingsIntent(forActivityResult)
+    fun onStartupInstallPermissionResult() {
+        val canInstall = updatePort.canInstallPackages()
+        val pendingPath = pendingStartupInstallApkPath
+        pendingStartupInstallApkPath = null
+        if (canInstall && pendingPath != null) {
+            if (!updatePort.launchInstall(pendingPath)) {
+                _events.tryEmit(AppEvent.ShowToast("Unable to open Android package installer"))
+            }
+        }
+    }
 
     fun installStartupUpdate(apkPath: String): Boolean {
+        if (!updatePort.canInstallPackages()) {
+            pendingStartupInstallApkPath = apkPath
+            emitRequestStartupInstallPermission()
+            return false
+        }
+        pendingStartupInstallApkPath = null
         val launched = updatePort.launchInstall(apkPath)
         if (!launched) {
             _events.tryEmit(AppEvent.ShowToast("Unable to open Android package installer"))
         }
         return launched
+    }
+
+    private fun emitRequestStartupInstallPermission() {
+        _events.tryEmit(
+            AppEvent.RequestInstallPermission(
+                primaryIntent = updatePort.installPermissionSettingsIntent(forActivityResult = true),
+                fallbackIntent = updatePort.fallbackInstallPermissionSettingsIntent(forActivityResult = true),
+            )
+        )
     }
 
     fun openUpdateReleasePage(url: String) {
