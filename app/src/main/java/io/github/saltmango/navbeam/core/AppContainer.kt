@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.core
 
 import io.github.saltmango.navbeam.core.map.DashStylePreference
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import android.content.ClipData
 import android.content.Context
 import android.os.PowerManager
@@ -557,6 +558,8 @@ class AppContainer(context: Context) {
             override fun maskKey(key: String): String = MapsKeyManager.maskKey(key)
             override fun getDashStyle() = SettingsStore.getDashStyle(appContext)
             override fun setDashStyle(value: DashStylePreference) = SettingsStore.setDashStyle(appContext, value)
+            override fun getOsmMapTheme(): OsmMapTheme? = SettingsStore.getOsmMapTheme(appContext)
+            override fun setOsmMapTheme(value: OsmMapTheme?) = SettingsStore.setOsmMapTheme(appContext, value)
             override fun getRouteColor(): String = SettingsStore.getRouteColor(appContext)
             override fun setRouteColor(value: String) = SettingsStore.setRouteColor(appContext, value)
             override fun getCustomRouteColorHex(): String = SettingsStore.getCustomRouteColorHex(appContext)
@@ -701,6 +704,7 @@ class AppContainer(context: Context) {
                 val power = appContext.getSystemService(PowerManager::class.java)
                 power != null && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
             },
+            osmMapThemeProvider = { SettingsStore.getOsmMapTheme(appContext) },
             routeColorProvider = ::resolveRouteColorInt,
             routeWidthProvider = { SettingsStore.getRouteLineWidth(appContext) },
             routeAnimatedProvider = { SettingsStore.isRouteLineAnimated(appContext) },

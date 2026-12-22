@@ -5,6 +5,8 @@ import io.github.saltmango.navbeam.aa.AaFitMode
 import io.github.saltmango.navbeam.aa.AaFitParams
 import io.github.saltmango.navbeam.aa.AaInfoRingConfig
 import io.github.saltmango.navbeam.aa.AaRingData
+import io.github.saltmango.navbeam.core.map.DashMapStyle
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import io.github.saltmango.navbeam.system.google_shared.MapsKeyManager
@@ -192,5 +194,23 @@ class SettingsStoreTest {
 
         SettingsStore.setAutoCheckUpdates(store, true)
         assertTrue(SettingsStore.getAutoCheckUpdates(store))
+    }
+
+    @Test
+    fun settingsStore_persistsAndClearsOsmMapTheme() {
+        val store = FakeKeyStore()
+        assertNull(SettingsStore.getOsmMapTheme(store))
+        assertEquals(OsmMapTheme.VOYAGER, OsmMapTheme.resolve(null, DashMapStyle.Day))
+        assertEquals(OsmMapTheme.DARK_MATTER, OsmMapTheme.resolve(null, DashMapStyle.Night))
+
+        for (theme in OsmMapTheme.entries) {
+            SettingsStore.setOsmMapTheme(store, theme)
+            assertEquals(theme, SettingsStore.getOsmMapTheme(store))
+            assertEquals(theme, OsmMapTheme.resolve(SettingsStore.getOsmMapTheme(store), DashMapStyle.Day))
+            assertEquals(theme, OsmMapTheme.resolve(SettingsStore.getOsmMapTheme(store), DashMapStyle.Night))
+        }
+
+        SettingsStore.setOsmMapTheme(store, null)
+        assertNull(SettingsStore.getOsmMapTheme(store))
     }
 }

@@ -104,6 +104,7 @@ internal class NativeMapSession(
             val prevLoaded = loaded
             val fullStyleNeeded = prevLoaded == null ||
                 prevLoaded.style != next.content.style ||
+                prevLoaded.theme != next.content.theme ||
                 prevLoaded.archives != next.content.archives ||
                 prevLoaded.color != next.content.color ||
                 prevLoaded.width != next.content.width
@@ -185,7 +186,10 @@ internal class NativeMapSession(
 
     override fun present(canvas: Canvas): MarkerPositions? = synchronized(lock) {
         val target = wanted?.content
-        if (displayed?.style != target?.style || displayed?.archives != target?.archives) return null
+        if (displayed?.style != target?.style ||
+            displayed?.theme != target?.theme ||
+            displayed?.archives != target?.archives
+        ) return null
         front?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         positions
     }

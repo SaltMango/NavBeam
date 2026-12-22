@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.viewmodel
 
 import io.github.saltmango.navbeam.core.map.DashStylePreference
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -39,6 +40,7 @@ data class MenuUiState(
     val dashJoystick: JoystickBindings = JoystickBindings.DEFAULT,
     val dashActionEcho: Boolean = true,
     val dashStyle: DashStylePreference = DashStylePreference.Auto,
+    val osmMapTheme: OsmMapTheme? = null,
     val units: String = "Kilometres",
     val bikeName: String = "My Bike",
     val mapProviderMode: MapProviderMode = MapProviderMode.DIRECTIONS,
@@ -104,6 +106,8 @@ interface MenuSettingsPort {
     fun setDashActionEchoEnabled(value: Boolean) {}
     fun getDashStyle(): DashStylePreference
     fun setDashStyle(value: DashStylePreference)
+    fun getOsmMapTheme(): OsmMapTheme? = null
+    fun setOsmMapTheme(value: OsmMapTheme?) {}
     fun getUnits(): String
     fun setUnits(value: String)
     fun getBikeName(): String
@@ -224,6 +228,7 @@ class MenuViewModel(
             dashJoystick = JoystickBindings.decode(settings.getDashJoystickBindings()),
             dashActionEcho = settings.getDashActionEchoEnabled(),
             dashStyle = settings.getDashStyle(),
+            osmMapTheme = settings.getOsmMapTheme(),
             units = settings.getUnits(),
             bikeName = settings.getBikeName().ifBlank { "My Bike" },
             mapProviderMode = settings.getMapProviderMode(),
@@ -260,6 +265,7 @@ class MenuViewModel(
                 dashJoystick = JoystickBindings.decode(settings.getDashJoystickBindings()),
                 dashActionEcho = settings.getDashActionEchoEnabled(),
                 dashStyle = settings.getDashStyle(),
+                osmMapTheme = settings.getOsmMapTheme(),
                 units = settings.getUnits(),
                 bikeName = settings.getBikeName().ifBlank { "My Bike" },
                 mapProviderMode = settings.getMapProviderMode(),
@@ -289,7 +295,13 @@ class MenuViewModel(
 
     fun setDashStyle(value: DashStylePreference) {
         settings.setDashStyle(value)
-        _uiState.update { it.copy(dashStyle = value) }
+        settings.setOsmMapTheme(null)
+        _uiState.update { it.copy(dashStyle = value, osmMapTheme = null) }
+    }
+
+    fun setOsmMapTheme(value: OsmMapTheme) {
+        settings.setOsmMapTheme(value)
+        _uiState.update { it.copy(osmMapTheme = value) }
     }
 
     fun setAutoConnect(enabled: Boolean) {

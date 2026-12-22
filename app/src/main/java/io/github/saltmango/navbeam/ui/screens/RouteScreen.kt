@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,7 @@ import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.MapRouteOption
 import io.github.saltmango.navbeam.core.map.OfflineZonePreview
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.nav.data.SavedLocation
 import io.github.saltmango.navbeam.nav.offline.ZoneKey
 import io.github.saltmango.navbeam.ui.NavBeamIcons
@@ -469,6 +471,10 @@ fun RouteScreen(
                             providerMode = menuUi.mapProviderMode,
                             activeApiKey = activeApiKey,
                         )
+                        val currentOsmTheme = OsmMapTheme.resolve(
+                            menuUi.osmMapTheme,
+                            menuUi.dashStyle.resolve(isSystemInDarkTheme()),
+                        )
                         NavBeamMap(
                             system = mapSystem,
                             configKey = activeApiKey,
@@ -492,6 +498,8 @@ fun RouteScreen(
                                 routeAnimated = menuUi.routeLineAnimated,
                                 travelMode = if (showFloatingTravelMode) menuUi.routeOptions.travelMode else null,
                                 onTravelModeChange = if (showFloatingTravelMode) menuViewModel::setTravelMode else null,
+                                osmMapTheme = currentOsmTheme,
+                                onOsmMapThemeChange = menuViewModel::setOsmMapTheme,
                                 onRequestCurrentLocation = appViewModel::requestCurrentLocation,
                                 onMapClick = routeViewModel::selectLocationFromMap,
                                 bottomOverlayOffsetPx = sheetBottomOverlapPx,

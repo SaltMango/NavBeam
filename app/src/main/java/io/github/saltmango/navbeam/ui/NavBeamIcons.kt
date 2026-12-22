@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LocalGasStation
 import androidx.compose.material.icons.outlined.Lock
@@ -114,6 +115,7 @@ object NavBeamIcons {
     val Clock         = Icons.Outlined.Schedule
     val Road          = Icons.Outlined.Straighten
     val Map           = Icons.Outlined.Map
+    val Layers        = Icons.Outlined.Layers
     val Target        = Icons.Outlined.GpsFixed
     val Thermo        = Icons.Outlined.Thermostat
     val Edit          = Icons.Outlined.Edit

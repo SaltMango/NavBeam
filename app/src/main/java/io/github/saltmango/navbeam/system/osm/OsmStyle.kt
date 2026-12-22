@@ -3,6 +3,7 @@ package io.github.saltmango.navbeam.system.osm
 import android.content.Context
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapStyle
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.core.map.RouteWidthScale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,26 +20,46 @@ internal data class MapContent(
     val color: Int?,
     val width: Float?,
     val includeAlternatives: Boolean = false,
+    val theme: OsmMapTheme = OsmMapTheme.defaultFor(style),
 )
 
 /** Interleaves zones by cartographic layer so roads and labels survive zone boundaries. */
-internal class OsmStyles(private val template: (DashMapStyle) -> String) {
-    constructor(context: Context) : this(cachedAssetReader(context.applicationContext))
+internal class OsmStyles private constructor(
+    private val templateForTheme: (OsmMapTheme) -> String,
+    @Suppress("UNUSED_PARAMETER") marker: Int,
+) {
+    constructor(template: (DashMapStyle) -> String) : this(
+        templateForTheme = { theme ->
+            template(if (theme.isDark) DashMapStyle.Night else DashMapStyle.Day)
+        },
+        marker = 0,
+    )
+
+    constructor(context: Context) : this(
+        templateForTheme = cachedAssetReader(context.applicationContext),
+        marker = 0,
+    )
 
     companion object {
-        private fun cachedAssetReader(appContext: Context): (DashMapStyle) -> String {
-            val cache = ConcurrentHashMap<DashMapStyle, String>()
-            return { style ->
-                cache.getOrPut(style) {
-                    val name = if (style == DashMapStyle.Day) "day" else "night"
-                    appContext.assets.open("osm/dash_$name.json").bufferedReader().use { it.readText() }
+        internal fun withThemeTemplates(loader: (OsmMapTheme) -> String): OsmStyles =
+            OsmStyles(loader, 0)
+
+        private fun cachedAssetReader(appContext: Context): (OsmMapTheme) -> String {
+            val cache = ConcurrentHashMap<String, String>()
+            return { theme ->
+                val path = theme.assetPath
+                cache.getOrPut(path) {
+                    appContext.assets.open(path).bufferedReader().use { it.readText() }
                 }
             }
         }
     }
 
     fun build(content: MapContent): String {
-        val root = JSONObject(template(content.style))
+        val root = JSONObject(templateForTheme(content.theme))
+        if (content.theme.recolorBaseLayers) {
+            root.put("name", "NavBeam ${content.theme.displayName}")
+        }
         val sources = JSONObject()
         val layers = JSONArray()
         for ((i, archive) in content.archives.withIndex()) {
@@ -50,6 +71,9 @@ internal class OsmStyles(private val template: (DashMapStyle) -> String) {
         var routeAdded = false
         for (index in 0 until original.length()) {
             val layer = original.getJSONObject(index)
+            if (content.theme.recolorBaseLayers) {
+                applyThemePaint(layer, content.theme)
+            }
             if (!routeAdded && layer.getString("type") == "symbol") {
                 addRoute(content, sources, layers)
                 routeAdded = true
@@ -70,6 +94,25 @@ internal class OsmStyles(private val template: (DashMapStyle) -> String) {
         }
         if (!routeAdded) addRoute(content, sources, layers)
         return root.put("sources", sources).put("layers", layers).toString()
+    }
+
+    private fun applyThemePaint(layer: JSONObject, theme: OsmMapTheme) {
+        val id = layer.optString("id")
+        val paint = layer.optJSONObject("paint") ?: JSONObject()
+        when (id) {
+            "land" -> paint.put("background-color", theme.landColorHex)
+            "water" -> paint.put("fill-color", theme.waterColorHex)
+            "local-casing" -> paint.put("line-color", theme.localCasingColorHex)
+            "local" -> paint.put("line-color", theme.localRoadColorHex)
+            "main-casing" -> paint.put("line-color", theme.mainCasingColorHex)
+            "main" -> paint.put("line-color", theme.mainRoadColorHex)
+            "town", "street" -> {
+                paint.put("text-color", theme.textColorHex)
+                paint.put("text-halo-color", theme.textHaloColorHex)
+            }
+            else -> return
+        }
+        layer.put("paint", paint)
     }
 
     fun routeGeoJson(route: List<GeoPoint>): String = routeDataObject(route).toString()

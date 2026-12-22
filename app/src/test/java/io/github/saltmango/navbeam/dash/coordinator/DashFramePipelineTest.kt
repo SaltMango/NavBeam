@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.DashStylePreference
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.dash.render.CameraPosition
@@ -56,6 +57,7 @@ class DashFramePipelineTest {
         )))
         assertNotEquals(stationary, stationary.copy(vectorState = vector.copy(shape = DisplayShape.CIRCLE)))
         assertNotEquals(stationary, stationary.copy(vectorState = vector.copy(route = listOf(GeoPoint(14.0, 77.0)))))
+        assertNotEquals(stationary, stationary.copy(vectorState = vector.copy(osmTheme = OsmMapTheme.MIDNIGHT)))
         assertEquals(DashStylePreference.Day.resolve(false), DashStylePreference.Day.resolve(true))
         assertEquals(DashStylePreference.Night.resolve(false), DashStylePreference.Night.resolve(true))
     }
@@ -512,6 +514,19 @@ class DashFramePipelineTest {
         )
         assertTrue(enabledFrame.routeAnimated)
         assertEquals(0.5f, enabledFrame.routeAnimPhase, 0.001f)
+        val themedFrame = pipeline.buildDashMapFrame(
+            centerLat = 12.97,
+            centerLng = 77.59,
+            heading = 0f,
+            remainingM = null,
+            camPos = camPos,
+            locPresent = false,
+            navState = NavigationState(),
+            route = null,
+            snap = NavCoordinatorSnapshot(),
+            osmTheme = OsmMapTheme.POSITRON,
+        )
+        assertEquals(OsmMapTheme.POSITRON, themedFrame.osmMapTheme)
         registry.release()
     }
 

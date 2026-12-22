@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.saltmango.navbeam.core.map.MapPreview
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
@@ -424,6 +426,10 @@ fun DashScreen(
                                 Text("Preparing view…", color = Color(0xFF94A3B8), fontSize = 12.sp, fontFamily = GeistMonoFamily)
                             }
                         } else if (menuUi.hasRequiredMapsKey) {
+                            val currentOsmTheme = OsmMapTheme.resolve(
+                                menuUi.osmMapTheme,
+                                menuUi.dashStyle.resolve(isSystemInDarkTheme()),
+                            )
                             NavBeamMap(
                                 system = mapSystem,
                                 configKey = menuUi.activeApiKey,
@@ -436,6 +442,7 @@ fun DashScreen(
                                     routeColor = currentRouteColor,
                                     routeWidth = menuUi.routeLineWidth,
                                     routeAnimated = menuUi.routeLineAnimated,
+                                    osmMapTheme = currentOsmTheme,
                                     onRequestCurrentLocation = appViewModel::requestCurrentLocation,
                                 ),
                                 modifier = Modifier.fillMaxSize(),

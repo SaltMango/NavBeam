@@ -9,7 +9,7 @@ import androidx.core.graphics.withRotation
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapFrame
 import io.github.saltmango.navbeam.core.map.DashMapRenderer
-import io.github.saltmango.navbeam.core.map.DashMapStyle
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.core.map.dashCircleGeometry
 import io.github.saltmango.navbeam.core.map.hudHalfWidth
@@ -90,7 +90,8 @@ internal class MapLibreDashRenderer(
             val s = sessionFor(width, height) ?: return
             s to archives()
         }
-        val content = MapContent(frame.mapStyle, files, frame.route, frame.routeColor, frame.routeWidth)
+        val theme = frame.osmMapTheme ?: OsmMapTheme.defaultFor(frame.mapStyle)
+        val content = MapContent(frame.mapStyle, files, frame.route, frame.routeColor, frame.routeWidth, theme = theme)
         renderer.requestAndWait(VectorFrame(frame, content), RENDER_WAIT_MS)
     }
 
@@ -100,9 +101,10 @@ internal class MapLibreDashRenderer(
         val h = canvas.height
         val renderer = sessionFor(w, h) ?: return
         val files = archives()
-        val content = MapContent(frame.mapStyle, files, frame.route, frame.routeColor, frame.routeWidth)
+        val theme = frame.osmMapTheme ?: OsmMapTheme.defaultFor(frame.mapStyle)
+        val content = MapContent(frame.mapStyle, files, frame.route, frame.routeColor, frame.routeWidth, theme = theme)
         renderer.requestAndWait(VectorFrame(frame, content), RENDER_WAIT_MS)
-        canvas.drawColor(if (frame.mapStyle == DashMapStyle.Night) 0xff070b10.toInt() else 0xfff3f0df.toInt())
+        canvas.drawColor(theme.landColorArgb)
         val positions = renderer.present(canvas)
         positions?.destination?.let { (x, y) ->
             path.reset()

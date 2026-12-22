@@ -2,6 +2,7 @@ package io.github.saltmango.navbeam.system.osm
 
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.map.DashMapStyle
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -117,5 +118,129 @@ class OsmStyleTest {
         assertEquals(2, features.length())
         assertEquals(0, features.getJSONObject(0).getJSONObject("properties").getInt("routeIndex"))
         assertEquals(2, features.getJSONObject(1).getJSONObject("properties").getInt("routeIndex"))
+    }
+
+    @Test
+    fun buildAppliesRecoloredBaseThemesAndPreservesDedicatedRoadsOnlyTemplates() {
+        val fullTemplate = """
+            {
+              "version": 8,
+              "sources": {},
+              "layers": [
+                {"id": "land", "type": "background", "paint": {"background-color": "#000000"}},
+                {"id": "water", "type": "fill", "source": "zone", "paint": {"fill-color": "#000000"}},
+                {"id": "local-casing", "type": "line", "source": "zone", "paint": {"line-color": "#000000"}},
+                {"id": "local", "type": "line", "source": "zone", "paint": {"line-color": "#000000"}},
+                {"id": "main-casing", "type": "line", "source": "zone", "paint": {"line-color": "#000000"}},
+                {"id": "main", "type": "line", "source": "zone", "paint": {"line-color": "#000000"}},
+                {"id": "town", "type": "symbol", "source": "zone", "paint": {"text-color": "#000000", "text-halo-color": "#000000"}},
+                {"id": "street", "type": "symbol", "source": "zone", "paint": {"text-color": "#000000", "text-halo-color": "#000000"}}
+              ]
+            }
+        """.trimIndent()
+        val seenTemplates = mutableListOf<DashMapStyle>()
+        val styles = OsmStyles { style ->
+            seenTemplates += style
+            fullTemplate
+        }
+        val zone = File("/tmp/theme-zone.pmtiles")
+        val recoloredThemes = OsmMapTheme.entries.filter { it.recolorBaseLayers }
+        assertEquals(5, recoloredThemes.size)
+        assertEquals(2, OsmMapTheme.entries.count { !it.recolorBaseLayers })
+
+        recoloredThemes.forEach { theme ->
+            val root = JSONObject(styles.build(MapContent(DashMapStyle.Day, listOf(zone), emptyList(), null, null, theme = theme)))
+            assertEquals("NavBeam ${theme.displayName}", root.getString("name"))
+            val byId = buildMap {
+                val layers = root.getJSONArray("layers")
+                for (i in 0 until layers.length()) {
+                    val obj = layers.getJSONObject(i)
+                    put(obj.getString("id"), obj.getJSONObject("paint"))
+                }
+            }
+            assertEquals(theme.landColorHex, byId.getValue("land").getString("background-color"))
+            assertEquals(theme.waterColorHex, byId.getValue("water-0").getString("fill-color"))
+            assertEquals(theme.localCasingColorHex, byId.getValue("local-casing-0").getString("line-color"))
+            assertEquals(theme.localRoadColorHex, byId.getValue("local-0").getString("line-color"))
+            assertEquals(theme.mainCasingColorHex, byId.getValue("main-casing-0").getString("line-color"))
+            assertEquals(theme.mainRoadColorHex, byId.getValue("main-0").getString("line-color"))
+            assertEquals(theme.textColorHex, byId.getValue("town-0").getString("text-color"))
+            assertEquals(theme.textHaloColorHex, byId.getValue("town-0").getString("text-halo-color"))
+            assertEquals(theme.textColorHex, byId.getValue("street-0").getString("text-color"))
+        }
+
+        assertEquals(
+            listOf(DashMapStyle.Day, DashMapStyle.Day, DashMapStyle.Day, DashMapStyle.Night, DashMapStyle.Night),
+            seenTemplates,
+        )
+
+        val seenAssets = mutableListOf<String>()
+        val roadsStyles = OsmStyles.withThemeTemplates { theme ->
+            seenAssets += theme.assetPath
+            File("src/main/assets/${theme.assetPath}").let { f ->
+                if (f.exists()) f.readText() else File("app/src/main/assets/${theme.assetPath}").readText()
+            }
+        }
+        listOf(OsmMapTheme.DASH_DAY, OsmMapTheme.DASH_NIGHT).forEach { theme ->
+            val root = JSONObject(roadsStyles.build(MapContent(DashMapStyle.Day, listOf(zone), emptyList(), 0x112233, 8f, theme = theme)))
+            val layerIds = buildList {
+                val layers = root.getJSONArray("layers")
+                for (i in 0 until layers.length()) add(layers.getJSONObject(i).getString("id"))
+            }
+            assertTrue(layerIds.contains("background"))
+            assertTrue(layerIds.contains("road-motorway-0"))
+            assertTrue(layerIds.indexOf("route-line") < layerIds.indexOf("road-labels-0"))
+            assertEquals("asset://glyphs/{fontstack}/{range}.pbf", root.getString("glyphs"))
+        }
+        assertEquals(listOf("osm/dash_roads_day.json", "osm/dash_roads_night.json"), seenAssets)
+    }
+
+    @Test
+    fun allSevenThemesBuildCleanlyInBothDayAndNightAppModes() {
+        val styles = OsmStyles.withThemeTemplates { theme ->
+            File("src/main/assets/${theme.assetPath}").let { f ->
+                if (f.exists()) f.readText() else File("app/src/main/assets/${theme.assetPath}").readText()
+            }
+        }
+        val zone = File("/tmp/audit-zone.pmtiles")
+        val route = listOf(GeoPoint(12.97, 77.59), GeoPoint(12.98, 77.60))
+
+        assertEquals(7, OsmMapTheme.entries.size)
+        assertEquals(OsmMapTheme.VOYAGER, OsmMapTheme.resolve(null, DashMapStyle.Day))
+        assertEquals(OsmMapTheme.DARK_MATTER, OsmMapTheme.resolve(null, DashMapStyle.Night))
+
+        for (theme in OsmMapTheme.entries) {
+            for (appStyle in DashMapStyle.entries) {
+                assertEquals(theme, OsmMapTheme.resolve(theme, appStyle))
+                val built = JSONObject(
+                    styles.build(
+                        MapContent(
+                            style = appStyle,
+                            archives = listOf(zone),
+                            route = route,
+                            color = 0xFF00FF,
+                            width = 8f,
+                            includeAlternatives = true,
+                            theme = theme,
+                        ),
+                    ),
+                )
+                assertEquals(8, built.getInt("version"))
+                assertEquals("asset://glyphs/{fontstack}/{range}.pbf", built.getString("glyphs"))
+                val sources = built.getJSONObject("sources")
+                assertEquals("pmtiles://file:///tmp/audit-zone.pmtiles", sources.getJSONObject("zone0").getString("url"))
+                assertTrue(sources.has("route"))
+                assertTrue(sources.has("route-alt"))
+
+                val layers = built.getJSONArray("layers")
+                val layerIds = (0 until layers.length()).map { layers.getJSONObject(it).getString("id") }
+                assertTrue("Missing route-line for $theme / $appStyle", "route-line" in layerIds)
+                assertTrue("Missing route-alt-line for $theme / $appStyle", "route-alt-line" in layerIds)
+
+                val bgLayer = layers.getJSONObject(0)
+                val bgPaint = bgLayer.getJSONObject("paint")
+                assertEquals(theme.landColorHex, bgPaint.getString("background-color"))
+            }
+        }
     }
 }

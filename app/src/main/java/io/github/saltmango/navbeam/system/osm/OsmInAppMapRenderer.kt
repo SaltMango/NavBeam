@@ -41,6 +41,7 @@ import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.core.map.InAppMapRenderer
 import io.github.saltmango.navbeam.core.map.MapPreview
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
@@ -125,10 +126,24 @@ internal class OsmInAppMapRenderer(
         val onOpenMapProviderSettings = preview.offlineZones?.onOpenMapProviderSettings
         val hasGoogleApiKey = preview.offlineZones?.hasGoogleApiKey == true
         val style = SettingsStore.getDashStyle(context).resolve(isSystemInDarkTheme())
+        val activeTheme = preview.osmMapTheme ?: OsmMapTheme.resolve(
+            SettingsStore.getOsmMapTheme(context),
+            style,
+        )
         Box(modifier.fillMaxSize().background(colors.surf1)) {
             if (archives.isNotEmpty()) {
-                val map = mapViewContent(preview, MapContent(style, archives, preview.routePoints,
-                    preview.routeColor.toArgb(), preview.routeWidth, includeAlternatives = true))
+                val map = mapViewContent(
+                    preview,
+                    MapContent(
+                        style = style,
+                        archives = archives,
+                        route = preview.routePoints,
+                        color = preview.routeColor.toArgb(),
+                        width = preview.routeWidth,
+                        includeAlternatives = true,
+                        theme = activeTheme,
+                    ),
+                )
                 if (zoneCoverageIssue != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -170,12 +185,14 @@ internal class OsmInAppMapRenderer(
 
                 val travelMode = preview.travelMode
                 val onTravelModeChange = preview.onTravelModeChange
+                val onOsmMapThemeChange = preview.onOsmMapThemeChange
                 val onRequestCurrentLocation = preview.onRequestCurrentLocation
+                val showThemePicker = !preview.navMode && onOsmMapThemeChange != null
                 val showTravelModeToggle =
                     !preview.navMode && travelMode != null && onTravelModeChange != null
                 val showRecenterButton =
                     preview.hasLocationPermission && onRequestCurrentLocation != null
-                if (showTravelModeToggle || showRecenterButton) {
+                if (showThemePicker || showTravelModeToggle || showRecenterButton) {
                     val mapScope = rememberCoroutineScope()
                     Column(
                         horizontalAlignment = Alignment.End,
@@ -185,7 +202,13 @@ internal class OsmInAppMapRenderer(
                             .offset { IntOffset(0, -(preview.bottomOverlayOffsetPx?.invoke() ?: 0)) }
                             .padding(bottom = 12.dp, end = 16.dp),
                     ) {
-                        if (!preview.navMode && travelMode != null && onTravelModeChange != null) {
+                        if (showThemePicker) {
+                            OsmMapThemeButtonAndMenu(
+                                selectedTheme = activeTheme,
+                                onSelectTheme = onOsmMapThemeChange,
+                            )
+                        }
+                        if (showTravelModeToggle) {
                             MapTravelModeToggle(
                                 selected = travelMode,
                                 onSelect = onTravelModeChange,
@@ -288,28 +311,34 @@ internal class OsmInAppMapRenderer(
                 }
             }
 
+            val badgeIsDark = if (archives.isNotEmpty()) activeTheme.isDark else colors.isDark
             val glassBg = Brush.verticalGradient(
-                colors = if (colors.isDark) {
+                colors = if (badgeIsDark) {
                     listOf(
-                        Color.White.copy(alpha = 0.14f),
-                        colors.bg1.copy(alpha = 0.34f),
+                        Color(0xFF0E1B26).copy(alpha = 0.74f),
+                        Color(0xFF081018).copy(alpha = 0.86f),
                     )
                 } else {
                     listOf(
-                        Color.White.copy(alpha = 0.42f),
-                        colors.bg1.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.86f),
+                        Color(0xFFF4F7FA).copy(alpha = 0.78f),
                     )
                 },
             )
-            val glassBorder = if (colors.isDark) {
-                Color.White.copy(alpha = 0.20f)
+            val glassBorder = if (badgeIsDark) {
+                Color.White.copy(alpha = 0.24f)
             } else {
-                Color.White.copy(alpha = 0.65f)
+                Color(0xFF0E1B26).copy(alpha = 0.16f)
+            }
+            val badgeTextColor = if (badgeIsDark) {
+                Color(0xFFF1F5F9).copy(alpha = 0.90f)
+            } else {
+                Color(0xFF0E1B26).copy(alpha = 0.88f)
             }
 
             Text(
                 text = OsmAttribution.DASH_BADGE,
-                color = colors.textHi.copy(alpha = 0.78f),
+                color = badgeTextColor,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Medium,
                 fontFamily = GeistFamily,
@@ -408,7 +437,7 @@ internal class OsmInAppMapRenderer(
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
         val ready = map ?: return null
         var loadedStyle by remember(ready) { mutableStateOf<Style?>(null) }
-        val baseStyleKey = content.style to content.archives
+        val baseStyleKey = content.theme to content.archives
         LaunchedEffect(ready, baseStyleKey) {
             loadedStyle = null
             val json = withContext(dispatchers.io) { styles.build(content.copy(route = emptyList())) }

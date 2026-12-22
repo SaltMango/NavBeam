@@ -42,6 +42,8 @@ data class MapPreview(
     val riderBearing: Float = 0f,
     val travelMode: RouteTravelMode? = null,
     val onTravelModeChange: ((RouteTravelMode) -> Unit)? = null,
+    val osmMapTheme: OsmMapTheme? = null,
+    val onOsmMapThemeChange: ((OsmMapTheme) -> Unit)? = null,
     val onRequestCurrentLocation: ((onLocated: (Double, Double) -> Unit) -> Unit)? = null,
     val onMapClick: ((Double, Double) -> Unit)? = null,
     val bottomOverlayOffsetPx: (() -> Int)? = null,

@@ -11,6 +11,7 @@ import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.GeoPoint
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.map.DashMapStyle
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.core.MotionProfile
 import io.github.saltmango.navbeam.core.NavigationLocation
@@ -104,6 +105,7 @@ data class VectorRenderState(
     val fuelRangeText: String? = null,
     val lowFuel: Boolean = false,
     val speedText: String? = null,
+    val osmTheme: OsmMapTheme? = null,
 )
 
 /**
@@ -147,6 +149,7 @@ class DashFramePipeline(
     private val debugBlackFrameMode: Boolean = false,
     private val mapStyleProvider: () -> DashMapStyle = { DashMapStyle.Day },
     private val osmThermalStatusProvider: () -> Boolean = { false },
+    private val osmMapThemeProvider: () -> OsmMapTheme? = { null },
 ) : NavigationModeContext, RenderingContext {
 
     companion object {
@@ -612,6 +615,7 @@ class DashFramePipeline(
         }
         val routeAnimPhase = routeAnimPhaseBucket.toFloat() / animStepCount.toFloat()
         val style = mapStyleProvider()
+        val osmTheme = if (offline) osmMapThemeProvider() else null
         val shape = profileProvider().display.shape
         val caller = incomingCallCallerProvider()
         val fuelRangeText = fuelRangeTextProvider()
@@ -644,6 +648,7 @@ class DashFramePipeline(
             fuelRangeText = fuelRangeText,
             lowFuel = lowFuel,
             speedText = speedText,
+            osmTheme = osmTheme,
         ) else null
         val newState = RenderState(
             centerLatBucket = (Mercator.latToTileY(camPos.center.lat, 19) * 25.6).toLong(),
@@ -704,6 +709,7 @@ class DashFramePipeline(
                 caller = caller,
                 shape = shape,
                 style = style,
+                osmTheme = osmTheme,
             )
             cachedDashMapFrame = frame
             if (drawIntoBitmap) {
@@ -737,6 +743,7 @@ class DashFramePipeline(
         speedText: String? = speedTextProvider(),
         shape: DisplayShape? = profileProvider().display.shape,
         style: DashMapStyle = mapStyleProvider(),
+        osmTheme: OsmMapTheme? = osmMapThemeProvider(),
     ): DashMapFrame {
         val mins = snap.etaMinutes
         val arriving = mins != null && mins <= 0
@@ -786,6 +793,7 @@ class DashFramePipeline(
             speedText = speedText,
             displayShape = shape,
             mapStyle = style,
+            osmMapTheme = osmTheme,
         )
     }
 

@@ -9,6 +9,7 @@ import io.github.saltmango.navbeam.aa.AaRingData
 import io.github.saltmango.navbeam.aa.AaSessionConfig
 import io.github.saltmango.navbeam.aa.AaVideo
 import io.github.saltmango.navbeam.core.map.DashStylePreference
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
 import android.content.Context
@@ -83,6 +84,7 @@ object SettingsStore {
     private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
     private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
     private const val KEY_NON_LOCATION_PERMISSIONS_SHOWN = "non_location_permissions_prompt_shown"
+    private const val KEY_OSM_MAP_THEME = "osm_map_theme"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -145,6 +147,23 @@ object SettingsStore {
 
     fun setDashStyle(context: Context, value: DashStylePreference) {
         prefs(context).edit().putString("osm_dash_style", value.name).apply()
+    }
+
+    fun getOsmMapTheme(context: Context): OsmMapTheme? =
+        getOsmMapTheme(androidStore(context))
+
+    internal fun getOsmMapTheme(store: KeyStore): OsmMapTheme? =
+        OsmMapTheme.fromPref(store.getString(KEY_OSM_MAP_THEME))
+
+    fun setOsmMapTheme(context: Context, value: OsmMapTheme?) =
+        setOsmMapTheme(androidStore(context), value)
+
+    internal fun setOsmMapTheme(store: KeyStore, value: OsmMapTheme?) {
+        if (value == null) {
+            store.remove(KEY_OSM_MAP_THEME)
+        } else {
+            store.putString(KEY_OSM_MAP_THEME, value.name)
+        }
     }
 
     fun getStreamQuality(context: Context): String =

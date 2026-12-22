@@ -1,6 +1,7 @@
 package io.github.saltmango.navbeam.viewmodel
 
 import io.github.saltmango.navbeam.core.map.DashStylePreference
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import android.content.Intent
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.MapProviderMode
@@ -28,6 +29,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -148,6 +150,9 @@ class MenuViewModelTest {
         private var storedDashStyle = DashStylePreference.Auto
         override fun getDashStyle() = storedDashStyle
         override fun setDashStyle(value: DashStylePreference) { storedDashStyle = value }
+        private var storedOsmMapTheme: OsmMapTheme? = null
+        override fun getOsmMapTheme(): OsmMapTheme? = storedOsmMapTheme
+        override fun setOsmMapTheme(value: OsmMapTheme?) { storedOsmMapTheme = value }
         override fun getRouteColor(): String = routeColorState
         override fun setRouteColor(value: String) { routeColorState = value }
         override fun getCustomRouteColorHex(): String = customColorState
@@ -190,6 +195,44 @@ class MenuViewModelTest {
         vm.refreshState()
         assertEquals(DashStylePreference.Night, settings.getDashStyle())
         assertEquals(DashStylePreference.Night, vm.uiState.value.dashStyle)
+    }
+
+    @Test
+    fun osmMapThemePersistsThroughRefreshAndResetsWhenDashStyleChanges() {
+        val settings = FakeSettingsPort()
+        val vm = MenuViewModel(settings, FakeDiagPort(), MutableStateFlow(DashProfile()),
+            testDispatchers(mainRule.dispatcher))
+        assertNull(vm.uiState.value.osmMapTheme)
+
+        vm.setOsmMapTheme(OsmMapTheme.TONER)
+        vm.refreshState()
+        assertEquals(OsmMapTheme.TONER, settings.getOsmMapTheme())
+        assertEquals(OsmMapTheme.TONER, vm.uiState.value.osmMapTheme)
+
+        vm.setDashStyle(DashStylePreference.Day)
+        assertNull(settings.getOsmMapTheme())
+        assertNull(vm.uiState.value.osmMapTheme)
+    }
+
+    @Test
+    fun osmMapThemeRestoresAcrossFreshViewModelRestart() {
+        val settings = FakeSettingsPort()
+        val firstSessionVm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+
+        firstSessionVm.setOsmMapTheme(OsmMapTheme.DASH_NIGHT)
+
+        val restartedSessionVm = MenuViewModel(
+            settings = settings,
+            diagnostics = FakeDiagPort(),
+            activeProfile = MutableStateFlow(DashProfile()),
+            dispatchers = testDispatchers(mainRule.dispatcher),
+        )
+        assertEquals(OsmMapTheme.DASH_NIGHT, restartedSessionVm.uiState.value.osmMapTheme)
     }
 
     @Test
