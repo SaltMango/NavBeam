@@ -159,14 +159,6 @@ fun ColumnScope.RouteSheetContent(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (requiresOfflineZones) {
-                Spacer(Modifier.height(14.dp))
-                OsmTravelModeSelector(
-                    travelMode = travelMode,
-                    onTravelModeChange = onTravelModeChange,
-                )
-            }
-
             if (recents.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
                 NavBeamEyebrow("Recent Searches", Modifier.padding(bottom = 8.dp, start = 4.dp))

@@ -1,6 +1,8 @@
 package io.github.saltmango.navbeam.ui.screens
 
 import io.github.saltmango.navbeam.core.MapProviderMode
+import io.github.saltmango.navbeam.nav.routing.RouteTravelMode
+import io.github.saltmango.navbeam.ui.components.nextTravelMode
 import io.github.saltmango.navbeam.viewmodel.ConnStage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -169,5 +171,17 @@ class RouteConnectFlowTest {
         assertFalse(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = true))
         assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = false))
         assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = true))
+    }
+
+    @Test
+    fun nextTravelMode_togglesBetweenTwoWheelerAndCar() {
+        assertEquals(RouteTravelMode.CAR, nextTravelMode(RouteTravelMode.TWO_WHEELER))
+        assertEquals(RouteTravelMode.TWO_WHEELER, nextTravelMode(RouteTravelMode.CAR))
+    }
+
+    @Test
+    fun shouldShowFreeMapCastButton_hiddenWhenDestinationSelected() {
+        assertTrue(shouldShowFreeMapCastButton(hasDestination = false))
+        assertFalse(shouldShowFreeMapCastButton(hasDestination = true))
     }
 }

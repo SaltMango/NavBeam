@@ -8,6 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -25,12 +27,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -523,14 +527,6 @@ fun RouteScreen(
                                 onTravelModeChange = if (showFloatingTravelMode) menuViewModel::setTravelMode else null,
                                 osmMapTheme = currentOsmTheme,
                                 onOsmMapThemeChange = menuViewModel::setOsmMapTheme,
-                                onStartFreeMapCast = {
-                                    launchOrRequestCast(RouteCastMode.FREE_MAP)
-                                },
-                                freeMapCastActive = isFreeMapCastStreaming(
-                                    stage = dashUi.stage,
-                                    destinationName = dashUi.destinationName,
-                                    hasRoute = dashUi.hasRoute,
-                                ) || (sent && castMode == RouteCastMode.FREE_MAP),
                                 onRequestCurrentLocation = appViewModel::requestCurrentLocation,
                                 onMapClick = routeViewModel::selectLocationFromMap,
                                 bottomOverlayOffsetPx = sheetBottomOverlapPx,
@@ -551,6 +547,22 @@ fun RouteScreen(
                             ),
                             modifier = Modifier.fillMaxSize(),
                         )
+
+                        if (shouldShowFreeMapCastButton(hasDestination = dest != null)) {
+                            val freeMapCastActive = isFreeMapCastStreaming(
+                                stage = dashUi.stage,
+                                destinationName = dashUi.destinationName,
+                                hasRoute = dashUi.hasRoute,
+                            ) || (sent && castMode == RouteCastMode.FREE_MAP)
+                            RouteFreeMapCastButton(
+                                active = freeMapCastActive,
+                                onClick = { launchOrRequestCast(RouteCastMode.FREE_MAP) },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .offset { IntOffset(0, -sheetBottomOverlapPx()) }
+                                    .padding(bottom = 12.dp),
+                            )
+                        }
 
                         RouteSearchOverlay(
                             stops = routeState.stops,
@@ -901,6 +913,85 @@ private fun RouteMapSetupPlaceholderDarkPreview() {
     }
 }
 
+@Composable
+internal fun RouteFreeMapCastButton(
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = NavBeamTheme.colors
+    val shape = NavBeamTheme.shapes.pill
+    val bg = if (active) colors.primaryTint else colors.surf1
+    val bd = if (active) colors.primaryTint2 else colors.line
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .shadow(
+                elevation = 4.dp,
+                shape = shape,
+                ambientColor = colors.shadow,
+                spotColor = colors.shadow,
+            )
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, bd, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Icon(
+            imageVector = if (active) NavBeamIcons.CastConnected else NavBeamIcons.Cast,
+            contentDescription = null,
+            tint = colors.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = if (active) "Casting Map" else "Cast Map",
+            color = colors.textHi,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GeistFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+@Preview(name = "Free Map Cast Button (Light)")
+@Composable
+private fun RouteFreeMapCastButtonLightPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Light) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .background(NavBeamTheme.colors.bg1)
+                .statusBarsPadding()
+                .padding(16.dp),
+        ) {
+            RouteFreeMapCastButton(active = false, onClick = {})
+            RouteFreeMapCastButton(active = true, onClick = {})
+        }
+    }
+}
+
+@Preview(name = "Free Map Cast Button (Dark)")
+@Composable
+private fun RouteFreeMapCastButtonDarkPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Dark) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .background(NavBeamTheme.colors.bg1)
+                .statusBarsPadding()
+                .padding(16.dp),
+        ) {
+            RouteFreeMapCastButton(active = false, onClick = {})
+            RouteFreeMapCastButton(active = true, onClick = {})
+        }
+    }
+}
+
 internal enum class RouteCastMode {
     DESTINATION,
     FREE_MAP,
@@ -911,6 +1002,10 @@ internal fun isFreeMapCastStreaming(
     destinationName: String?,
     hasRoute: Boolean,
 ): Boolean = stage == ConnStage.STREAMING && destinationName == null && !hasRoute
+
+internal fun shouldShowFreeMapCastButton(
+    hasDestination: Boolean,
+): Boolean = !hasDestination
 
 internal fun shouldShowFloatingTravelModeToggle(
     providerMode: MapProviderMode,

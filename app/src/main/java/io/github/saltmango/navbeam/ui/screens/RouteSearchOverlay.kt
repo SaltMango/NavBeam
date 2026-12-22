@@ -82,8 +82,10 @@ fun RouteSearchOverlay(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            )
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp),
     ) {
         if (stops.isEmpty()) {
             val focusRequester = remember { FocusRequester() }
