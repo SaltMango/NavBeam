@@ -91,6 +91,8 @@ fun RouteScreen(
     val ctx = LocalContext.current
 
     var sent by remember { mutableStateOf(false) }
+    var castMode by remember { mutableStateOf(RouteCastMode.DESTINATION) }
+    var pendingCastMode by remember { mutableStateOf<RouteCastMode?>(null) }
     var showSave by remember { mutableStateOf(false) }
     var showMissingProfileDialog by remember { mutableStateOf(false) }
     var showLoadProfileModal by remember { mutableStateOf(false) }
@@ -231,12 +233,15 @@ fun RouteScreen(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         appViewModel.refreshSystemReadiness()
+        val resumedMode = pendingCastMode ?: RouteCastMode.DESTINATION
+        pendingCastMode = null
         if (!currentDashUi.aaActive && appViewModel.areLocationProvidersEnabled()) {
+            castMode = resumedMode
             sent = true
         }
     }
 
-    fun beginConnectOrCast() {
+    fun beginConnectOrCast(mode: RouteCastMode) {
         if (dashUi.aaActive) {
             Toast.makeText(
                 ctx,
@@ -255,25 +260,36 @@ fun RouteScreen(
         }
         when (dashUi.stage) {
             ConnStage.STREAMING -> {
-                setDashDestination()
+                if (mode == RouteCastMode.FREE_MAP) {
+                    if (dashUi.destinationName != null || dashUi.hasRoute) {
+                        dashViewModel.clearDestination()
+                    }
+                } else {
+                    setDashDestination()
+                }
                 onSentToDash()
             }
             ConnStage.CONNECTED -> {
+                castMode = mode
                 sent = true
             }
             else -> {
                 val intent = appViewModel.consumeBatteryExemptionPromptIfNeeded()
                 if (intent != null) {
+                    pendingCastMode = mode
                     val launched = runCatching { batteryLauncher.launch(intent) }.isSuccess
-                    if (!launched) sent = true
+                    if (!launched) {
+                        pendingCastMode = null
+                        castMode = mode
+                        sent = true
+                    }
                 } else {
+                    castMode = mode
                     sent = true
                 }
             }
         }
     }
-
-    var pendingStartNav by remember { mutableStateOf(false) }
 
     val navPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -284,21 +300,35 @@ fun RouteScreen(
         val essentialOk = essentialNavPermissions.all {
             perms[it] == true || ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
         }
-        if (essentialOk && pendingStartNav) {
-            pendingStartNav = false
-            beginConnectOrCast()
-        } else if (!essentialOk) {
-            pendingStartNav = false
+        val requestedMode = pendingCastMode
+        pendingCastMode = null
+        if (essentialOk && requestedMode != null) {
+            beginConnectOrCast(requestedMode)
         }
     }
 
-    LaunchedEffect(sent, dashUi.aaActive) {
+    fun launchOrRequestCast(mode: RouteCastMode) {
+        if (!activeProfile.isConfigured) {
+            showMissingProfileDialog = true
+        } else if (hasEssentialNavPermissions()) {
+            beginConnectOrCast(mode)
+        } else {
+            pendingCastMode = mode
+            navPermLauncher.launch(requestedNavPermissions)
+        }
+    }
+
+    LaunchedEffect(sent, castMode, dashUi.aaActive) {
         if (sent) {
             if (dashUi.aaActive) {
                 sent = false
                 return@LaunchedEffect
             }
-            setDashDestination()
+            if (castMode == RouteCastMode.FREE_MAP) {
+                dashViewModel.clearDestination()
+            } else {
+                setDashDestination()
+            }
             if (dashUi.stage == ConnStage.CONNECTED) {
                 dashViewModel.startProjection()
             } else if (dashUi.stage != ConnStage.STREAMING) {
@@ -316,7 +346,7 @@ fun RouteScreen(
 
     LaunchedEffect(Unit) {
         if (!hasLocationPermission()) {
-            pendingStartNav = false
+            pendingCastMode = null
             navPermLauncher.launch(requestedNavPermissions)
         }
     }
@@ -437,14 +467,7 @@ fun RouteScreen(
                             },
                             onVoiceModeChange = menuViewModel::setVoiceMode,
                             onStartNavigation = {
-                                if (!activeProfile.isConfigured) {
-                                    showMissingProfileDialog = true
-                                } else if (hasEssentialNavPermissions()) {
-                                    beginConnectOrCast()
-                                } else {
-                                    pendingStartNav = true
-                                    navPermLauncher.launch(requestedNavPermissions)
-                                }
+                                launchOrRequestCast(RouteCastMode.DESTINATION)
                             },
                             onToggleSaveDestination = { savedItem ->
                                 if (savedItem != null) {
@@ -500,6 +523,14 @@ fun RouteScreen(
                                 onTravelModeChange = if (showFloatingTravelMode) menuViewModel::setTravelMode else null,
                                 osmMapTheme = currentOsmTheme,
                                 onOsmMapThemeChange = menuViewModel::setOsmMapTheme,
+                                onStartFreeMapCast = {
+                                    launchOrRequestCast(RouteCastMode.FREE_MAP)
+                                },
+                                freeMapCastActive = isFreeMapCastStreaming(
+                                    stage = dashUi.stage,
+                                    destinationName = dashUi.destinationName,
+                                    hasRoute = dashUi.hasRoute,
+                                ) || (sent && castMode == RouteCastMode.FREE_MAP),
                                 onRequestCurrentLocation = appViewModel::requestCurrentLocation,
                                 onMapClick = routeViewModel::selectLocationFromMap,
                                 bottomOverlayOffsetPx = sheetBottomOverlapPx,
@@ -647,6 +678,7 @@ fun RouteScreen(
             RouteConnectingOverlay(
                 dashUi = dashUi,
                 hasConfiguredProfile = activeProfile.isConfigured,
+                freeMap = castMode == RouteCastMode.FREE_MAP,
                 onCancel = {
                     dashViewModel.disconnect()
                     sent = false
@@ -868,6 +900,17 @@ private fun RouteMapSetupPlaceholderDarkPreview() {
         )
     }
 }
+
+internal enum class RouteCastMode {
+    DESTINATION,
+    FREE_MAP,
+}
+
+internal fun isFreeMapCastStreaming(
+    stage: ConnStage,
+    destinationName: String?,
+    hasRoute: Boolean,
+): Boolean = stage == ConnStage.STREAMING && destinationName == null && !hasRoute
 
 internal fun shouldShowFloatingTravelModeToggle(
     providerMode: MapProviderMode,

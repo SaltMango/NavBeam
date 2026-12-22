@@ -135,6 +135,26 @@ class RouteConnectFlowTest {
     }
 
     @Test
+    fun buildConnectSteps_freeMap_usesFreeMapCastStepLabels() {
+        assertEquals(
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.DONE),
+                ConnectStepState("Cast Free Map", ConnectStepStatus.ACTIVE),
+            ),
+            buildConnectSteps(ConnStage.CONNECTED, needsWifiOn = false, freeMap = true),
+        )
+    }
+
+    @Test
+    fun isFreeMapCastStreaming_trueOnlyWhenStreamingWithoutDestinationOrRoute() {
+        assertTrue(isFreeMapCastStreaming(ConnStage.STREAMING, destinationName = null, hasRoute = false))
+        assertFalse(isFreeMapCastStreaming(ConnStage.CONNECTED, destinationName = null, hasRoute = false))
+        assertFalse(isFreeMapCastStreaming(ConnStage.STREAMING, destinationName = "Office", hasRoute = false))
+        assertFalse(isFreeMapCastStreaming(ConnStage.STREAMING, destinationName = null, hasRoute = true))
+    }
+
+    @Test
     fun shouldShowFloatingTravelModeToggle_returnsTrueForOsmAndConfiguredGoogleKeys() {
         assertTrue(shouldShowFloatingTravelModeToggle(MapProviderMode.ROUTES, "routes-key"))
         assertTrue(shouldShowFloatingTravelModeToggle(MapProviderMode.DIRECTIONS, "directions-key"))

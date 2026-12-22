@@ -44,6 +44,8 @@ data class MapPreview(
     val onTravelModeChange: ((RouteTravelMode) -> Unit)? = null,
     val osmMapTheme: OsmMapTheme? = null,
     val onOsmMapThemeChange: ((OsmMapTheme) -> Unit)? = null,
+    val onStartFreeMapCast: (() -> Unit)? = null,
+    val freeMapCastActive: Boolean = false,
     val onRequestCurrentLocation: ((onLocated: (Double, Double) -> Unit) -> Unit)? = null,
     val onMapClick: ((Double, Double) -> Unit)? = null,
     val bottomOverlayOffsetPx: (() -> Int)? = null,

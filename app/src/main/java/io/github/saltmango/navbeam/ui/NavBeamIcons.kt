@@ -10,6 +10,8 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -131,6 +133,8 @@ object NavBeamIcons {
     val Code          = Icons.Outlined.Code
     val ErrorOutline  = Icons.Outlined.ErrorOutline
     val MissingFile   = Icons.Outlined.FolderOff
+    val Cast          = Icons.Outlined.Cast
+    val CastConnected = Icons.Outlined.CastConnected
 
     // ---- Custom icons (SVG path → ImageVector) ----
     val Dash: ImageVector = pathVec(

@@ -273,8 +273,7 @@ fun HomeScreen(
                         onOpenTarget = { onNavigate(aaActivityModel.targetRoute) },
                     )
                 }
-                val activeDest = routeState.destination
-                val activeDestName = dashUi.destinationName ?: activeDest?.name
+                val activeDestName = dashUi.destinationName
                 if (dashUi.stage == ConnStage.STREAMING && activeDestName != null) {
                     NavBeamCard(
                         glow = true,

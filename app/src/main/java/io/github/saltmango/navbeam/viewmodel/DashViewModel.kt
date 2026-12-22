@@ -308,6 +308,14 @@ class DashViewModel(
         }
     }
 
+    /** Clears any active destination/route while keeping the link and projection alive for free-map riding. */
+    fun clearDestination() {
+        navigationCoordinator.exitNavigation()
+        framePipeline.recenter()
+        framePipeline.invalidateFrameSignature()
+        _ui.update { it.copy(followMode = true) }
+    }
+
     fun exitNavigation() {
         navigationCoordinator.exitNavigation()
         framePipeline.resetCamera()

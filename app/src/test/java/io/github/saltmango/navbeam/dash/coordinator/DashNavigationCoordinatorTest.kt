@@ -230,7 +230,18 @@ class DashNavigationCoordinatorTest {
         val halfwayFraction = coordinator.state.value.routeProgressFraction ?: 0f
         assertTrue("Expected progress fraction in (0.3, 0.7), got $halfwayFraction", halfwayFraction in 0.3f..0.7f)
 
+        val routeCards = mutableListOf<Triple<String, Double?, Double?>>()
+        coordinator.onDestinationCardChanged = { name, lat, lng ->
+            routeCards += Triple(name, lat, lng)
+        }
+
         coordinator.exitNavigation()
         assertEquals(null, coordinator.state.value.routeProgressFraction)
+        assertEquals(null, coordinator.state.value.destinationName)
+        assertEquals(null, coordinator.state.value.destLatLng)
+        assertFalse(coordinator.state.value.hasDestination)
+        assertFalse(coordinator.state.value.hasRoute)
+        assertTrue(coordinator.state.value.routePoints.isEmpty())
+        assertEquals(Triple("NavBeam", null, null), routeCards.lastOrNull())
     }
 }

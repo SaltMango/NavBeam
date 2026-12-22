@@ -432,9 +432,11 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
 
         val travelMode = preview.travelMode
         val onTravelModeChange = preview.onTravelModeChange
+        val onStartFreeMapCast = preview.onStartFreeMapCast
+        val showFreeMapCastButton = !navMode && onStartFreeMapCast != null
         val showTravelModeToggle = !navMode && travelMode != null && onTravelModeChange != null
         val showRecenterButton = hasLocationPermission && onRequestCurrentLocation != null
-        if (showTravelModeToggle || showRecenterButton) {
+        if (showFreeMapCastButton || showTravelModeToggle || showRecenterButton) {
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -450,6 +452,24 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
                         },
                     ),
             ) {
+                if (showFreeMapCastButton) {
+                    NavBeamIconButton(
+                        icon = if (preview.freeMapCastActive) NavBeamIcons.CastConnected else NavBeamIcons.Cast,
+                        onClick = onStartFreeMapCast,
+                        active = preview.freeMapCastActive,
+                        contentDescription = if (preview.freeMapCastActive) {
+                            "Open free-map dash cast"
+                        } else {
+                            "Start free-map cast"
+                        },
+                        modifier = Modifier.shadow(
+                            elevation = 4.dp,
+                            shape = NavBeamTheme.shapes.iconButton,
+                            ambientColor = colors.shadow,
+                            spotColor = colors.shadow,
+                        ),
+                    )
+                }
                 if (!navMode && travelMode != null && onTravelModeChange != null) {
                     MapTravelModeToggle(
                         selected = travelMode,

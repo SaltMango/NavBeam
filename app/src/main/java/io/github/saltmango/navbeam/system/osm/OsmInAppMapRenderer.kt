@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -186,13 +187,15 @@ internal class OsmInAppMapRenderer(
                 val travelMode = preview.travelMode
                 val onTravelModeChange = preview.onTravelModeChange
                 val onOsmMapThemeChange = preview.onOsmMapThemeChange
+                val onStartFreeMapCast = preview.onStartFreeMapCast
                 val onRequestCurrentLocation = preview.onRequestCurrentLocation
+                val showFreeMapCastButton = !preview.navMode && onStartFreeMapCast != null
                 val showThemePicker = !preview.navMode && onOsmMapThemeChange != null
                 val showTravelModeToggle =
                     !preview.navMode && travelMode != null && onTravelModeChange != null
                 val showRecenterButton =
                     preview.hasLocationPermission && onRequestCurrentLocation != null
-                if (showThemePicker || showTravelModeToggle || showRecenterButton) {
+                if (showFreeMapCastButton || showThemePicker || showTravelModeToggle || showRecenterButton) {
                     val mapScope = rememberCoroutineScope()
                     Column(
                         horizontalAlignment = Alignment.End,
@@ -202,6 +205,24 @@ internal class OsmInAppMapRenderer(
                             .offset { IntOffset(0, -(preview.bottomOverlayOffsetPx?.invoke() ?: 0)) }
                             .padding(bottom = 12.dp, end = 16.dp),
                     ) {
+                        if (showFreeMapCastButton) {
+                            NavBeamIconButton(
+                                icon = if (preview.freeMapCastActive) NavBeamIcons.CastConnected else NavBeamIcons.Cast,
+                                onClick = onStartFreeMapCast,
+                                active = preview.freeMapCastActive,
+                                contentDescription = if (preview.freeMapCastActive) {
+                                    "Open free-map dash cast"
+                                } else {
+                                    "Start free-map cast"
+                                },
+                                modifier = Modifier.shadow(
+                                    elevation = 4.dp,
+                                    shape = NavBeamTheme.shapes.iconButton,
+                                    ambientColor = colors.shadow,
+                                    spotColor = colors.shadow,
+                                ),
+                            )
+                        }
                         if (showThemePicker) {
                             OsmMapThemeButtonAndMenu(
                                 selectedTheme = activeTheme,
