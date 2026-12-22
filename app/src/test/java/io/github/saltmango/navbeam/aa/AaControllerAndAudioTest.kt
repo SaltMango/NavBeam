@@ -369,6 +369,23 @@ class AaControllerAndAudioTest {
         assertTrue(line.contains("Android Auto 18.2"))
     }
 
+    @Test
+    fun `setDashOutputActive tracks streamingToDash in AaUiState`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val controller = newController(
+            scope = this,
+            dispatcher = dispatcher,
+            dial = { _, _, _ -> throw java.io.IOException("connection refused") },
+        )
+        assertEquals(false, controller.state.value.streamingToDash)
+
+        controller.setDashOutputActive(true)
+        assertTrue(controller.state.value.streamingToDash)
+
+        controller.setDashOutputActive(false)
+        assertEquals(false, controller.state.value.streamingToDash)
+    }
+
     private fun newController(
         scope: TestScope,
         dispatcher: CoroutineDispatcher,

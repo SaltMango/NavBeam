@@ -237,7 +237,9 @@ class DashConnectionCoordinator(
                     DashState.PROJECTING -> {
                         authAttempts = 0
                         _state.update { it.copy(retryAttempt = 0) }
-                        onStartActiveModeController()
+                        if (!aaActiveProvider()) {
+                            onStartActiveModeController()
+                        }
                     }
                     DashState.STREAMING -> {
                         authAttempts = 0
@@ -286,10 +288,12 @@ class DashConnectionCoordinator(
     }
 
     private fun isMapStreamActiveLocked(): Boolean =
-        userWantsProjection ||
-            (userWantsConnection && autoStartProjectionOnConnect) ||
-            session.state.value == DashState.PROJECTING ||
-            session.state.value == DashState.STREAMING
+        !aaActiveProvider() && (
+            userWantsProjection ||
+                (userWantsConnection && autoStartProjectionOnConnect) ||
+                session.state.value == DashState.PROJECTING ||
+                session.state.value == DashState.STREAMING
+            )
 
     /** Clear any mode-conflict error banner once Android Auto is no longer active. */
     fun clearModeConflictError() {

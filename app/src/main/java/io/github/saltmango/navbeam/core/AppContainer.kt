@@ -779,7 +779,11 @@ class AppContainer(context: Context) {
                 }
             },
             onStartProjection = { dashConnectionCoordinator.startProjection() },
-            onStartActiveModeController = { dashFramePipeline.startActiveController() },
+            onStartActiveModeController = {
+                if (!aaController.isModeActive()) {
+                    dashFramePipeline.startActiveController()
+                }
+            },
             onTeardownPipeline = { dashFramePipeline.teardown() },
             destinationNameProvider = { dashNavigationCoordinator.state.value.destinationName },
             stopNamesProvider = { dashNavigationCoordinator.currentStopNames() },
@@ -796,6 +800,26 @@ class AppContainer(context: Context) {
     }
 
     private var liveNotificationObserverStarted = false
+    private val aaBridgeLock = Any()
+    private var aaDashVideoBridge: io.github.saltmango.navbeam.aa.AaDashVideoBridge? = null
+
+    private fun getOrCreateAaDashVideoBridge(): io.github.saltmango.navbeam.aa.AaDashVideoBridge? {
+        synchronized(aaBridgeLock) {
+            aaDashVideoBridge?.let { return it }
+            val compositor = aaController.compositorOrNull() ?: return null
+            return io.github.saltmango.navbeam.aa.AaDashVideoBridge(
+                scope = applicationScope,
+                compositor = compositor,
+                dashSession = dashSession,
+                dispatchers = appDispatchers,
+                profileProvider = { DashProfileRepository.activeProfile.value },
+                configProvider = { aaController.state.value.config },
+                qualityProvider = { SettingsStore.getStreamQuality(appContext) },
+                customBitrateProvider = { profile -> SettingsStore.getCustomBitrate(appContext, profile) },
+                customFpsProvider = { profile -> SettingsStore.getCustomFps(appContext, profile) },
+            ).also { aaDashVideoBridge = it }
+        }
+    }
 
     fun bindDashCoordinators() {
         dashNavigationCoordinator.onNavigationState = { navState -> dashSession.updateNavigation(navState) }
@@ -812,6 +836,34 @@ class AppContainer(context: Context) {
 
         if (!liveNotificationObserverStarted) {
             liveNotificationObserverStarted = true
+            applicationScope.launch(appDispatchers.default) {
+                combine(
+                    dashSession.state,
+                    aaController.state,
+                    dashConnectionCoordinator.state,
+                ) { dState, aaState, connState ->
+                    Triple(dState, aaState, connState)
+                }.collect { (dState, aaState, connState) ->
+                    val aaLive = aaState.connectionState == io.github.saltmango.navbeam.aa.AaConnectionState.CONNECTED ||
+                        aaState.connectionState == io.github.saltmango.navbeam.aa.AaConnectionState.PROJECTING
+                    val dashReady = dState == io.github.saltmango.navbeam.dash.link.DashState.CONNECTED ||
+                        dState == io.github.saltmango.navbeam.dash.link.DashState.PROJECTING ||
+                        dState == io.github.saltmango.navbeam.dash.link.DashState.STREAMING
+                    if (aaLive && dashReady && !connState.mapStreamActive) {
+                        aaController.setDashOutputActive(true)
+                        getOrCreateAaDashVideoBridge()?.let { bridge ->
+                            if (!bridge.isRunning) {
+                                bridge.start()
+                            } else {
+                                bridge.updateConfig(aaState.config)
+                            }
+                        }
+                    } else {
+                        synchronized(aaBridgeLock) { aaDashVideoBridge }?.stop()
+                        aaController.setDashOutputActive(false)
+                    }
+                }
+            }
             applicationScope.launch(appDispatchers.default) {
                 combine(
                     dashConnectionCoordinator.state,

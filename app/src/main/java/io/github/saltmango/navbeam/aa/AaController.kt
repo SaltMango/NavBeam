@@ -40,6 +40,7 @@ data class AaUiState(
     val aaUpdatedServerOff: Boolean = false,
     val config: AaSessionConfig = AaSessionConfig(),
     val videoSilent: Boolean = false,
+    val streamingToDash: Boolean = false,
 ) {
     val isActive: Boolean
         get() = connectionState == AaConnectionState.WAITING_FOR_SERVER ||
@@ -79,6 +80,9 @@ class AaController internal constructor(
     private val isMapStreamActive: () -> Boolean = { false },
     private val modeGuardLock: Any = Any(),
     private val firstOfProcess: () -> Boolean = { FirstOfProcess.projection.take() },
+    private val createCompositor: ((log: (String) -> Unit) -> AaGlCompositor?) = { log ->
+        AaGlCompositor(log).takeIf { it.start() }
+    },
 ) {
     constructor(
         context: Context,
@@ -103,6 +107,7 @@ class AaController internal constructor(
     val state: StateFlow<AaUiState> = _state.asStateFlow()
 
     private val stateLock = Any()
+    private val compositorLock = Any()
     private val lifecycleMutex = Mutex()
     private val phoneTouchStroke = PhoneTouch.Stroke()
     private val pokeChannel = Channel<Unit>(Channel.CONFLATED)
@@ -114,6 +119,9 @@ class AaController internal constructor(
     private var currentSurface: Surface? = null
     private var previewWidth = 0
     private var previewHeight = 0
+    private var dashOutputActive = false
+    private var compositorAttempted = false
+    @Volatile private var compositor: AaGlCompositor? = null
 
     private var dialledSocket: Socket? = null
     private var callInServerSocket: ServerSocket? = null
@@ -205,30 +213,71 @@ class AaController internal constructor(
         _state.value.connectionState == AaConnectionState.PROJECTING ||
             _state.value.connectionState == AaConnectionState.CONNECTED
 
+    internal fun compositorOrNull(): AaGlCompositor? = ensureCompositor()
+
+    private fun ensureCompositor(): AaGlCompositor? = synchronized(compositorLock) {
+        if (!compositorAttempted) {
+            compositorAttempted = true
+            val created = createCompositor { msg -> ports.logger.i(TAG, msg) }
+            compositor = created
+            if (created != null) {
+                val preview: Surface?
+                val w: Int
+                val h: Int
+                synchronized(stateLock) {
+                    preview = currentSurface
+                    w = previewWidth
+                    h = previewHeight
+                }
+                if (preview != null && w > 0 && h > 0) {
+                    created.setPreview(preview, w, h)
+                }
+            }
+        }
+        compositor
+    }
+
+    private fun hasVideoConsumerLocked(): Boolean = dashOutputActive || currentSurface != null
+
+    private fun activeVideoTargetSurfaceLocked(): Surface? =
+        if (hasVideoConsumerLocked()) compositor?.inputSurface ?: currentSurface else null
+
     /**
-     * Attach or detach the phone preview [Surface] and track its size for [PhoneTouch].
-     *
-     * When detached (`surface == null`), video focus is held away from Android Auto and the
-     * `MediaCodec` decoder is stopped immediately so the phone does not render/decode 800×480 H.264
-     * frames while nobody is viewing the screen.
+     * Enable or disable the bike Dash encoder as a consumer of Android Auto decoded video.
+     * Keeps AA video focus active whenever either Dash or Phone Preview is consuming video.
      */
-    fun setPreviewSurface(surface: Surface?, width: Int = 0, height: Int = 0) {
+    fun setDashOutputActive(active: Boolean) {
+        if (active) ensureCompositor()
         val transport: AapTransport?
         val sink: AaVideoSink?
+        val hasConsumer: Boolean
+        val targetSurface: Surface?
         val shouldDropProjecting: Boolean
         synchronized(stateLock) {
-            previewWidth = width
-            previewHeight = height
-            val hadSurface = currentSurface != null
-            currentSurface = surface
+            if (dashOutputActive == active && _state.value.streamingToDash == active) return
+            dashOutputActive = active
+            hasConsumer = hasVideoConsumerLocked()
+            targetSurface = activeVideoTargetSurfaceLocked()
             transport = activeTransport
             sink = activeVideoSink
-            shouldDropProjecting = hadSurface && surface == null &&
-                _state.value.connectionState == AaConnectionState.PROJECTING
+            shouldDropProjecting = !hasConsumer && _state.value.connectionState == AaConnectionState.PROJECTING
         }
-        if (surface == null) {
-            phoneTouchStroke.cancel()?.let { sent -> sendTouchAction(sent.action, sent.x, sent.y) }
-            PhonePreview.hide()
+        _state.update { current ->
+            current.copy(
+                streamingToDash = active,
+                statusDetail = when {
+                    active && current.connectionState == AaConnectionState.PROJECTING ->
+                        "Streaming Android Auto to Dash"
+                    !active && current.connectionState == AaConnectionState.PROJECTING && currentSurface != null ->
+                        "Live Android Auto video (800×480)"
+                    else -> current.statusDetail
+                },
+            )
+        }
+        if (hasConsumer) {
+            sink?.setSurface(targetSurface)
+            transport?.releaseVideoFocus()
+        } else {
             transport?.holdVideoFocus()
             sink?.setSurface(null)
             if (shouldDropProjecting) {
@@ -245,9 +294,59 @@ class AaController internal constructor(
                 }
                 ports.videoSink.onVideoStopped()
             }
+        }
+    }
+
+    /**
+     * Attach or detach the phone preview [Surface] and track its size for [PhoneTouch].
+     *
+     * When neither the phone preview nor Dash output is active, video focus is held away from
+     * Android Auto and the decoder stops so frames are not decoded unnecessarily.
+     */
+    fun setPreviewSurface(surface: Surface?, width: Int = 0, height: Int = 0) {
+        val comp = if (surface != null) ensureCompositor() else compositor
+        val transport: AapTransport?
+        val sink: AaVideoSink?
+        val hasConsumer: Boolean
+        val targetSurface: Surface?
+        val shouldDropProjecting: Boolean
+        synchronized(stateLock) {
+            previewWidth = width
+            previewHeight = height
+            currentSurface = surface
+            hasConsumer = hasVideoConsumerLocked()
+            targetSurface = activeVideoTargetSurfaceLocked()
+            transport = activeTransport
+            sink = activeVideoSink
+            shouldDropProjecting = !hasConsumer &&
+                _state.value.connectionState == AaConnectionState.PROJECTING
+        }
+        if (surface == null) {
+            phoneTouchStroke.cancel()?.let { sent -> sendTouchAction(sent.action, sent.x, sent.y) }
+            PhonePreview.hide()
+            comp?.clearPreview()
+            if (!hasConsumer) {
+                transport?.holdVideoFocus()
+                sink?.setSurface(null)
+                if (shouldDropProjecting) {
+                    _state.update {
+                        if (it.connectionState == AaConnectionState.PROJECTING) {
+                            it.copy(
+                                connectionState = AaConnectionState.CONNECTED,
+                                statusDetail = "Connected · video paused (preview closed)",
+                                videoSilent = false,
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                    ports.videoSink.onVideoStopped()
+                }
+            }
         } else {
             PhonePreview.show(surface, width, height)
-            sink?.setSurface(surface)
+            comp?.setPreview(surface, width, height)
+            sink?.setSurface(targetSurface)
             transport?.releaseVideoFocus()
         }
     }
@@ -645,15 +744,19 @@ class AaController internal constructor(
         acceptedAtMs: Long,
     ): HandshakeOutcome {
         negotiation.begin()
+        ensureCompositor()
         val transport = AapTransport(context = context)
         val stats = AaStats(nowMs = ::elapsedMs)
         transport.stats = stats
         stats.onKeyframe = transport::keyframeArrived
         // Set initial video focus hold WITHOUT transmitting on an unopened Channel 3 before Service Discovery.
-        val surfaceAtStart = synchronized(stateLock) { currentSurface }
-        transport.setInitialVideoFocusHeld(surfaceAtStart == null)
+        val hasConsumerAtStart = synchronized(stateLock) { hasVideoConsumerLocked() }
+        transport.setInitialVideoFocusHeld(!hasConsumerAtStart)
 
-        val sink = AaVideoSink(stats = stats) { transport.triggerFocusCycleRecovery() }
+        val sink = AaVideoSink(
+            stats = stats,
+            compositorBusyMs = { compositor?.busyMs() ?: 0L },
+        ) { transport.triggerFocusCycleRecovery() }
         val silence = VideoSilence()
         var microphone: AaMicrophone? = null
         var audioPlayer: AaAudioPlayer? = null
@@ -675,7 +778,7 @@ class AaController internal constructor(
             AaRestartGap.answered(context)
             ports.logger.i(TAG, DialLog.answered(dialNumber, elapsedMs() - acceptedAtMs))
 
-            synchronized(stateLock) { currentSurface }?.let { sink.setSurface(it) }
+            synchronized(stateLock) { activeVideoTargetSurfaceLocked() }?.let { sink.setSurface(it) }
 
             val aaConfig = cfg.toAaConfig()
             microphone = if (cfg.geminiMic) {
@@ -712,10 +815,15 @@ class AaController internal constructor(
                 onNavigation = { guidance -> dispatchGuidance(guidance) },
                 onVideoFrame = {
                     if (!transport.videoFocusHeld && _state.value.connectionState != AaConnectionState.PROJECTING) {
+                        val toDash = synchronized(stateLock) { dashOutputActive }
                         updateIfCurrent(mine) {
                             it.copy(
                                 connectionState = AaConnectionState.PROJECTING,
-                                statusDetail = "Live Android Auto video (800×480)",
+                                statusDetail = if (toDash) {
+                                    "Streaming Android Auto to Dash"
+                                } else {
+                                    "Live Android Auto video (800×480)"
+                                },
                                 errorMessage = null,
                                 videoSilent = false,
                             )
@@ -736,23 +844,25 @@ class AaController internal constructor(
                 return HandshakeOutcome.DONE
             }
 
-            // Re-sync focus/surface if Preview opened or closed while the handshake was running.
-            val surfaceNow = synchronized(stateLock) { currentSurface }
-            if (surfaceNow == null) {
+            // Re-sync focus/surface if Preview or Dash opened/closed while the handshake was running.
+            val hasConsumerNow = synchronized(stateLock) { hasVideoConsumerLocked() }
+            val targetNow = synchronized(stateLock) { activeVideoTargetSurfaceLocked() }
+            if (!hasConsumerNow) {
                 transport.holdVideoFocus()
                 negotiation.settled("headless session")
             } else {
-                sink.setSurface(surfaceNow)
+                sink.setSurface(targetNow)
                 transport.releaseVideoFocus()
             }
 
             updateIfCurrent(mine) {
+                val toDash = synchronized(stateLock) { dashOutputActive }
                 it.copy(
                     connectionState = AaConnectionState.CONNECTED,
-                    statusDetail = if (transport.videoFocusHeld) {
-                        "Connected · video paused (preview closed)"
-                    } else {
-                        "Connected · waiting for video stream"
+                    statusDetail = when {
+                        transport.videoFocusHeld -> "Connected · video paused (preview closed)"
+                        toDash -> "Connected · starting Dash stream…"
+                        else -> "Connected · waiting for video stream"
                     },
                     errorMessage = null,
                     aaUpdatedServerOff = false,

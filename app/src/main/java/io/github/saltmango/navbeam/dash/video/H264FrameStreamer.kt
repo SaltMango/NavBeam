@@ -14,7 +14,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.locks.LockSupport
 
 /**
  * Hardware-first H.264 video streamer fed purely from [StreamerConfig].
@@ -165,26 +164,14 @@ class H264FrameStreamer(
                 "StreamerConfig requires positive dimensions (got ${cfg.width}x${cfg.height})"
             }
 
-            var currentPacketPtsMs = 0L
-            var framePacketCount = 0
-
-            val packetizer = RtpPacketizer(
-                maxPayload = cfg.rtpMaxPayloadBytes,
+            val rtpSink = DashH264RtpSink(
+                maxPayloadBytes = cfg.rtpMaxPayloadBytes,
                 payloadType = cfg.rtpPayloadType,
-            ) { buf, len ->
-                if (framePacketCount >= PACE_AFTER_PACKETS && interPacketPaceNanos > 0L) {
-                    LockSupport.parkNanos(interPacketPaceNanos)
-                }
-                framePacketCount++
-                val rtpStart = timeSource.wallTimeMs()
-                session?.sendRtp(buf, len)
-                val rtpDuration = timeSource.wallTimeMs() - rtpStart
-                rtpLatencySum += rtpDuration
-                rtpLatencyCount++
-                totalBytesSent += len
-            }
-
-            val nalProc = NalProcessor(
+                prependSpsPpsToIdr = cfg.prependSpsPpsToIdr,
+                forceSpsBaseline = cfg.forceSpsBaseline,
+                dropSeiAndAud = cfg.dropSeiAndAud,
+                h264Level = cfg.h264Level,
+                sendRtp = { buf, len -> session?.sendRtp(buf, len) },
                 onSpsProfileMismatch = {
                     scope.launch {
                         if (gen == encoderGeneration && !useSoftwareEncoder) {
@@ -194,23 +181,21 @@ class H264FrameStreamer(
                         }
                     }
                 },
-                prependSpsPpsToIdr = cfg.prependSpsPpsToIdr,
-                forceSpsBaseline = cfg.forceSpsBaseline,
-                dropSeiAndAud = cfg.dropSeiAndAud,
-                h264LevelIdc = NalProcessor.levelIdcFromString(cfg.h264Level),
-                onNalSlice = { buf, off, len, _ ->
-                    packetizer.packetize(buf, off, len, endOfAU = true, wallClockMs = currentPacketPtsMs)
+                interPacketPaceNanos = interPacketPaceNanos,
+                paceAfterPackets = PACE_AFTER_PACKETS,
+                wallTimeMs = timeSource::wallTimeMs,
+                onPacketSent = { rtpDuration, len ->
+                    rtpLatencySum += rtpDuration
+                    rtpLatencyCount++
+                    totalBytesSent += len
                 },
-                onNal = { _, _ -> },
             )
 
             val emitFrame: (ByteArray, Boolean, Long) -> Unit = { annexB, isKey, ptsMs ->
                 if (gen == encoderGeneration) {
                     synchronized(emitLock) {
                         if (gen == encoderGeneration) {
-                            currentPacketPtsMs = ptsMs
-                            framePacketCount = 0
-                            nalProc.process(annexB)
+                            rtpSink.emit(annexB, ptsMs)
                             if (!loggedFirstFrame) {
                                 loggedFirstFrame = true
                                 AppLog.diag("stream", "first video frame sent (key=$isKey, ${annexB.size}B)")

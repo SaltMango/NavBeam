@@ -464,7 +464,7 @@ fun AndroidAutoScreen(
                     if (dashViewModel != null) {
                         NavBeamDivider()
                         val dashStatusText = when (dashUi.stage) {
-                            ConnStage.STREAMING -> "Streaming Live Map"
+                            ConnStage.STREAMING -> if (ui.streamingToDash) "Streaming Android Auto" else "Streaming Live Map"
                             ConnStage.CONNECTED -> "Connected to bike"
                             ConnStage.WIFI, ConnStage.AUTH -> "Searching for dash…"
                             ConnStage.ERROR -> dashUi.errorMessage ?: "Connection failed"

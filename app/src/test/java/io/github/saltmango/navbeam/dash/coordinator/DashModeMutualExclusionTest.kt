@@ -323,4 +323,41 @@ class DashModeMutualExclusionTest {
         assertFalse(coordinator.isMapStreamActive())
         assertFalse(coordinator.state.value.mapStreamActive)
     }
+
+    @Test
+    fun aaDrivingDashSessionToStreamingDoesNotReportMapStreamActive() = runTest {
+        seedTestProfile()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val wifi = FakeDashWifiPort()
+        var aaActive = true
+        var activeControllerStarts = 0
+
+        val (coordinator, session) = createCoordinator(
+            scope = this,
+            dispatcher = dispatcher,
+            wifi = wifi,
+            aaActive = { aaActive },
+            onActiveControllerStart = { activeControllerStarts++ },
+        )
+
+        coordinator.connect(autoStartProj = false)
+        advanceTimeBy(1_500.milliseconds)
+        runCurrent()
+        assertEquals(DashState.CONNECTED, session.state.value)
+
+        session.enterNavigation(projection = true)
+        advanceTimeBy(2_500.milliseconds)
+        runCurrent()
+        assertEquals(DashState.PROJECTING, session.state.value)
+        assertFalse(coordinator.isMapStreamActive())
+
+        session.startStreaming()
+        runCurrent()
+        assertEquals(DashState.STREAMING, session.state.value)
+        assertFalse(coordinator.isMapStreamActive())
+        assertFalse(coordinator.state.value.mapStreamActive)
+        assertEquals(0, activeControllerStarts)
+
+        coordinator.disconnect()
+    }
 }

@@ -41,6 +41,9 @@ class DashEncoder(
     private var callbackHandler: Handler? = null
     var encoderName: String = ""; private set
 
+    /** Surface created via [MediaCodec.createInputSurface] when encoding from OpenGL ES, or null. */
+    fun inputSurfaceOrNull(): Surface? = inputSurface
+
     private var currentBitrate = initialBitrate
     private val bitrateBundle = Bundle(1)
     private val syncBundle = Bundle(1).apply {
