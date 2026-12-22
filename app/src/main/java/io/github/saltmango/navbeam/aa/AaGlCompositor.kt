@@ -102,7 +102,7 @@ internal class AaGlCompositor(
                     if (gl.latch()) {
                         hasImage = true
                         newImage = true
-                        if (!gl.hasOutput && gl.hasPreview) {
+                        if ((!gl.hasOutput || postFailing) && gl.hasPreview) {
                             drawPreview()
                         }
                     }
@@ -207,7 +207,7 @@ internal class AaGlCompositor(
             gl.attachPreview(surface)
             previewW = width
             previewH = height
-            if (!gl.hasOutput && hasImage) {
+            if (hasImage) {
                 drawPreview()
             }
         }.onFailure { err ->
@@ -263,23 +263,28 @@ internal class AaGlCompositor(
     private fun drawAndPost() {
         busyStartMs = SystemClock.uptimeMillis()
         try {
-            gl.draw(window.takeIf { hasImage }, viewport)
-            gl.fillBlack(cover)
+            if (gl.hasPreview && hasImage) {
+                runCatching { drawPreview() }
+            }
 
-            val (nextPts, stampMs) = AaCompositorMath.advanceVideoPts(lastStampMs, ptsMs, sinceLastFrameMs)
-            ptsMs = nextPts
-            onFrameSubmitted(stampMs)
-            val posted = gl.post(stampMs)
-            if (!posted && !postFailing) {
+            val outputOk = runCatching {
+                gl.draw(window.takeIf { hasImage }, viewport)
+                gl.fillBlack(cover)
+
+                val (nextPts, stampMs) = AaCompositorMath.advanceVideoPts(lastStampMs, ptsMs, sinceLastFrameMs)
+                ptsMs = nextPts
+                onFrameSubmitted(stampMs)
+                val posted = gl.post(stampMs)
+                if (posted) {
+                    lastStampMs = stampMs
+                }
+                posted
+            }.getOrDefault(false)
+
+            if (!outputOk && !postFailing) {
                 log("AA compositor output surface refused frame")
             }
-            postFailing = !posted
-
-            if (gl.hasPreview && hasImage) {
-                drawPreview()
-            }
-
-            lastStampMs = stampMs
+            postFailing = !outputOk
             sinceLastFrameMs = 0L
             newImage = false
         } finally {

@@ -199,10 +199,10 @@ fun AndroidAutoScreen(
         }
     }
 
-    LaunchedEffect(ui.connectionState, autoOpenSettingsPending, ui.gearheadInstalled) {
+    LaunchedEffect(ui.connectionState, ui.serverOff, autoOpenSettingsPending, ui.gearheadInstalled) {
         when (ui.connectionState) {
             AaConnectionState.WAITING_FOR_SERVER -> {
-                if (autoOpenSettingsPending && ui.gearheadInstalled) {
+                if (autoOpenSettingsPending && ui.serverOff && ui.gearheadInstalled) {
                     autoOpenSettingsPending = false
                     Toast.makeText(
                         ctx,
@@ -210,6 +210,8 @@ fun AndroidAutoScreen(
                         Toast.LENGTH_LONG,
                     ).show()
                     openAndroidAutoSettings()
+                } else if (!ui.serverOff) {
+                    autoOpenSettingsPending = false
                 }
             }
             AaConnectionState.CONNECTED,
@@ -314,7 +316,7 @@ fun AndroidAutoScreen(
                             NavBeamChip(label = badgeLabel, tone = badgeTone, dot = true)
                         }
 
-                        if (ui.connectionState == AaConnectionState.WAITING_FOR_SERVER && ui.gearheadInstalled) {
+                        if (ui.connectionState == AaConnectionState.WAITING_FOR_SERVER && ui.serverOff && ui.gearheadInstalled) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()

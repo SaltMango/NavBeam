@@ -182,6 +182,33 @@ class AppViewModelTest {
     }
 
     @Test
+    fun `continueFromLogin skips profile setup when profile is already loaded`() {
+        val prefs = FakePrefs()
+        val profile = MutableStateFlow(DashProfile(id = "standard_k1g", name = "Standard K1G"))
+        val vm = createVm(prefs = prefs, activeProfile = profile)
+
+        val next = vm.continueFromLogin("profile_setup", "home")
+
+        assertEquals("home", next)
+        assertTrue(prefs.onboardedState)
+        assertFalse(prefs.skippedState)
+        assertEquals("home", vm.resolveStartDestination("login", "profile_setup", "home"))
+    }
+
+    @Test
+    fun `continueFromLogin routes to profile setup when no profile is loaded`() {
+        val prefs = FakePrefs()
+        val profile = MutableStateFlow(DashProfile())
+        val vm = createVm(prefs = prefs, activeProfile = profile)
+
+        val next = vm.continueFromLogin("profile_setup", "home")
+
+        assertEquals("profile_setup", next)
+        assertFalse(prefs.onboardedState)
+        assertFalse(prefs.skippedState)
+    }
+
+    @Test
     fun `prepareProfileUrlImport converts valid github blob url without network`() {
         val vm = createVm()
         vm.prepareProfileUrlImport("https://github.com/SaltMango/NavBeam/blob/main/DashProfile.json")

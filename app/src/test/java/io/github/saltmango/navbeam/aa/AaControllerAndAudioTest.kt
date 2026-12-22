@@ -386,6 +386,106 @@ class AaControllerAndAudioTest {
         assertEquals(false, controller.state.value.streamingToDash)
     }
 
+    @Test
+    fun `serverOff is true only when TCP dial fails and false for call-in or IDLE`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var nowMs = 10_000L
+        val timeSource = object : TimeSource {
+            override fun wallTimeMs(): Long = 1_700_000_000_000L + nowMs
+            override fun monotonicNanos(): Long = nowMs * 1_000_000L
+        }
+        val dials = AtomicInteger(0)
+        val controller = AaController(
+            context = FakeContext(),
+            scope = this,
+            ports = testPorts(),
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = timeSource,
+            inspectPackage = { AaPackageStatus(installed = true, versionName = "18.2") },
+            initConscrypt = {},
+            createCompositor = { null },
+            dialConnection = { _, _, _ ->
+                dials.incrementAndGet()
+                throw java.io.IOException("connection refused")
+            },
+        )
+
+        assertEquals(false, controller.state.value.serverOff)
+
+        controller.start()
+        runCurrent()
+        assertEquals(1, dials.get())
+        assertEquals(AaConnectionState.WAITING_FOR_SERVER, controller.state.value.connectionState)
+        assertEquals(true, controller.state.value.serverOff)
+
+        controller.stop()
+        advanceUntilIdle()
+        assertEquals(AaConnectionState.IDLE, controller.state.value.connectionState)
+        assertEquals(false, controller.state.value.serverOff)
+
+        // When Gearhead uses call-in (e.g. AA 13.0) and acceptCallIn times out (returns null),
+        // serverOff must stay false so AA Settings is not force-opened as "Head Unit Server off".
+        val callInController = AaController(
+            context = FakeContext(),
+            scope = this,
+            ports = testPorts(),
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = timeSource,
+            inspectPackage = { AaPackageStatus(installed = true, versionName = "13.0") },
+            initConscrypt = {},
+            createCompositor = { null },
+            acceptCallInConnection = { _, _, _, _ -> null },
+            pokeCallsIn = {},
+        )
+        callInController.start()
+        nowMs += 1_100L
+        advanceTimeBy(1_100.milliseconds)
+        runCurrent()
+        assertEquals(AaConnectionState.WAITING_FOR_SERVER, callInController.state.value.connectionState)
+        assertEquals(false, callInController.state.value.serverOff)
+
+        callInController.stop()
+        advanceUntilIdle()
+        assertEquals(AaConnectionState.IDLE, callInController.state.value.connectionState)
+        assertEquals(false, callInController.state.value.serverOff)
+    }
+
+    private fun testDispatchers(dispatcher: CoroutineDispatcher): AppDispatchers = object : AppDispatchers {
+        override val main: CoroutineDispatcher = dispatcher
+        override val io: CoroutineDispatcher = dispatcher
+        override val default: CoroutineDispatcher = dispatcher
+        override val location: CoroutineDispatcher = dispatcher
+        override val rendering: CoroutineDispatcher = dispatcher
+        override val encoder: CoroutineDispatcher = dispatcher
+        override val networking: CoroutineDispatcher = dispatcher
+    }
+
+    private fun testPorts(loadConfig: () -> AaSessionConfig = { AaSessionConfig() }): AaHostPorts = AaHostPorts(
+        logger = object : AaLogger {
+            override fun d(tag: String, message: String) = Unit
+            override fun i(tag: String, message: String) = Unit
+            override fun w(tag: String, message: String, error: Throwable?) = Unit
+            override fun e(tag: String, message: String, error: Throwable?) = Unit
+        },
+        settings = object : AaSettingsPort {
+            override fun loadConfig(): AaSessionConfig = loadConfig()
+        },
+        navSink = object : AaNavSink {
+            override fun onNavigationUpdate(update: AaNavUpdate) = Unit
+            override fun onNavigationStopped() = Unit
+        },
+        mediaSink = object : AaMediaSink {
+            override fun onNowPlaying(update: AaMediaUpdate) = Unit
+        },
+        callSink = object : AaCallSink {
+            override fun onCallUpdate(update: AaCallUpdate) = Unit
+        },
+        videoSink = object : AaVideoOutputSink {
+            override fun onVideoStarted(width: Int, height: Int) = Unit
+            override fun onVideoStopped() = Unit
+        },
+    )
+
     private fun newController(
         scope: TestScope,
         dispatcher: CoroutineDispatcher,
@@ -398,54 +498,19 @@ class AaControllerAndAudioTest {
         wakeAa: () -> Unit = {},
         isMapStreamActive: () -> Boolean = { false },
         dial: suspend (String, Int, (java.net.Socket) -> Unit) -> AccessoryConnection,
-    ): AaController {
-        val appDispatchers = object : AppDispatchers {
-            override val main: CoroutineDispatcher = dispatcher
-            override val io: CoroutineDispatcher = dispatcher
-            override val default: CoroutineDispatcher = dispatcher
-            override val location: CoroutineDispatcher = dispatcher
-            override val rendering: CoroutineDispatcher = dispatcher
-            override val encoder: CoroutineDispatcher = dispatcher
-            override val networking: CoroutineDispatcher = dispatcher
-        }
-        val ports = AaHostPorts(
-            logger = object : AaLogger {
-                override fun d(tag: String, message: String) = Unit
-                override fun i(tag: String, message: String) = Unit
-                override fun w(tag: String, message: String, error: Throwable?) = Unit
-                override fun e(tag: String, message: String, error: Throwable?) = Unit
-            },
-            settings = object : AaSettingsPort {
-                override fun loadConfig(): AaSessionConfig = loadConfig()
-            },
-            navSink = object : AaNavSink {
-                override fun onNavigationUpdate(update: AaNavUpdate) = Unit
-                override fun onNavigationStopped() = Unit
-            },
-            mediaSink = object : AaMediaSink {
-                override fun onNowPlaying(update: AaMediaUpdate) = Unit
-            },
-            callSink = object : AaCallSink {
-                override fun onCallUpdate(update: AaCallUpdate) = Unit
-            },
-            videoSink = object : AaVideoOutputSink {
-                override fun onVideoStarted(width: Int, height: Int) = Unit
-                override fun onVideoStopped() = Unit
-            },
-        )
-        return AaController(
-            context = FakeContext(),
-            scope = scope,
-            ports = ports,
-            dispatchers = appDispatchers,
-            timeSource = timeSource,
-            inspectPackage = inspectPackage,
-            initConscrypt = {},
-            wakeAa = wakeAa,
-            dialConnection = dial,
-            isMapStreamActive = isMapStreamActive,
-        )
-    }
+    ): AaController = AaController(
+        context = FakeContext(),
+        scope = scope,
+        ports = testPorts(loadConfig),
+        dispatchers = testDispatchers(dispatcher),
+        timeSource = timeSource,
+        inspectPackage = inspectPackage,
+        initConscrypt = {},
+        wakeAa = wakeAa,
+        dialConnection = dial,
+        isMapStreamActive = isMapStreamActive,
+        createCompositor = { null },
+    )
 
     private class FakeContext : ContextWrapper(null) {
         private val prefs = object : SharedPreferences {

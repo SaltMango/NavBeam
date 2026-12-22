@@ -41,6 +41,7 @@ data class AaUiState(
     val config: AaSessionConfig = AaSessionConfig(),
     val videoSilent: Boolean = false,
     val streamingToDash: Boolean = false,
+    val serverOff: Boolean = false,
 ) {
     val isActive: Boolean
         get() = connectionState == AaConnectionState.WAITING_FOR_SERVER ||
@@ -67,9 +68,7 @@ class AaController internal constructor(
     private val timeSource: TimeSource = AndroidTimeSource,
     private val inspectPackage: () -> AaPackageStatus = { AaPackageStatus.inspect(context) },
     private val initConscrypt: () -> Unit = { ConscryptInitializer.initialize() },
-    private val wakeAa: () -> Unit = {
-        AndroidAuto.openSettings(context, say = { msg -> ports.logger.i("AaController", msg) })
-    },
+    private val wakeAa: (() -> Unit)? = null,
     private val dialConnection: suspend (String, Int, (Socket) -> Unit) -> AccessoryConnection =
         { host, port, trackSocket -> connectTcp(host, port, trackSocket) },
     private val acceptCallInConnection: suspend (Int, Int, () -> Unit, (ServerSocket) -> Unit) -> AccessoryConnection? =
@@ -237,10 +236,11 @@ class AaController internal constructor(
         compositor
     }
 
-    private fun hasVideoConsumerLocked(): Boolean = dashOutputActive || currentSurface != null
+    private fun hasVideoConsumerLocked(): Boolean =
+        dashOutputActive || currentSurface != null || compositor?.inputSurface != null
 
     private fun activeVideoTargetSurfaceLocked(): Surface? =
-        if (hasVideoConsumerLocked()) compositor?.inputSurface ?: currentSurface else null
+        compositor?.inputSurface ?: currentSurface
 
     /**
      * Enable or disable the bike Dash encoder as a consumer of Android Auto decoded video.
@@ -459,6 +459,7 @@ class AaController internal constructor(
                 errorMessage = null,
                 aaUpdatedServerOff = false,
                 videoSilent = false,
+                serverOff = false,
             )
         }
         val cleanup = scope.launch(dispatchers.io) {
@@ -532,8 +533,8 @@ class AaController internal constructor(
         val unanswered = HandshakeStreak(quick = quickUnresponsive)
         val pace = DialPace()
         val waking = AaWake(
-            enabled = { !usesCallIn },
-            wake = wakeAa,
+            enabled = { !usesCallIn && wakeAa != null },
+            wake = { wakeAa?.invoke() },
             pause = { ms -> pauseWait(mine, ms) },
             say = { msg -> ports.logger.i(TAG, msg) },
         )
@@ -589,6 +590,7 @@ class AaController internal constructor(
                             aaUpdatedServerOff = false,
                             config = cfg,
                             videoSilent = false,
+                            serverOff = false,
                         )
                     }
                 }
@@ -638,6 +640,7 @@ class AaController internal constructor(
                             aaUpdatedServerOff = false,
                             config = cfg,
                             videoSilent = false,
+                            serverOff = false,
                         )
                     }
 
@@ -709,20 +712,21 @@ class AaController internal constructor(
                 aaUpdatedServerOff = updatedServerOff,
                 config = cfg,
                 videoSilent = false,
+                serverOff = !usesCallIn,
             )
         }
     }
 
-    private fun muteStatusText(kind: AaMuteKind, @Suppress("UNUSED_PARAMETER") cfg: AaSessionConfig): Pair<String, String> = when (kind) {
+    private fun muteStatusText(kind: AaMuteKind, cfg: AaSessionConfig): Pair<String, String> = when (kind) {
         AaMuteKind.CLOSING_PREVIOUS ->
             "Android Auto is closing previous session…" to
                 "Previous session still shutting down (~70 s); retrying automatically."
         AaMuteKind.UNRESPONSIVE ->
             "Android Auto is not answering" to
-                "Stop & restart Head Unit Server in Android Auto Developer settings."
+                "Port ${cfg.port} accepted connection without replying. Close any other head unit app (e.g. REau) or restart Head Unit Server."
         AaMuteKind.CONNECTING ->
-            "Could not start Android Auto session" to
-                "Ensure Developer mode → Start head unit server is running."
+            "Port ${cfg.port} accepted, waiting for AA reply…" to
+                "If another head unit app (e.g. REau) is running, stop it first — retrying automatically."
     }
 
     private fun reportMuteProcessState(inARow: Int, acceptNow: Long, port: Int) {
@@ -857,15 +861,19 @@ class AaController internal constructor(
 
             updateIfCurrent(mine) {
                 val toDash = synchronized(stateLock) { dashOutputActive }
+                val alreadyLive = it.connectionState == AaConnectionState.PROJECTING
                 it.copy(
-                    connectionState = AaConnectionState.CONNECTED,
+                    connectionState = if (alreadyLive) AaConnectionState.PROJECTING else AaConnectionState.CONNECTED,
                     statusDetail = when {
                         transport.videoFocusHeld -> "Connected · video paused (preview closed)"
+                        alreadyLive && toDash -> "Streaming Android Auto to Dash"
+                        alreadyLive -> "Live Android Auto video (800×480)"
                         toDash -> "Connected · starting Dash stream…"
                         else -> "Connected · waiting for video stream"
                     },
                     errorMessage = null,
                     aaUpdatedServerOff = false,
+                    serverOff = false,
                 )
             }
 

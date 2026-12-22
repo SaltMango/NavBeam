@@ -113,6 +113,8 @@ fun ProfileSetupScreen(
     }
 
     val skipAction = onSkip?.takeIf { !activeProfile.isConfigured && isOnboarding }
+    val continueAction = onComplete.takeIf { isOnboarding && activeProfile.isConfigured }
+    val hasBottomAction = skipAction != null || continueAction != null
     val readingExternalFile = incomingImportState is IncomingProfileImportState.Loading
 
     val bgBrush = if (isOnboarding) {
@@ -209,7 +211,7 @@ fun ProfileSetupScreen(
                         .fillMaxWidth()
                         .heightIn(min = maxHeight)
                         .verticalScroll(rememberScrollState())
-                        .then(if (skipAction != null) Modifier else Modifier.navigationBarsPadding())
+                        .then(if (hasBottomAction) Modifier else Modifier.navigationBarsPadding())
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -360,7 +362,24 @@ fun ProfileSetupScreen(
                 }
             }
 
-            if (skipAction != null) {
+            if (continueAction != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    NavBeamButton(
+                        label = "Next",
+                        onClick = continueAction,
+                        icon = NavBeamIcons.ArrowForward,
+                        variant = BtnVariant.Primary,
+                        size = BtnSize.Lg,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else if (skipAction != null) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier

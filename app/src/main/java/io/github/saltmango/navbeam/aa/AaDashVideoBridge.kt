@@ -216,17 +216,24 @@ internal class AaDashVideoBridge(
             }
         }
 
-        val newEncoder = DashEncoder(
-            onEncodedData = { annexB, isKey -> emitFrame(annexB, isKey, ptsCursorMs + 1L) },
-            forceSoftware = forceSoftware,
-            width = display.width,
-            height = display.height,
-            fps = fps,
-            initialBitrate = bitrateBps,
-            h264Level = display.h264Level,
-            onEncodedDataWithPts = emitFrame,
-        )
-        newEncoder.prepare()
+        val (targetW, targetH) = alignedOutputSize(display)
+        var outW = targetW
+        var outH = targetH
+        var newEncoder = buildEncoder(outW, outH, fps, bitrateBps, display.h264Level, forceSoftware, emitFrame)
+        val prepared = runCatching { newEncoder.prepare() }
+        if (prepared.isFailure && (outW != display.width || outH != display.height)) {
+            runCatching { newEncoder.release() }
+            AppLog.w(
+                TAG,
+                "Aligned GL encoder ${outW}x${outH} failed (${prepared.exceptionOrNull()?.message}); falling back to ${display.width}x${display.height}",
+            )
+            outW = display.width
+            outH = display.height
+            newEncoder = buildEncoder(outW, outH, fps, bitrateBps, display.h264Level, forceSoftware, emitFrame)
+            newEncoder.prepare()
+        } else {
+            prepared.getOrThrow()
+        }
 
         val encSurface = checkNotNull(newEncoder.inputSurfaceOrNull()) {
             "DashEncoder did not allocate an input Surface"
@@ -242,11 +249,33 @@ internal class AaDashVideoBridge(
             encoder = newEncoder
         }
 
-        compositor.setOutput(encSurface, display.width, display.height)
+        compositor.setOutput(encSurface, outW, outH)
         if (prevEncoder != null) {
             runCatching { prevEncoder.release() }
         }
     }
+
+    private fun buildEncoder(
+        width: Int,
+        height: Int,
+        fps: Int,
+        bitrateBps: Int,
+        h264Level: String,
+        forceSoftware: Boolean,
+        emitFrame: (ByteArray, Boolean, Long) -> Unit,
+    ): DashEncoder = DashEncoder(
+        onEncodedData = { annexB, isKey -> emitFrame(annexB, isKey, 0L) },
+        forceSoftware = forceSoftware,
+        width = width,
+        height = height,
+        fps = fps,
+        initialBitrate = bitrateBps,
+        h264Level = h264Level,
+        onEncodedDataWithPts = emitFrame,
+    )
+
+    private fun alignedOutputSize(display: DisplayConfig): Pair<Int, Int> =
+        ((display.width + 15) and 15.inv()) to ((display.height + 15) and 15.inv())
 
     private fun isCurrent(mine: Int): Boolean = synchronized(lock) { running && generation == mine }
 

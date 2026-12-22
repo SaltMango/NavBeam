@@ -192,6 +192,19 @@ class AppViewModel(
         else -> homeRoute
     }
 
+    /**
+     * Skips onboarding profile setup when a profile (e.g. the seeded default) is already loaded.
+     */
+    fun continueFromLogin(
+        profileSetupRoute: String,
+        homeRoute: String,
+    ): String = if (hasProfileProvider()) {
+        completeOnboarding()
+        homeRoute
+    } else {
+        profileSetupRoute
+    }
+
     fun completeOnboarding() {
         preferences.setOnboarded(true)
         preferences.setProfileSkipped(false)

@@ -333,7 +333,15 @@ fun AppNavigation(
                             themeMode = themeMode,
                             onThemeModeChange = { appViewModel.setThemeMode(it) },
                             onContinue = {
-                                navController.navigate(Screen.ProfileSetup.route)
+                                val nextRoute = appViewModel.continueFromLogin(
+                                    profileSetupRoute = Screen.ProfileSetup.route,
+                                    homeRoute = Screen.Home.route,
+                                )
+                                navController.navigate(nextRoute) {
+                                    if (nextRoute == Screen.Home.route) {
+                                        popUpTo(0) { inclusive = true }
+                                    }
+                                }
                             },
                         )
                     }

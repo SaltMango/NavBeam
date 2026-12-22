@@ -32,6 +32,7 @@ class DashEncoder(
 
         private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
         private const val I_FRAME_INTERVAL_SEC = 1
+        private const val REPEAT_PREVIOUS_FRAME_AFTER_US = 900_000L
         private const val TAG = "DashEncoder"
     }
 
@@ -228,6 +229,7 @@ class DashEncoder(
                 MediaFormat.KEY_PROFILE,
                 MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,
             )
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_PREVIOUS_FRAME_AFTER_US)
             if (includeLevel) {
                 setInteger(MediaFormat.KEY_LEVEL, resolveAvcLevel(h264Level))
             }
