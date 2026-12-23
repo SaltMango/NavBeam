@@ -127,6 +127,7 @@ fun ColumnScope.RouteSheetContent(
                 onClick = onOpenQuickSettings,
                 size = 48.dp,
                 tint = colors.textHi,
+                contentDescription = "Quick ride settings",
             )
             Spacer(Modifier.width(8.dp))
             NavBeamIconButton(
@@ -134,6 +135,7 @@ fun ColumnScope.RouteSheetContent(
                 onClick = onClearDestination,
                 size = 48.dp,
                 tint = colors.alert,
+                contentDescription = "Clear destination",
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -143,6 +145,7 @@ fun ColumnScope.RouteSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp)
             .padding(bottom = 8.dp),
@@ -259,14 +262,20 @@ fun ColumnScope.RouteSheetContent(
                                         modifier = Modifier.padding(top = 2.dp),
                                     )
                                 }
-                                Icon(
-                                    imageVector = NavBeamIcons.Trash,
-                                    contentDescription = "delete route",
-                                    tint = colors.alert,
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(20.dp)
+                                        .size(36.dp)
+                                        .clip(CircleShape)
                                         .clickable { onDeleteSavedRoute(item) },
-                                )
+                                ) {
+                                    Icon(
+                                        imageVector = NavBeamIcons.Trash,
+                                        contentDescription = "Delete saved route",
+                                        tint = colors.alert,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
 
                             Spacer(Modifier.height(10.dp))
@@ -344,14 +353,20 @@ fun ColumnScope.RouteSheetContent(
                                     maxLines = 1,
                                 )
                             }
-                            Icon(
-                                imageVector = NavBeamIcons.Edit,
-                                contentDescription = "edit",
-                                tint = colors.textLo,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .size(36.dp)
+                                    .clip(CircleShape)
                                     .clickable { onEditSaved(loc) },
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = NavBeamIcons.Edit,
+                                    contentDescription = "Edit saved destination",
+                                    tint = colors.textLo,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -618,6 +633,7 @@ fun ColumnScope.RouteSheetContent(
                 onClick = { onToggleSaveDestination(savedItem) },
                 size = 58.dp,
                 tint = if (isSaved) colors.alert else null,
+                contentDescription = if (isSaved) "Remove saved destination" else "Save destination",
             )
         }
     } else {

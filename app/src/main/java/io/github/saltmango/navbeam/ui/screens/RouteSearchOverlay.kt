@@ -261,7 +261,7 @@ fun RouteSearchOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(12.dp),
+                            .height(14.dp),
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -377,15 +377,21 @@ fun RouteSearchOverlay(
                                         )
                                     }
                                     if (searchQuery.isNotEmpty()) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Icon(
-                                            imageVector = NavBeamIcons.X,
-                                            contentDescription = "Clear search",
-                                            tint = colors.textLo,
+                                        Spacer(Modifier.width(4.dp))
+                                        Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
-                                                .size(16.dp)
+                                                .size(28.dp)
+                                                .clip(CircleShape)
                                                 .clickable(onClick = onClearSearch),
-                                        )
+                                        ) {
+                                            Icon(
+                                                imageVector = NavBeamIcons.X,
+                                                contentDescription = "Clear search",
+                                                tint = colors.textLo,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                     }
                                 }
                             } else {
@@ -433,13 +439,14 @@ fun RouteSearchOverlay(
                                 ) {
                                     Icon(
                                         imageVector = NavBeamIcons.X,
-                                        contentDescription = "Delete stop",
+                                        contentDescription = "Delete stop ${index + 1}",
                                         tint = colors.textLo,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
 
                                 val currentIndex = rememberUpdatedState(index)
+                                val currentStopsCount by rememberUpdatedState(stops.size)
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)
@@ -460,7 +467,7 @@ fun RouteSearchOverlay(
                                                         dragOffset < -threshold -> idx - 1
                                                         else -> null
                                                     }
-                                                    if (targetIndex != null && targetIndex in stops.indices) {
+                                                    if (targetIndex != null && targetIndex in 0 until currentStopsCount) {
                                                         onMoveStop(idx, targetIndex)
                                                         draggedIndex = targetIndex
                                                         dragOffset = 0f

@@ -118,9 +118,15 @@ fun RouteScreen(
         )
     )
 
-    LaunchedEffect(dest, isMapReady, showQuickSettings) {
+    LaunchedEffect(dest, isMapReady, showQuickSettings, activeStopIndex) {
         if (!isMapReady) return@LaunchedEffect
-        if (shouldExpandRouteSheet(hasDestination = dest != null, showQuickSettings = showQuickSettings)) {
+        if (
+            shouldExpandRouteSheet(
+                hasDestination = dest != null,
+                showQuickSettings = showQuickSettings,
+                isSearchingStop = activeStopIndex != null,
+            )
+        ) {
             scaffoldState.bottomSheetState.expand()
         } else {
             scaffoldState.bottomSheetState.partialExpand()
@@ -348,8 +354,8 @@ fun RouteScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasLocationPermission()) {
+    LaunchedEffect(isMapReady) {
+        if (isMapReady && !hasLocationPermission()) {
             pendingCastMode = null
             navPermLauncher.launch(requestedNavPermissions)
         }
@@ -548,7 +554,11 @@ fun RouteScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        if (shouldShowFreeMapCastButton(hasDestination = dest != null)) {
+                        val minCastClearancePx = with(density) { 80.dp.roundToPx() }
+                        val currentOverlapPx = sheetBottomOverlapPx()
+                        val hasCastClearance = scaffoldHeightPx == 0 ||
+                            (scaffoldHeightPx - topOverlayHeightPx - currentOverlapPx) >= minCastClearancePx
+                        if (shouldShowFreeMapCastButton(hasDestination = dest != null, hasClearance = hasCastClearance)) {
                             val freeMapCastActive = isFreeMapCastStreaming(
                                 stage = dashUi.stage,
                                 destinationName = dashUi.destinationName,
@@ -1005,7 +1015,8 @@ internal fun isFreeMapCastStreaming(
 
 internal fun shouldShowFreeMapCastButton(
     hasDestination: Boolean,
-): Boolean = !hasDestination
+    hasClearance: Boolean = true,
+): Boolean = !hasDestination && hasClearance
 
 internal fun shouldShowFloatingTravelModeToggle(
     providerMode: MapProviderMode,
@@ -1015,4 +1026,5 @@ internal fun shouldShowFloatingTravelModeToggle(
 internal fun shouldExpandRouteSheet(
     hasDestination: Boolean,
     showQuickSettings: Boolean,
-): Boolean = hasDestination && !showQuickSettings
+    isSearchingStop: Boolean = false,
+): Boolean = hasDestination && !showQuickSettings && !isSearchingStop

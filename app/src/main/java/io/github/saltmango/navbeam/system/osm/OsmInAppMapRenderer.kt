@@ -71,6 +71,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import java.io.File
+import kotlin.math.roundToInt
 
 private const val OSM_FLOW_LAYER_ID = "route-flow-layer"
 private const val OSM_FOLLOW_ZOOM = 15.5
@@ -145,13 +146,23 @@ internal class OsmInAppMapRenderer(
                     ),
                 )
                 if (zoneCoverageIssue != null) {
+                    val topOverlapPx = preview.offlineZones.topOverlayOverlapPx
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 84.dp, start = 16.dp, end = 16.dp)
+                            .then(
+                                if (topOverlapPx > 0) {
+                                    Modifier
+                                        .offset { IntOffset(0, topOverlapPx) }
+                                        .padding(horizontal = 16.dp)
+                                } else {
+                                    Modifier
+                                        .statusBarsPadding()
+                                        .padding(top = 84.dp, start = 16.dp, end = 16.dp)
+                                },
+                            )
                             .fillMaxWidth()
                             .clip(NavBeamTheme.shapes.card)
                             .background(colors.bg1.copy(alpha = 0.68f))
@@ -344,12 +355,20 @@ internal class OsmInAppMapRenderer(
                 fontFamily = GeistFamily,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = 112.dp)
+                    .then(
+                        if (preview.bottomOverlayOffsetPx != null) {
+                            Modifier
+                                .offset { IntOffset(0, -preview.bottomOverlayOffsetPx.invoke()) }
+                                .padding(start = 12.dp, bottom = 12.dp)
+                        } else {
+                            Modifier.padding(start = 12.dp, bottom = 10.dp)
+                        },
+                    )
                     .clip(CircleShape)
                     .background(glassBg)
                     .border(0.75.dp, glassBorder, CircleShape)
                     .clickable { uriHandler.openUri(OsmAttribution.COPYRIGHT_URL) }
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
     }
@@ -681,8 +700,17 @@ internal class OsmInAppMapRenderer(
                         .zoom(15.0).bearing(preview.riderBearing.toDouble()).build()
                 }
                 hasRouteToFit -> {
+                    val edgePaddingPx = (28f * density.density).roundToInt()
                     val bounds = LatLngBounds.Builder().includes(fitPoints.map { LatLng(it.lat, it.lng) }).build()
-                    ready.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 32, top + 32, 32, bottom + 32))
+                    ready.moveCamera(
+                        CameraUpdateFactory.newLatLngBounds(
+                            bounds,
+                            edgePaddingPx,
+                            top + edgePaddingPx,
+                            edgePaddingPx,
+                            bottom + edgePaddingPx,
+                        )
+                    )
                 }
             }
         }

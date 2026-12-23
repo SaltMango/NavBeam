@@ -756,4 +756,39 @@ class RouteViewModelTest {
         vm.selectRouteOption(5)
         assertEquals(2, vm.state.value.selectedRouteIndex)
     }
+
+    @Test
+    fun selectSavedAndMapTap_clearStaleSearchAndCaptureTargetIndex() = runTest(mainRule.dispatcher) {
+        val places = FakePlacesSearchService().apply {
+            nextResult = PlacesSearchResult.Success(
+                listOf(PlacePrediction("p-1", "Stale Result", "Area"))
+            )
+        }
+        val vm = createVm(placesService = places)
+        advanceUntilIdle()
+
+        vm.setSearchQuery("Stale")
+        advanceTimeBy(350L)
+        advanceUntilIdle()
+        assertEquals(1, vm.predictions.value.size)
+
+        vm.selectSaved(SavedLocation(sid = "s1", name = "Home", lat = 12.9, lng = 77.5, note = ""))
+        advanceUntilIdle()
+        assertEquals("Home", vm.state.value.destination?.name)
+        assertEquals("", vm.searchQuery.value)
+        assertTrue(vm.predictions.value.isEmpty())
+
+        // Adding a stop and tapping the map while reverse-geocode runs writes to the new stop
+        vm.addStop()
+        vm.setSearchQuery("Another")
+        advanceTimeBy(350L)
+        advanceUntilIdle()
+        vm.selectLocationFromMap(13.1, 77.7)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.state.value.stops.size)
+        assertEquals("Resolved Map Pin", vm.state.value.stops[1].location?.name)
+        assertEquals("", vm.searchQuery.value)
+        assertTrue(vm.predictions.value.isEmpty())
+    }
 }

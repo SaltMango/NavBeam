@@ -230,15 +230,16 @@ class RouteViewModel(
         val index = _activeStopIndex.value ?: 0
         setStopLocation(index, loc)
         _activeStopIndex.value = null
+        clearSearch()
     }
 
     fun selectPrediction(prediction: PlacePrediction) {
+        val targetIndex = _activeStopIndex.value ?: 0
         viewModelScope.launch {
             val search = predictionSearch?.takeIf { prediction in _predictions.value } ?: mapSystem.search
             val resolved = search.fetchPlaceLocation(prediction.placeId, prediction.primaryText)
                 ?: return@launch
-            val index = _activeStopIndex.value ?: 0
-            setStopLocation(index, resolved)
+            setStopLocation(targetIndex, resolved)
             _activeStopIndex.value = null
             clearSearch()
         }
@@ -263,6 +264,7 @@ class RouteViewModel(
         val index = _activeStopIndex.value ?: 0
         setStopLocation(index, SharedLocation(name = loc.name, lat = loc.lat, lng = loc.lng))
         _activeStopIndex.value = null
+        clearSearch()
     }
 
     /**
@@ -464,12 +466,14 @@ class RouteViewModel(
 
     fun selectLocationFromMap(lat: Double, lng: Double) {
         val currentStops = _state.value.stops
+        val targetIndex = if (currentStops.isEmpty()) 0 else (_activeStopIndex.value ?: 0)
         if (currentStops.isEmpty()) {
             _activeStopIndex.value = 0
         }
+        clearSearch()
         viewModelScope.launch {
             val name = mapSystem.search.reverseGeocode(lat, lng) ?: "Dropped pin"
-            setStopLocation(_activeStopIndex.value ?: 0, SharedLocation(name, lat, lng))
+            setStopLocation(targetIndex, SharedLocation(name, lat, lng))
             _activeStopIndex.value = null
         }
     }
@@ -660,8 +664,15 @@ class RouteViewModel(
             AppLog.w(TAG, "computeRouteFromCurrentStops: no last-known location — GPS not fixed yet")
             _state.update {
                 it.copy(
+                    route = null,
+                    routeOptions = emptyList(),
+                    selectedRouteIndex = 0,
                     routing = false,
                     routeError = "Waiting for GPS fix to calculate route.",
+                    distanceText = null,
+                    durationText = null,
+                    etaText = null,
+                    trafficDelaySeconds = 0.0,
                 )
             }
             return

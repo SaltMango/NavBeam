@@ -166,11 +166,12 @@ class RouteConnectFlowTest {
     }
 
     @Test
-    fun shouldExpandRouteSheet_minimizesWhenQuickSettingsOpen() {
-        assertTrue(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = false))
-        assertFalse(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = true))
-        assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = false))
-        assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = true))
+    fun shouldExpandRouteSheet_minimizesWhenQuickSettingsOpenOrSearchingStop() {
+        assertTrue(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = false, isSearchingStop = false))
+        assertFalse(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = true, isSearchingStop = false))
+        assertFalse(shouldExpandRouteSheet(hasDestination = true, showQuickSettings = false, isSearchingStop = true))
+        assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = false, isSearchingStop = false))
+        assertFalse(shouldExpandRouteSheet(hasDestination = false, showQuickSettings = true, isSearchingStop = false))
     }
 
     @Test
@@ -180,8 +181,9 @@ class RouteConnectFlowTest {
     }
 
     @Test
-    fun shouldShowFreeMapCastButton_hiddenWhenDestinationSelected() {
-        assertTrue(shouldShowFreeMapCastButton(hasDestination = false))
-        assertFalse(shouldShowFreeMapCastButton(hasDestination = true))
+    fun shouldShowFreeMapCastButton_hiddenWhenDestinationSelectedOrNoClearance() {
+        assertTrue(shouldShowFreeMapCastButton(hasDestination = false, hasClearance = true))
+        assertFalse(shouldShowFreeMapCastButton(hasDestination = false, hasClearance = false))
+        assertFalse(shouldShowFreeMapCastButton(hasDestination = true, hasClearance = true))
     }
 }
