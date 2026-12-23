@@ -13,9 +13,10 @@ internal class AaMessageDispatcher(
     microphone: AaMicrophone? = null,
     private val cards: AapCards? = null,
     private val audio: ((AaAudioFeed.Pcm) -> Unit)? = null,
+    signalTuning: () -> AaDevSignalTuning = { AaDevSignalTuning() },
 ) : AapMessageHandler {
 
-    private val control: AapControl = AapControlGateway(transport, config, onNavigation, microphone)
+    private val control: AapControl = AapControlGateway(transport, config, onNavigation, microphone, signalTuning)
 
     @Throws(AapMessageHandler.HandleException::class)
     override fun handle(message: AapMessage) {

@@ -41,6 +41,12 @@ data class AaConfig(
      * vehicle id of its own ([ServiceDiscoveryResponse.VEHICLE_ID_MOTORCYCLE]). Like the rest of this class it is told once, when a session begins.
      */
     val motorcycle: Boolean = false,
+    /** Announce [Sensors.SensorType.PARKING_BRAKE] in Service Discovery so AA accepts brake updates. */
+    val announceParkingBrake: Boolean = true,
+    /** Announce right-hand driver position in Service Discovery (`DRIVER_POSITION_RIGHT`). */
+    val rightHandDrive: Boolean = false,
+    /** Announce CAR_SPEED, GEAR, and RPM sensors so AA can read stopped/parked/engine-off state. */
+    val announceStopSignals: Boolean = true,
 ) {
     companion object {
         /**

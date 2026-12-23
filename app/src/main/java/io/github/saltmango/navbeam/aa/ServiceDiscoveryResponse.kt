@@ -102,12 +102,16 @@ class ServiceDiscoveryResponse(config: AaConfig) :
             headUnitModel = MODEL
             headUnitSoftwareBuild = SOFTWARE_BUILD
             headUnitSoftwareVersion = SOFTWARE_VERSION
-            driverPosition = Control.DriverPosition.DRIVER_POSITION_LEFT
+            driverPosition = if (config.rightHandDrive) {
+                Control.DriverPosition.DRIVER_POSITION_RIGHT
+            } else {
+                Control.DriverPosition.DRIVER_POSITION_LEFT
+            }
             canPlayNativeMediaDuringVr = false
             hideProjectedClock = false
             displayName = MAKE
             headunitInfo = if (config.motorcycle) motorcycleHeadUnitInfo() else carHeadUnitInfo()
-            addServices(sensors())
+            addServices(sensors(config))
             addServices(video(config))
             addServices(input(config))
             addServices(AudioServices.systemAudio())
@@ -200,10 +204,20 @@ class ServiceDiscoveryResponse(config: AaConfig) :
 
         private const val NAV_INTERVAL_MS = 1_000
 
-        private fun sensors(): Control.Service = Control.Service.newBuilder().apply {
+        private fun sensors(config: AaConfig): Control.Service = Control.Service.newBuilder().apply {
             id = Channel.ID_SEN
             sensorSourceService = Control.Service.SensorSourceService.newBuilder().apply {
-                for (type in listOf(Sensors.SensorType.DRIVING_STATUS, Sensors.SensorType.NIGHT)) {
+                val types = buildList {
+                    add(Sensors.SensorType.DRIVING_STATUS)
+                    if (config.announceParkingBrake) add(Sensors.SensorType.PARKING_BRAKE)
+                    if (config.announceStopSignals) {
+                        add(Sensors.SensorType.CAR_SPEED)
+                        add(Sensors.SensorType.GEAR)
+                        add(Sensors.SensorType.RPM)
+                    }
+                    add(Sensors.SensorType.NIGHT)
+                }
+                for (type in types) {
                     addSensors(Control.Service.SensorSourceService.Sensor.newBuilder().setType(type))
                 }
             }.build()

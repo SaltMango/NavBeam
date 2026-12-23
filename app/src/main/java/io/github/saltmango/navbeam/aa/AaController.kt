@@ -42,6 +42,7 @@ data class AaUiState(
     val videoSilent: Boolean = false,
     val streamingToDash: Boolean = false,
     val serverOff: Boolean = false,
+    val devSignals: AaDevSignalTuning = AaDevSignalTuning(),
 ) {
     val isActive: Boolean
         get() = connectionState == AaConnectionState.WAITING_FOR_SERVER ||
@@ -121,6 +122,7 @@ class AaController internal constructor(
     private var dashOutputActive = false
     private var compositorAttempted = false
     @Volatile private var compositor: AaGlCompositor? = null
+    @Volatile private var devSignalTuning = AaDevSignalTuning()
 
     private var dialledSocket: Socket? = null
     private var callInServerSocket: ServerSocket? = null
@@ -494,6 +496,62 @@ class AaController internal constructor(
         activeInput?.sendKey(keyCode)
     }
 
+    /** Update developer AA signal/driving tuning and push immediately if a session is active. */
+    fun setDevSignalTuning(tuning: AaDevSignalTuning) {
+        val prev = devSignalTuning
+        devSignalTuning = tuning
+        _state.update { it.copy(devSignals = tuning) }
+        sendDevSignalsNow()
+        if ((prev.announceParkingBrake != tuning.announceParkingBrake ||
+                prev.rightHandDrive != tuning.rightHandDrive ||
+                prev.announceStopSignals != tuning.announceStopSignals) &&
+            _state.value.isActive
+        ) {
+            restartIfActive()
+        }
+    }
+
+    /** Re-send configured DrivingStatus, ParkingBrake, and NightMode events on the active transport. */
+    fun sendDevSignalsNow() {
+        val transport = activeTransport ?: return
+        val tuning = devSignalTuning
+        transport.send(DrivingStatusEvent(tuning.drivingStatus.protoStatus))
+        if (tuning.announceParkingBrake) {
+            transport.send(ParkingBrakeEvent(engaged = tuning.parkingBrakeEngaged))
+        }
+        if (tuning.announceStopSignals) {
+            transport.send(CarSpeedEvent(if (tuning.speedZero) 0 else 4_000))
+            transport.send(GearEvent(tuning.gear.protoGear))
+            transport.send(RpmEvent(if (tuning.rpmZero) 0 else 1_500))
+        }
+        transport.sendNightMode(tuning.nightMode)
+    }
+
+    /** Send a Navigation Focus notification (projected vs native) on the control channel. */
+    fun sendDevNavFocus(projected: Boolean) {
+        val transport = activeTransport ?: return
+        val focusType = if (projected) {
+            io.github.saltmango.navbeam.aa.proto.Control.NavFocusType.NAV_FOCUS_2
+        } else {
+            io.github.saltmango.navbeam.aa.proto.Control.NavFocusType.NAV_FOCUS_1
+        }
+        val msg = io.github.saltmango.navbeam.aa.proto.Control.NavFocusNotification.newBuilder()
+            .setFocusType(focusType)
+            .build()
+        transport.send(
+            AapMessage(
+                io.github.saltmango.navbeam.aa.Channel.ID_CTR,
+                io.github.saltmango.navbeam.aa.proto.Control.ControlMsgType.MESSAGE_NAV_FOCUS_NOTIFICATION_VALUE,
+                msg,
+            ),
+        )
+    }
+
+    /** Trigger an immediate video focus cycle (keyframe recovery) if a session is active. */
+    fun triggerDevFocusCycle() {
+        activeTransport?.triggerFocusCycleRecovery()
+    }
+
     /** Handle raw touch from the phone preview through [PhoneTouch.Stroke] and [previewViewport]. */
     fun handlePhoneTouch(touch: PhoneTouch) {
         val w: Int
@@ -784,7 +842,11 @@ class AaController internal constructor(
 
             synchronized(stateLock) { activeVideoTargetSurfaceLocked() }?.let { sink.setSurface(it) }
 
-            val aaConfig = cfg.toAaConfig()
+            val aaConfig = cfg.toAaConfig().copy(
+                announceParkingBrake = devSignalTuning.announceParkingBrake,
+                rightHandDrive = devSignalTuning.rightHandDrive,
+                announceStopSignals = devSignalTuning.announceStopSignals,
+            )
             microphone = if (cfg.geminiMic) {
                 AaMicrophone(
                     source = PhoneVoice(context) { msg -> ports.logger.i(TAG, msg) },
@@ -838,6 +900,7 @@ class AaController internal constructor(
                 microphone = microphone,
                 cards = cards,
                 audio = audioPlayer?.let { player -> player::play },
+                signalTuning = { devSignalTuning },
             )
 
             transport.startReading(AaStatsHandler(stats, dispatcher, nowMs = timeSource::wallTimeMs))

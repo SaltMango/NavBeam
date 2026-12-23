@@ -165,7 +165,10 @@ internal class AapControlTouch(private val aapTransport: AapTransport) : AapCont
     }
 }
 
-internal class AapControlSensor(private val aapTransport: AapTransport) : AapControl {
+internal class AapControlSensor(
+    private val aapTransport: AapTransport,
+    private val signalTuning: () -> AaDevSignalTuning = { AaDevSignalTuning() },
+) : AapControl {
     override fun execute(message: AapMessage): Int {
         when (message.type) {
             Sensors.SensorsMsgType.SENSOR_STARTREQUEST_VALUE -> {
@@ -186,12 +189,25 @@ internal class AapControlSensor(private val aapTransport: AapTransport) : AapCon
             )
         )
         aapTransport.startSensor(request.type.number)
-        // Once AA starts the NIGHT or DRIVING_STATUS sensor, immediately report the current state so
-        // Maps/other apps pick the right theme and allow unrestricted search/keyboard interaction.
+        // Once AA starts the NIGHT, DRIVING_STATUS, or PARKING_BRAKE sensor, immediately report the
+        // current state so Maps/other apps pick the right theme and allow unrestricted search/keyboard.
+        val tuning = signalTuning()
         when (request.type.number) {
-            SENSOR_NIGHT -> aapTransport.send(NightModeEvent(aapTransport.nightMode))
+            SENSOR_NIGHT -> aapTransport.send(NightModeEvent(aapTransport.nightMode || tuning.nightMode))
             Sensors.SensorType.DRIVING_STATUS_VALUE -> aapTransport.send(
-                DrivingStatusEvent(Sensors.SensorBatch.DrivingStatusData.Status.UNRESTRICTED),
+                DrivingStatusEvent(tuning.drivingStatus.protoStatus),
+            )
+            Sensors.SensorType.PARKING_BRAKE_VALUE -> aapTransport.send(
+                ParkingBrakeEvent(engaged = tuning.parkingBrakeEngaged),
+            )
+            Sensors.SensorType.CAR_SPEED_VALUE -> aapTransport.send(
+                CarSpeedEvent(if (tuning.speedZero) 0 else 4_000),
+            )
+            Sensors.SensorType.GEAR_VALUE -> aapTransport.send(
+                GearEvent(tuning.gear.protoGear),
+            )
+            Sensors.SensorType.RPM_VALUE -> aapTransport.send(
+                RpmEvent(if (tuning.rpmZero) 0 else 1_500),
             )
         }
         return 0
@@ -328,6 +344,7 @@ internal class AapControlGateway(
     private val navigationControl: AapControl? = null,
     /** The channels the service discovery response announced in this session ([ServiceDiscoveryResponse.announcedChannels]); a request to open any other is refused ([ChannelOpen]). */
     private val announced: Set<Int> = emptySet(),
+    private val signalTuning: () -> AaDevSignalTuning = { AaDevSignalTuning() },
 ) : AapControl {
 
     constructor(
@@ -335,14 +352,16 @@ internal class AapControlGateway(
         config: AaConfig,
         onNavigation: ((NavGuidance) -> Unit)? = null,
         microphone: AaMicrophone? = null,
+        signalTuning: () -> AaDevSignalTuning = { AaDevSignalTuning() },
     ) : this(
         aapTransport,
         AapControlService(aapTransport, config),
         AapControlMedia(aapTransport, microphone),
         AapControlTouch(aapTransport),
-        AapControlSensor(aapTransport),
+        AapControlSensor(aapTransport, signalTuning),
         onNavigation?.let { AapControlNavigation(it) },
         ServiceDiscoveryResponse.announcedChannels(config),
+        signalTuning,
     )
 
     override fun execute(message: AapMessage): Int {
@@ -376,7 +395,16 @@ internal class AapControlGateway(
             return 0
         }
         if (channel == Channel.ID_SEN) {
-            aapTransport.send(DrivingStatusEvent(Sensors.SensorBatch.DrivingStatusData.Status.UNRESTRICTED))
+            val tuning = signalTuning()
+            aapTransport.send(DrivingStatusEvent(tuning.drivingStatus.protoStatus))
+            if (tuning.announceParkingBrake) {
+                aapTransport.send(ParkingBrakeEvent(engaged = tuning.parkingBrakeEngaged))
+            }
+            if (tuning.announceStopSignals) {
+                aapTransport.send(CarSpeedEvent(if (tuning.speedZero) 0 else 4_000))
+                aapTransport.send(GearEvent(tuning.gear.protoGear))
+                aapTransport.send(RpmEvent(if (tuning.rpmZero) 0 else 1_500))
+            }
         }
         return 0
     }

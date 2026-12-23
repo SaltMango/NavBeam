@@ -93,6 +93,9 @@ import io.github.saltmango.navbeam.aa.DashFrameFit
 import io.github.saltmango.navbeam.aa.DashMask
 import io.github.saltmango.navbeam.aa.PhoneTouch
 import io.github.saltmango.navbeam.ui.NavBeamIcons
+import io.github.saltmango.navbeam.ui.components.BtnSize
+import io.github.saltmango.navbeam.ui.components.BtnVariant
+import io.github.saltmango.navbeam.ui.components.NavBeamButton
 import io.github.saltmango.navbeam.ui.components.NavBeamDivider
 import io.github.saltmango.navbeam.ui.components.NavBeamRow
 import io.github.saltmango.navbeam.ui.components.NavBeamScreenHeader
@@ -146,6 +149,7 @@ fun AndroidAutoPreviewScreen(
 
     var tab by rememberSaveable { mutableStateOf(AaFitTab.NAV) }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
+    var showDevSignalsDialog by rememberSaveable { mutableStateOf(false) }
 
     val activeFit = if (tab == AaFitTab.NAV) ui.config.navFit else ui.config.appsFit
     val updateFit: (AaFitParams) -> Unit = { updated ->
@@ -605,6 +609,14 @@ fun AndroidAutoPreviewScreen(
                         },
                     )
                 }
+
+                NavBeamButton(
+                    label = "Dev · AA Driving & Signal Tuning",
+                    onClick = { showDevSignalsDialog = true },
+                    variant = BtnVariant.Ghost,
+                    size = BtnSize.Sm,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Column(
@@ -620,6 +632,20 @@ fun AndroidAutoPreviewScreen(
                 )
             }
         }
+    }
+
+    if (showDevSignalsDialog) {
+        AaDevSignalDialog(
+            tuning = ui.devSignals,
+            sessionActive = ui.connectionState == AaConnectionState.CONNECTED ||
+                ui.connectionState == AaConnectionState.PROJECTING,
+            onUpdate = viewModel::setDevSignalTuning,
+            onSendNow = viewModel::sendDevSignalsNow,
+            onSendNavFocus = viewModel::sendDevNavFocus,
+            onSendKey = viewModel::sendDevKey,
+            onFocusCycle = viewModel::triggerDevFocusCycle,
+            onDismiss = { showDevSignalsDialog = false },
+        )
     }
 
     if (showResetDialog) {

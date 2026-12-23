@@ -147,4 +147,15 @@ class AndroidAutoViewModel(
         SettingsStore.setAaPort(appContext, port)
         controller.refreshStatus()
     }
+
+    fun setDevSignalTuning(tuning: io.github.saltmango.navbeam.aa.AaDevSignalTuning) =
+        controller.setDevSignalTuning(tuning)
+
+    fun sendDevSignalsNow() = controller.sendDevSignalsNow()
+
+    fun sendDevNavFocus(projected: Boolean) = controller.sendDevNavFocus(projected)
+
+    fun sendDevKey(keyCode: Int) = controller.sendKey(keyCode)
+
+    fun triggerDevFocusCycle() = controller.triggerDevFocusCycle()
 }
