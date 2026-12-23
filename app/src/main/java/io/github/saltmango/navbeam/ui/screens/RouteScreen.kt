@@ -41,6 +41,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.MapProviderMode
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.core.map.MapPreview
@@ -239,6 +240,26 @@ fun RouteScreen(
         )
     }
 
+    fun startDebugPreview(mode: RouteCastMode) {
+        if (!BuildConfig.DEBUG) return
+        if (dashUi.aaActive) {
+            Toast.makeText(
+                ctx,
+                "Android Auto is active. Stop Android Auto before starting Preview.",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        sent = false
+        if (mode == RouteCastMode.FREE_MAP) {
+            dashViewModel.clearDestination()
+        } else {
+            setDashDestination()
+        }
+        dashViewModel.startLocalPreview()
+        onSentToDash()
+    }
+
     val batteryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -319,6 +340,7 @@ fun RouteScreen(
 
     fun launchOrRequestCast(mode: RouteCastMode) {
         if (!activeProfile.isConfigured) {
+            pendingCastMode = mode
             showMissingProfileDialog = true
         } else if (hasEssentialNavPermissions()) {
             beginConnectOrCast(mode)
@@ -718,12 +740,20 @@ fun RouteScreen(
                         dashViewModel.connect(autoStartProj = true)
                     }
                 },
+                onPreview = if (BuildConfig.DEBUG) {
+                    { startDebugPreview(castMode) }
+                } else {
+                    null
+                },
             )
         }
 
         if (showMissingProfileDialog) {
             AlertDialog(
-                onDismissRequest = { showMissingProfileDialog = false },
+                onDismissRequest = {
+                    pendingCastMode = null
+                    showMissingProfileDialog = false
+                },
                 containerColor = colors.surf1,
                 title = {
                     Text(
@@ -744,6 +774,7 @@ fun RouteScreen(
                 confirmButton = {
                     TextButton(
                         onClick = {
+                            pendingCastMode = null
                             showMissingProfileDialog = false
                             showLoadProfileModal = true
                         },
@@ -752,8 +783,31 @@ fun RouteScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showMissingProfileDialog = false }) {
-                        Text("Cancel", color = colors.textMid)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (BuildConfig.DEBUG) {
+                            TextButton(
+                                onClick = {
+                                    val mode = pendingCastMode ?: if (dest != null) {
+                                        RouteCastMode.DESTINATION
+                                    } else {
+                                        RouteCastMode.FREE_MAP
+                                    }
+                                    pendingCastMode = null
+                                    showMissingProfileDialog = false
+                                    startDebugPreview(mode)
+                                },
+                            ) {
+                                Text("Preview", color = colors.warn, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                pendingCastMode = null
+                                showMissingProfileDialog = false
+                            },
+                        ) {
+                            Text("Cancel", color = colors.textMid)
+                        }
                     }
                 },
             )

@@ -530,6 +530,142 @@ class DashFramePipelineTest {
         registry.release()
     }
 
+    @Test
+    fun previewMode_routesPipelineThroughPreviewStreamerAndSkipsMediaForwarding() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs() = 1_000L
+            override fun monotonicNanos() = 1_000_000_000L
+        }
+        val registry = testMapRegistry(MapProviderMode.ROUTES)
+        val profile = DashTestProfiles.testProfile()
+        var mediaForwardingStarts = 0
+        val previewStreamer = io.github.saltmango.navbeam.dash.video.PreviewOnlyFrameStreamer()
+        val pipeline = DashFramePipeline(
+            session = DashSession(backgroundScope, { profile }, dispatchers, clock),
+            activeMapSystem = registry.activeSystem,
+            cameraController = DefaultCameraController(clock),
+            frameStreamer = NoFrames,
+            previewFrameStreamer = previewStreamer,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            timeSource = clock,
+            profileProvider = { profile },
+            streamQualityProvider = { "Balanced" },
+            navModeProvider = { "Map" },
+            routeColorProvider = { 0 },
+            routeWidthProvider = { 8f },
+            customFpsProvider = { 4 },
+            customBitrateProvider = { 200 },
+            navigationStateProvider = { NavigationState() },
+            navigationRouteProvider = { null },
+            navSnapshotProvider = { NavCoordinatorSnapshot() },
+            locationProvider = { null },
+            lastKnownLocationProvider = { null },
+            incomingCallCallerProvider = { null },
+            userWantsProjectionProvider = { true },
+            onStartMediaForwarding = { mediaForwardingStarts++ },
+            onStopMediaForwarding = {},
+            onLocationProfileChanged = {},
+            onFollowModeChanged = {},
+            onZoomChanged = {},
+            onHeadingUpChanged = {},
+            onReconnectCounted = {},
+            onFatalStreamFailure = {},
+        )
+
+        pipeline.setPreviewMode(true)
+        assertTrue(pipeline.isPreviewMode())
+        assertFalse(pipeline.isStreamingActive())
+
+        // NoFrames throws if start/submitFrame/submitDraw/getMetrics are touched.
+        pipeline.startStreamPipeline(initialBitrate = 400_000, forceSoftware = false)
+        assertTrue(previewStreamer.isRunning())
+        assertTrue(pipeline.isStreamingActive())
+        assertEquals("PREVIEW", pipeline.getStreamerMetricsOrNull()?.encoderMode)
+
+        pipeline.updateBitrate(300_000)
+        pipeline.setFrameDuration(100L)
+        pipeline.startMediaForwarding()
+        assertEquals(0, mediaForwardingStarts)
+
+        // renderAndSubmitFrame must not touch NoFrames even with zero preview subscribers.
+        pipeline.renderAndSubmitFrame()
+
+        pipeline.stopStreamPipeline()
+        assertFalse(previewStreamer.isRunning())
+        assertFalse(pipeline.isStreamingActive())
+
+        // Restarting preview streamer then disabling preview mode stops the preview streamer
+        // and restores normal media forwarding behavior.
+        pipeline.startStreamPipeline(initialBitrate = 400_000, forceSoftware = false)
+        assertTrue(previewStreamer.isRunning())
+
+        pipeline.setPreviewMode(false)
+        assertFalse(pipeline.isPreviewMode())
+        assertFalse(previewStreamer.isRunning())
+
+        pipeline.startMediaForwarding()
+        assertEquals(1, mediaForwardingStarts)
+        registry.release()
+    }
+
+    @Test
+    fun setPreviewMode_staysDisabledWhenNoPreviewStreamerProvided() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs() = 1_000L
+            override fun monotonicNanos() = 1_000_000_000L
+        }
+        val registry = testMapRegistry(MapProviderMode.ROUTES)
+        val profile = DashTestProfiles.testProfile()
+        val pipeline = DashFramePipeline(
+            session = DashSession(backgroundScope, { profile }, dispatchers, clock),
+            activeMapSystem = registry.activeSystem,
+            cameraController = DefaultCameraController(clock),
+            frameStreamer = NoFrames,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            timeSource = clock,
+            profileProvider = { profile },
+            streamQualityProvider = { "Balanced" },
+            navModeProvider = { "Map" },
+            routeColorProvider = { 0 },
+            routeWidthProvider = { 8f },
+            customFpsProvider = { 4 },
+            customBitrateProvider = { 200 },
+            navigationStateProvider = { NavigationState() },
+            navigationRouteProvider = { null },
+            navSnapshotProvider = { NavCoordinatorSnapshot() },
+            locationProvider = { null },
+            lastKnownLocationProvider = { null },
+            incomingCallCallerProvider = { null },
+            userWantsProjectionProvider = { false },
+            onStartMediaForwarding = {},
+            onStopMediaForwarding = {},
+            onLocationProfileChanged = {},
+            onFollowModeChanged = {},
+            onZoomChanged = {},
+            onHeadingUpChanged = {},
+            onReconnectCounted = {},
+            onFatalStreamFailure = {},
+        )
+
+        pipeline.setPreviewMode(true)
+        assertFalse(pipeline.isPreviewMode())
+        registry.release()
+    }
+
     private object NoFrames : FrameStreamer {
         override suspend fun start(config: StreamerConfig) = error("Streaming should not start")
         override suspend fun submitFrame(bitmap: Bitmap) = error("No frames should be submitted")

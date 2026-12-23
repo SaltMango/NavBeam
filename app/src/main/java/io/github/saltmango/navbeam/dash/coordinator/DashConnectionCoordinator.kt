@@ -45,6 +45,7 @@ data class ConnectionCoordinatorState(
     val retryAttempt: Int = 0,
     val needsWifiOn: Boolean = false,
     val mapStreamActive: Boolean = false,
+    val isPreviewMode: Boolean = false,
 )
 
 /**
@@ -80,6 +81,8 @@ class DashConnectionCoordinator(
     private val aaActiveProvider: () -> Boolean = { false },
     private val autoConnectProvider: () -> Boolean = { true },
     private val modeGuardLock: Any = Any(),
+    private val debugPreviewEnabled: Boolean = false,
+    private val onSetPreviewMode: (Boolean) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "DashConnCoordinator"
@@ -292,7 +295,8 @@ class DashConnectionCoordinator(
             userWantsProjection ||
                 (userWantsConnection && autoStartProjectionOnConnect) ||
                 session.state.value == DashState.PROJECTING ||
-                session.state.value == DashState.STREAMING
+                session.state.value == DashState.STREAMING ||
+                _state.value.isPreviewMode
             )
 
     /** Clear any mode-conflict error banner once Android Auto is no longer active. */
@@ -305,6 +309,9 @@ class DashConnectionCoordinator(
     }
 
     fun connect(autoStartProj: Boolean = false) {
+        if (_state.value.isPreviewMode) {
+            stopProjection()
+        }
         if (!DashProfileRepository.hasProfile()) {
             synchronized(modeGuardLock) {
                 userWantsConnection = false
@@ -396,7 +403,50 @@ class DashConnectionCoordinator(
         }
     }
 
+    /**
+     * Starts a debug-only local preview stream that renders real off-screen map/navigation frames
+     * without binding dash Wi-Fi, opening UDP sockets, recording telemetry, or holding wake locks.
+     */
+    fun startLocalPreview() {
+        if (!debugPreviewEnabled) return
+        if (aaActiveProvider()) {
+            AppLog.w(TAG, "Blocked local preview: Android Auto mode is active")
+            _state.update {
+                it.copy(
+                    errorMessage = AA_ACTIVE_ERROR,
+                    mapStreamActive = isMapStreamActive(),
+                )
+            }
+            return
+        }
+        cancelReconnectGiveup()
+        cancelConnLostAlert()
+        stopRecording()
+        session.disconnect()
+        wifiManager.disconnect()
+        stopKeepAlive(appContext)
+        synchronized(modeGuardLock) {
+            userWantsConnection = false
+            userWantsProjection = true
+            autoStartProjectionOnConnect = false
+        }
+        onSetPreviewMode(true)
+        _state.update {
+            it.copy(
+                stage = LinkConnectionStage.STREAMING,
+                errorMessage = null,
+                retryAttempt = 0,
+                needsWifiOn = false,
+                mapStreamActive = true,
+                isPreviewMode = true,
+            )
+        }
+        locationTracker.start()
+        onStartActiveModeController()
+    }
+
     fun startProjection() {
+        if (_state.value.isPreviewMode) return
         val blockedByAa = synchronized(modeGuardLock) {
             val s = session.state.value
             if (s == DashState.PROJECTING || s == DashState.STREAMING) {
@@ -442,9 +492,14 @@ class DashConnectionCoordinator(
     }
 
     fun stopProjection() {
+        val wasPreview = _state.value.isPreviewMode
         synchronized(modeGuardLock) {
             userWantsProjection = false
             autoStartProjectionOnConnect = false
+        }
+        if (wasPreview) {
+            _state.update { it.copy(isPreviewMode = false) }
+            onSetPreviewMode(false)
         }
         locationTracker.stop()
         stopRecording()
@@ -510,6 +565,10 @@ class DashConnectionCoordinator(
     }
 
     private fun refreshStage() {
+        if (_state.value.isPreviewMode) {
+            _state.update { it.copy(stage = LinkConnectionStage.STREAMING, mapStreamActive = isMapStreamActive()) }
+            return
+        }
         val wifi = wifiManager.state.value.status
         val dash = session.state.value
         val stage = when {
@@ -527,14 +586,18 @@ class DashConnectionCoordinator(
 
     private fun releaseBackgroundResources(reason: String) {
         AppLog.i(TAG) { "releaseBackgroundResources: $reason" }
+        val wasPreview = _state.value.isPreviewMode
         synchronized(modeGuardLock) {
             userWantsProjection = false
             autoStartProjectionOnConnect = false
         }
+        if (wasPreview) {
+            onSetPreviewMode(false)
+        }
         onTeardownPipeline()
         locationTracker.stop()
         stopKeepAlive(appContext)
-        _state.update { it.copy(mapStreamActive = isMapStreamActive()) }
+        _state.update { it.copy(isPreviewMode = false, mapStreamActive = isMapStreamActive()) }
     }
 
     private fun giveUp(reason: String) {

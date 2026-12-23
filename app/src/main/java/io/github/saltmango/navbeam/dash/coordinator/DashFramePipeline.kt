@@ -150,6 +150,7 @@ class DashFramePipeline(
     private val mapStyleProvider: () -> DashMapStyle = { DashMapStyle.Day },
     private val osmThermalStatusProvider: () -> Boolean = { false },
     private val osmMapThemeProvider: () -> OsmMapTheme? = { null },
+    private val previewFrameStreamer: FrameStreamer? = null,
 ) : NavigationModeContext, RenderingContext {
 
     companion object {
@@ -181,10 +182,24 @@ class DashFramePipeline(
     @Volatile private var activeModeController: NavigationModeController = mapModeController
 
     private var useSoftwareEncoder = false
+    @Volatile private var previewMode = false
     @Volatile private var thermalThrottled = false
     private var stoppedTimeMs = 0L
     private var lastProfileTransitionTime = 0L
     private var lastGpsWakeAtMs = 0L
+
+    private fun currentStreamer(): FrameStreamer =
+        if (previewMode && previewFrameStreamer != null) previewFrameStreamer else frameStreamer
+
+    fun setPreviewMode(enabled: Boolean) {
+        val next = enabled && previewFrameStreamer != null
+        if (previewMode && !next) {
+            previewFrameStreamer?.stop()
+        }
+        previewMode = next
+    }
+
+    fun isPreviewMode(): Boolean = previewMode
 
     private val frameLock = Any()
     private var mapStreamRunning = false
@@ -353,7 +368,7 @@ class DashFramePipeline(
             customBitrateKbps = customBitrateProvider,
         )
         if (targetBitrate > 0) {
-            frameStreamer.updateBitrate(targetBitrate)
+            currentStreamer().updateBitrate(targetBitrate)
         }
         val targetFrameDurationMs = MotionProfileEvaluator.resolveFrameDurationMs(
             profile = effectiveProfile,
@@ -363,7 +378,7 @@ class DashFramePipeline(
             thermalThrottled = thermalThrottled,
             customFps = customFpsProvider,
         )
-        frameStreamer.setFrameDuration(targetFrameDurationMs)
+        currentStreamer().setFrameDuration(targetFrameDurationMs)
         if (effectiveProfile != MotionProfile.DISCONNECTED && oldProfile != effectiveProfile) {
             mapModeController.requestImmediateFrame()
         }
@@ -371,7 +386,7 @@ class DashFramePipeline(
     }
 
     fun getStreamerMetricsOrNull(): StreamerMetrics? =
-        runCatching { frameStreamer.getMetrics() }.getOrNull()
+        runCatching { currentStreamer().getMetrics() }.getOrNull()
 
     // ── NavigationModeContext ─────────────────────────────────────────────
 
@@ -427,12 +442,12 @@ class DashFramePipeline(
             rtpPayloadType = disp.rtpPayloadType,
             forceSoftware = forceSoftware,
         )
-        frameStreamer.start(config)
+        currentStreamer().start(config)
         synchronized(frameLock) { mapStreamRunning = true }
     }
 
     override fun stopStreamPipeline() {
-        frameStreamer.stop()
+        currentStreamer().stop()
         synchronized(frameLock) {
             mapStreamRunning = false
             activeMapSystem.value.dashRenderer.onStreamStopped()
@@ -447,22 +462,23 @@ class DashFramePipeline(
     }
 
     override fun updateBitrate(bitrate: Int) {
-        frameStreamer.updateBitrate(bitrate)
+        currentStreamer().updateBitrate(bitrate)
     }
 
     override fun setFrameDuration(durationMs: Long) {
-        frameStreamer.setFrameDuration(durationMs)
+        currentStreamer().setFrameDuration(durationMs)
     }
 
     override suspend fun renderAndSubmitFrame() {
         if (!userWantsProjectionProvider()) return
 
-        val hasPreviewSubscribers = _previewFrame.subscriptionCount.value > 0
+        val streamer = currentStreamer()
+        val hasPreviewSubscribers = previewMode || _previewFrame.subscriptionCount.value > 0
         val useDirectCanvas = !hasPreviewSubscribers && !useSoftwareEncoder
 
         if (debugBlackFrameMode || navModeProvider() == "Arrow") {
             if (useDirectCanvas) {
-                frameStreamer.submitDraw { canvas -> canvas.drawColor(Color.BLACK) }
+                streamer.submitDraw { canvas -> canvas.drawColor(Color.BLACK) }
             } else {
                 val bmp = synchronized(frameLock) {
                     if (!mapStreamRunning) return
@@ -471,7 +487,7 @@ class DashFramePipeline(
                         if (hasPreviewSubscribers) publishPreviewBitmapLocked(it)
                     }
                 } ?: return
-                frameStreamer.submitFrame(bmp)
+                streamer.submitFrame(bmp)
             }
         } else if (useDirectCanvas) {
             val tickResult = synchronized(frameLock) {
@@ -482,7 +498,7 @@ class DashFramePipeline(
             if (frame != null) {
                 val renderer = tickResult.renderer
                 renderer.prepareFrame(frame)
-                frameStreamer.submitDraw { canvas ->
+                streamer.submitDraw { canvas ->
                     renderer.draw(canvas, frame)
                 }
             }
@@ -493,10 +509,10 @@ class DashFramePipeline(
                 tick(drawIntoBitmap = true, publishPreview = hasPreviewSubscribers)
                 frameBitmap
             } ?: return
-            frameStreamer.submitFrame(bmp)
+            streamer.submitFrame(bmp)
         }
 
-        if (session.state.value == DashState.PROJECTING) {
+        if (!previewMode && session.state.value == DashState.PROJECTING) {
             session.startStreaming()
         }
     }
@@ -523,13 +539,13 @@ class DashFramePipeline(
 
     override fun useSoftwareEncoder(): Boolean = useSoftwareEncoder
 
-    override fun isStreamingActive(): Boolean = frameStreamer.isRunning()
+    override fun isStreamingActive(): Boolean = currentStreamer().isRunning()
 
     override fun isThermalThrottled(): Boolean {
         val throttled = activeMapSystem.value.mode == MapProviderMode.OSM && osmThermalStatusProvider()
         if (throttled != thermalThrottled) {
             thermalThrottled = throttled
-            if (frameStreamer.isRunning()) applyMotionProfile(_motionProfile.value, force = true)
+            if (currentStreamer().isRunning()) applyMotionProfile(_motionProfile.value, force = true)
         }
         return throttled
     }
@@ -537,7 +553,9 @@ class DashFramePipeline(
     override fun currentMotionProfile(): MotionProfile = _motionProfile.value
 
     override fun startMediaForwarding() {
-        onStartMediaForwarding()
+        if (!previewMode) {
+            onStartMediaForwarding()
+        }
     }
 
     override fun getCustomFps(profile: String): Int = customFpsProvider(profile)

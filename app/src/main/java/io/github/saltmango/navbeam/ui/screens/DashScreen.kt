@@ -33,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
@@ -67,7 +68,14 @@ fun DashScreen(
     val context = LocalContext.current
     val colors = NavBeamTheme.colors
 
-    val isCircle = activeProfile.display.shape == DisplayShape.CIRCLE
+    val effectiveDisplayShape = if (ui.isPreviewMode && !activeProfile.isConfigured) {
+        DisplayShape.CIRCLE
+    } else {
+        activeProfile.display.shape
+    }
+    val effectiveDisplayWidth = if (ui.isPreviewMode && !activeProfile.isConfigured) 526 else activeProfile.display.width
+    val effectiveDisplayHeight = if (ui.isPreviewMode && !activeProfile.isConfigured) 300 else activeProfile.display.height
+    val isCircle = effectiveDisplayShape == DisplayShape.CIRCLE
 
     var showQuickSettings by remember { mutableStateOf(false) }
     var showRawFrame by remember { mutableStateOf(false) }
@@ -201,7 +209,11 @@ fun DashScreen(
                             NavBeamChip(ui.thermal, if (ui.thermal == "Warm") ChipTone.Warn else ChipTone.Alert)
                         }
                         when (ui.stage) {
-                            ConnStage.STREAMING -> NavBeamChip("LIVE", ChipTone.Primary, dot = true)
+                            ConnStage.STREAMING -> if (ui.isPreviewMode) {
+                                NavBeamChip("PREVIEW", ChipTone.Warn, dot = true)
+                            } else {
+                                NavBeamChip("LIVE", ChipTone.Primary, dot = true)
+                            }
                             ConnStage.WIFI, ConnStage.AUTH -> NavBeamChip("Connecting…", ChipTone.Neutral)
                             ConnStage.OFFLINE -> NavBeamChip("Offline", ChipTone.Off)
                             else -> {}
@@ -257,22 +269,33 @@ fun DashScreen(
                                     }
                                 }
                                 if (ui.stage == ConnStage.OFFLINE || ui.stage == ConnStage.ERROR) {
-                                    NavBeamButton(
-                                        label = "Connect",
-                                        onClick = {
-                                            if (!appViewModel.isWifiEnabled()) {
-                                                vm.connect()
-                                                runCatching { context.startActivity(appViewModel.wifiPanelIntent()) }
-                                            } else if (hasEssentialPermissions()) {
-                                                connectWithBackgroundCheck()
-                                            } else {
-                                                permissionLauncher.launch(requestedPermissions)
-                                            }
-                                        },
-                                        icon = NavBeamIcons.Wifi,
-                                        variant = BtnVariant.Primary,
-                                        size = BtnSize.Sm,
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (BuildConfig.DEBUG) {
+                                            NavBeamButton(
+                                                label = "Preview",
+                                                onClick = { vm.startLocalPreview() },
+                                                variant = BtnVariant.Secondary,
+                                                size = BtnSize.Sm,
+                                                enabled = !ui.aaActive,
+                                            )
+                                        }
+                                        NavBeamButton(
+                                            label = "Connect",
+                                            onClick = {
+                                                if (!appViewModel.isWifiEnabled()) {
+                                                    vm.connect()
+                                                    runCatching { context.startActivity(appViewModel.wifiPanelIntent()) }
+                                                } else if (hasEssentialPermissions()) {
+                                                    connectWithBackgroundCheck()
+                                                } else {
+                                                    permissionLauncher.launch(requestedPermissions)
+                                                }
+                                            },
+                                            icon = NavBeamIcons.Wifi,
+                                            variant = BtnVariant.Primary,
+                                            size = BtnSize.Sm,
+                                        )
+                                    }
                                 } else if (ui.stage == ConnStage.CONNECTED) {
                                     NavBeamButton(
                                         label = if (ui.aaActive) "Stop AA First" else "Start",
@@ -360,9 +383,9 @@ fun DashScreen(
                     }
 
                     DashClusterPreview(
-                        displayShape = activeProfile.display.shape,
-                        displayWidth = activeProfile.display.width,
-                        displayHeight = activeProfile.display.height,
+                        displayShape = effectiveDisplayShape,
+                        displayWidth = effectiveDisplayWidth,
+                        displayHeight = effectiveDisplayHeight,
                         stage = ui.stage,
                         gpsStatus = ui.gpsStatus,
                         thermal = ui.thermal,
@@ -602,11 +625,15 @@ fun DashScreen(
                         .padding(16.dp),
                 ) {
                     NavBeamButton(
-                        "Stop Navigation",
+                        if (ui.isPreviewMode) "Stop Preview" else "Stop Navigation",
                         onClick = {
-                            vm.stopProjection()
-                            vm.exitNavigation()
-                            onStopNavigation?.invoke()
+                            if (ui.isPreviewMode) {
+                                vm.stopProjection()
+                            } else {
+                                vm.stopProjection()
+                                vm.exitNavigation()
+                                onStopNavigation?.invoke()
+                            }
                         },
                         icon = NavBeamIcons.Power,
                         variant = BtnVariant.Danger,

@@ -184,8 +184,12 @@ class DashModeMutualExclusionTest {
         dispatcher: CoroutineDispatcher,
         wifi: FakeDashWifiPort,
         aaActive: () -> Boolean,
+        debugPreviewEnabled: Boolean = false,
+        onSetPreviewMode: (Boolean) -> Unit = {},
         onActiveControllerStart: () -> Unit = {},
         onTeardown: () -> Unit = {},
+        startKeepAlive: () -> Unit = {},
+        stopKeepAlive: () -> Unit = {},
     ): Pair<DashConnectionCoordinator, DashSession> {
         val ctx = FakeContext()
         val dispatchers = testDispatchers(dispatcher)
@@ -226,9 +230,11 @@ class DashModeMutualExclusionTest {
             navModeProvider = { "Map" },
             streamQualityProvider = { "Balanced" },
             thermalThrottledProvider = { false },
-            startKeepAlive = {},
-            stopKeepAlive = {},
+            startKeepAlive = { startKeepAlive() },
+            stopKeepAlive = { stopKeepAlive() },
             aaActiveProvider = aaActive,
+            debugPreviewEnabled = debugPreviewEnabled,
+            onSetPreviewMode = onSetPreviewMode,
         )
         coordinator.bind()
         return coordinator to session
@@ -357,6 +363,133 @@ class DashModeMutualExclusionTest {
         assertFalse(coordinator.isMapStreamActive())
         assertFalse(coordinator.state.value.mapStreamActive)
         assertEquals(0, activeControllerStarts)
+
+        coordinator.disconnect()
+    }
+
+    @Test
+    fun startLocalPreview_isNoOpWhenDisabled() = runTest {
+        seedTestProfile()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val wifi = FakeDashWifiPort()
+        var previewCalls = 0
+        var activeStarts = 0
+        val (coordinator, _) = createCoordinator(
+            scope = this,
+            dispatcher = dispatcher,
+            wifi = wifi,
+            aaActive = { false },
+            debugPreviewEnabled = false,
+            onSetPreviewMode = { previewCalls++ },
+            onActiveControllerStart = { activeStarts++ },
+        )
+
+        coordinator.startLocalPreview()
+        runCurrent()
+
+        assertEquals(LinkConnectionStage.OFFLINE, coordinator.state.value.stage)
+        assertFalse(coordinator.state.value.isPreviewMode)
+        assertFalse(coordinator.isMapStreamActive())
+        assertEquals(0, previewCalls)
+        assertEquals(0, activeStarts)
+        assertEquals(0, wifi.connectCalls)
+    }
+
+    @Test
+    fun startLocalPreview_isBlockedWhileAaActive() = runTest {
+        seedTestProfile()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val wifi = FakeDashWifiPort()
+        val previewEvents = mutableListOf<Boolean>()
+        var activeStarts = 0
+        val (coordinator, _) = createCoordinator(
+            scope = this,
+            dispatcher = dispatcher,
+            wifi = wifi,
+            aaActive = { true },
+            debugPreviewEnabled = true,
+            onSetPreviewMode = { previewEvents += it },
+            onActiveControllerStart = { activeStarts++ },
+        )
+
+        coordinator.startLocalPreview()
+        runCurrent()
+
+        assertEquals(LinkConnectionStage.OFFLINE, coordinator.state.value.stage)
+        assertFalse(coordinator.state.value.isPreviewMode)
+        assertFalse(coordinator.isMapStreamActive())
+        assertEquals(DashConnectionCoordinator.AA_ACTIVE_ERROR, coordinator.state.value.errorMessage)
+        assertTrue(previewEvents.isEmpty())
+        assertEquals(0, activeStarts)
+        assertEquals(0, wifi.connectCalls)
+    }
+
+    @Test
+    fun startLocalPreview_runsWithoutWifiOrKeepAlive_andExitsCleanlyOnStopOrConnect() = runTest {
+        seedTestProfile()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val wifi = FakeDashWifiPort()
+        val previewEvents = mutableListOf<Boolean>()
+        var activeStarts = 0
+        var teardowns = 0
+        var keepAliveStarts = 0
+        var keepAliveStops = 0
+        val (coordinator, session) = createCoordinator(
+            scope = this,
+            dispatcher = dispatcher,
+            wifi = wifi,
+            aaActive = { false },
+            debugPreviewEnabled = true,
+            onSetPreviewMode = { previewEvents += it },
+            onActiveControllerStart = { activeStarts++ },
+            onTeardown = { teardowns++ },
+            startKeepAlive = { keepAliveStarts++ },
+            stopKeepAlive = { keepAliveStops++ },
+        )
+
+        coordinator.startLocalPreview()
+        runCurrent()
+
+        assertEquals(LinkConnectionStage.STREAMING, coordinator.state.value.stage)
+        assertTrue(coordinator.state.value.isPreviewMode)
+        assertTrue(coordinator.state.value.mapStreamActive)
+        assertTrue(coordinator.isMapStreamActive())
+        assertEquals(DashState.IDLE, session.state.value)
+        assertEquals(0, wifi.connectCalls)
+        assertTrue(wifi.disconnectCalls >= 1)
+        assertEquals(0, keepAliveStarts)
+        assertTrue(keepAliveStops >= 1)
+        assertEquals(listOf(true), previewEvents)
+        assertEquals(1, activeStarts)
+
+        // Real startProjection() is ignored while preview mode owns the pipeline.
+        coordinator.startProjection()
+        assertEquals(1, activeStarts)
+        assertEquals(0, keepAliveStarts)
+
+        // stopProjection() leaves preview mode cleanly back to OFFLINE.
+        coordinator.stopProjection()
+        runCurrent()
+
+        assertEquals(LinkConnectionStage.OFFLINE, coordinator.state.value.stage)
+        assertFalse(coordinator.state.value.isPreviewMode)
+        assertFalse(coordinator.state.value.mapStreamActive)
+        assertFalse(coordinator.isMapStreamActive())
+        assertEquals(listOf(true, false), previewEvents)
+        assertTrue(teardowns >= 1)
+
+        // Calling connect() during active preview mode exits preview mode before connecting Wi-Fi.
+        coordinator.startLocalPreview()
+        runCurrent()
+        assertTrue(coordinator.state.value.isPreviewMode)
+
+        coordinator.connect(autoStartProj = true)
+        runCurrent()
+
+        assertFalse(coordinator.state.value.isPreviewMode)
+        assertEquals(listOf(true, false, true, false), previewEvents)
+        assertEquals(1, wifi.connectCalls)
+        assertEquals(1, keepAliveStarts)
 
         coordinator.disconnect()
     }

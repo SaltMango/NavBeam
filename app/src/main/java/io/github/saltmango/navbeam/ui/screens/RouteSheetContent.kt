@@ -807,6 +807,7 @@ fun RouteConnectingOverlay(
     onCancel: () -> Unit,
     onLoadProfile: () -> Unit,
     onReconnect: () -> Unit,
+    onPreview: (() -> Unit)? = null,
 ) {
     val colors = NavBeamTheme.colors
     var reachedAuth by remember { mutableStateOf(dashUi.stage == ConnStage.AUTH || dashUi.stage == ConnStage.CONNECTED) }
@@ -981,6 +982,16 @@ fun RouteConnectingOverlay(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                }
+                if (onPreview != null) {
+                    Spacer(Modifier.height(10.dp))
+                    NavBeamButton(
+                        label = if (freeMap) "Preview Map (No Dash)" else "Preview Route (No Dash)",
+                        onClick = onPreview,
+                        variant = BtnVariant.Secondary,
+                        size = BtnSize.Sm,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }

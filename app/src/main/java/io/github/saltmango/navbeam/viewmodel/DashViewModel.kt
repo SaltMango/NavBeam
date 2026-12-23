@@ -87,6 +87,7 @@ data class DashUiState(
     val nextTurnDistanceM: Double? = null,
     val aaActive: Boolean = false,
     val mapStreamActive: Boolean = false,
+    val isPreviewMode: Boolean = false,
 )
 
 /** Settings abstraction injected into [DashViewModel] to avoid Android Context dependencies. */
@@ -206,6 +207,7 @@ class DashViewModel(
                         nextTurnDistanceM = nav.nextTurnDistanceM,
                         aaActive = aa.isActive,
                         mapStreamActive = conn.mapStreamActive,
+                        isPreviewMode = conn.isPreviewMode,
                     )
                 }
 
@@ -233,6 +235,8 @@ class DashViewModel(
     fun connect(autoStartProj: Boolean = false) = connectionCoordinator.connect(autoStartProj)
 
     fun startProjection() = connectionCoordinator.startProjection()
+
+    fun startLocalPreview() = connectionCoordinator.startLocalPreview()
 
     fun stopProjection() = connectionCoordinator.stopProjection()
 

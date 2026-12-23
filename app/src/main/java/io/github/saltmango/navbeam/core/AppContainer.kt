@@ -32,7 +32,10 @@ import io.github.saltmango.navbeam.dash.profile.ProfileFileImporter
 import io.github.saltmango.navbeam.dash.profile.ProfileUrlImporter
 import io.github.saltmango.navbeam.dash.render.CameraController
 import io.github.saltmango.navbeam.dash.render.DefaultCameraController
+import io.github.saltmango.navbeam.dash.profile.DisplayConfig
+import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import io.github.saltmango.navbeam.dash.video.H264FrameStreamer
+import io.github.saltmango.navbeam.dash.video.PreviewOnlyFrameStreamer
 import io.github.saltmango.navbeam.diagnostics.DiagExporter
 import io.github.saltmango.navbeam.diagnostics.DiagLogStore
 import io.github.saltmango.navbeam.media.CallController
@@ -212,6 +215,22 @@ class AppContainer(context: Context) {
 
     val cameraController: CameraController by lazy { DefaultCameraController(timeSource) }
     val frameStreamer: H264FrameStreamer by lazy { H264FrameStreamer(appDispatchers, timeSource) }
+    private val previewFrameStreamer: PreviewOnlyFrameStreamer? by lazy {
+        if (BuildConfig.DEBUG) PreviewOnlyFrameStreamer() else null
+    }
+    private val previewFallbackProfile: DashProfile by lazy {
+        DashProfile(
+            display = DisplayConfig(
+                width = 526,
+                height = 300,
+                shape = DisplayShape.CIRCLE,
+                frameDurationActiveMs = 100L,
+                frameDurationIdleMs = 250L,
+                activeBitrateBps = 600_000,
+                idleBitrateBps = 250_000,
+            ),
+        )
+    }
     private val projectionModeLock = Any()
 
     val aaController: io.github.saltmango.navbeam.aa.AaController by lazy {
@@ -691,7 +710,14 @@ class AppContainer(context: Context) {
             scope = applicationScope,
             dispatchers = appDispatchers,
             timeSource = timeSource,
-            profileProvider = { DashProfileRepository.activeProfile.value },
+            profileProvider = {
+                val active = DashProfileRepository.activeProfile.value
+                if (BuildConfig.DEBUG && dashConnectionCoordinator.state.value.isPreviewMode && !active.isConfigured) {
+                    previewFallbackProfile
+                } else {
+                    active
+                }
+            },
             streamQualityProvider = { SettingsStore.getStreamQuality(appContext) },
             navModeProvider = { SettingsStore.getNavMode(appContext) },
             mapStyleProvider = {
@@ -759,6 +785,7 @@ class AppContainer(context: Context) {
             onHeadingUpChanged = { headingUp -> onHeadingUpChanged?.invoke(headingUp) },
             onReconnectCounted = { dashConnectionCoordinator.incrementReconnectCount() },
             onFatalStreamFailure = { dashConnectionCoordinator.stopProjection() },
+            previewFrameStreamer = previewFrameStreamer,
         )
     }
 
@@ -800,6 +827,8 @@ class AppContainer(context: Context) {
             aaActiveProvider = { aaController.isModeActive() },
             autoConnectProvider = { SettingsStore.getAutoConnect(appContext) },
             modeGuardLock = projectionModeLock,
+            debugPreviewEnabled = BuildConfig.DEBUG,
+            onSetPreviewMode = { enabled -> dashFramePipeline.setPreviewMode(enabled) },
         )
     }
 
