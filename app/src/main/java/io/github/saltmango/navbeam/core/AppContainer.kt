@@ -55,6 +55,11 @@ import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import io.github.saltmango.navbeam.nav.voice.VoiceMode
+import io.github.saltmango.navbeam.maps.JourneyMapImageRenderer
+import io.github.saltmango.navbeam.maps.JourneyMapRepository
+import io.github.saltmango.navbeam.maps.JourneyMapSaveResult
+import io.github.saltmango.navbeam.maps.JourneyMapStore
+import io.github.saltmango.navbeam.maps.SqliteJourneyMapStore
 import io.github.saltmango.navbeam.rides.RideRepository
 import io.github.saltmango.navbeam.rides.RideStore
 import io.github.saltmango.navbeam.rides.SqliteRideStore
@@ -107,6 +112,36 @@ class AppContainer(context: Context) {
     val savedRouteStore: SavedRouteStore by lazy { SqliteSavedRouteStore(db) }
     val recentPlaceStore: RecentPlaceStore by lazy { SharedPrefsRecentPlaceStore(appContext) }
     val rideStore: RideStore by lazy { SqliteRideStore(db) }
+    val journeyMapStore: JourneyMapStore by lazy { SqliteJourneyMapStore(db) }
+
+    private val _journeyMapEvents = kotlinx.coroutines.flow.MutableSharedFlow<JourneyMapSaveResult>(extraBufferCapacity = 8)
+    val journeyMapEvents: kotlinx.coroutines.flow.SharedFlow<JourneyMapSaveResult> = _journeyMapEvents
+
+    val journeyMapImageRenderer: JourneyMapImageRenderer by lazy {
+        JourneyMapImageRenderer(
+            context = appContext,
+            osmArchivesProvider = {
+                // Only invoke MapLibre archive rendering when OSM mode is already active so Google
+                // mode never triggers unnecessary native MapLibre library initialization.
+                if (mapSystems.activeSystem.value.mode == MapProviderMode.OSM) {
+                    osmSystem.archivesProvider()
+                } else {
+                    emptyList()
+                }
+            },
+        )
+    }
+
+    val journeyMapRepository: JourneyMapRepository by lazy {
+        JourneyMapRepository.createAndroid(
+            context = appContext,
+            store = journeyMapStore,
+            renderPoster = journeyMapImageRenderer::renderToFile,
+            resolveLocationName = RideRepository.geocoderResolver(appContext, appDispatchers),
+            scope = applicationScope,
+            dispatchers = appDispatchers,
+        )
+    }
 
     val navigationRepository: NavigationRepository by lazy {
         NavigationRepository(
@@ -343,6 +378,8 @@ class AppContainer(context: Context) {
             override fun setCustomFps(profile: String, value: Int) = SettingsStore.setCustomFps(appContext, profile, value)
             override fun getCustomBitrate(profile: String): Int = SettingsStore.getCustomBitrate(appContext, profile)
             override fun setCustomBitrate(profile: String, value: Int) = SettingsStore.setCustomBitrate(appContext, profile, value)
+            override fun getCastTrackerMode(): Boolean = SettingsStore.getCastTrackerMode(appContext)
+            override fun setCastTrackerMode(enabled: Boolean) = SettingsStore.setCastTrackerMode(appContext, enabled)
         }
     }
 
@@ -829,6 +866,16 @@ class AppContainer(context: Context) {
             modeGuardLock = projectionModeLock,
             debugPreviewEnabled = BuildConfig.DEBUG,
             onSetPreviewMode = { enabled -> dashFramePipeline.setPreviewMode(enabled) },
+            journeyMapRepo = journeyMapRepository,
+            unitsProvider = { SettingsStore.getUnits(appContext) },
+            routeColorProvider = ::resolveRouteColorInt,
+            mapStyleProvider = {
+                SettingsStore.getDashStyle(appContext).resolve(
+                    appContext.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                        android.content.res.Configuration.UI_MODE_NIGHT_YES,
+                )
+            },
+            onJourneyMapResult = { result -> _journeyMapEvents.tryEmit(result) },
         )
     }
 

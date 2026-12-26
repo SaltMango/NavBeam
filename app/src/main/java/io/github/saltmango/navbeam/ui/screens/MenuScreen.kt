@@ -193,6 +193,13 @@ fun MenuScreen(
                     icon = NavBeamIcons.History,
                     onClick = { onNavigate("rides") },
                 )
+                NavBeamDivider(Modifier.padding(horizontal = 6.dp))
+                NavBeamRow(
+                    title = "Saved Maps",
+                    sub = "Journey maps from cast tracker · view & share",
+                    icon = NavBeamIcons.Map,
+                    onClick = { onNavigate("saved_maps") },
+                )
             }
 
             NavBeamSection("Map & Routing API") {

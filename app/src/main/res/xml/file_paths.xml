@@ -6,4 +6,8 @@
     <cache-path name="diag" path="diag/" />
     <!-- Exported hardware profile files (.navbeam) shared via FileProvider. -->
     <cache-path name="shared_profiles" path="shared_profiles/" />
+    <!-- Saved journey map poster images shared via FileProvider. -->
+    <files-path name="saved_maps" path="saved_maps/" />
+    <!-- Exported GPX journey tracks shared via FileProvider. -->
+    <cache-path name="shared_maps" path="shared_maps/" />
 </paths>

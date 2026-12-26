@@ -19,7 +19,12 @@ import io.github.saltmango.navbeam.dash.link.DashWifiConfig
 import io.github.saltmango.navbeam.dash.link.DashWifiPort
 import io.github.saltmango.navbeam.dash.link.WifiConnStatus
 import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
+import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.dash.video.StreamerMetrics
+import io.github.saltmango.navbeam.maps.JourneyMapRecorder
+import io.github.saltmango.navbeam.maps.JourneyMapRepository
+import io.github.saltmango.navbeam.maps.JourneyMapSaveResult
+import io.github.saltmango.navbeam.maps.JourneyMapStyle
 import io.github.saltmango.navbeam.nav.location.LocationTracker
 import io.github.saltmango.navbeam.nav.voice.VoiceManager
 import io.github.saltmango.navbeam.rides.RideRecorder
@@ -46,6 +51,10 @@ data class ConnectionCoordinatorState(
     val needsWifiOn: Boolean = false,
     val mapStreamActive: Boolean = false,
     val isPreviewMode: Boolean = false,
+    val isTrackingJourney: Boolean = false,
+    val trackedDistanceM: Double = 0.0,
+    val trackedDurationSec: Long = 0L,
+    val trackedPointCount: Int = 0,
 )
 
 /**
@@ -83,6 +92,11 @@ class DashConnectionCoordinator(
     private val modeGuardLock: Any = Any(),
     private val debugPreviewEnabled: Boolean = false,
     private val onSetPreviewMode: (Boolean) -> Unit = {},
+    private val journeyMapRepo: JourneyMapRepository? = null,
+    private val unitsProvider: () -> String = { "Kilometres" },
+    private val routeColorProvider: () -> Int = { io.github.saltmango.navbeam.maps.JourneyMap.DEFAULT_ROUTE_COLOR_ARGB },
+    private val mapStyleProvider: () -> DashMapStyle = { DashMapStyle.Night },
+    private val onJourneyMapResult: (JourneyMapSaveResult) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "DashConnCoordinator"
@@ -96,6 +110,9 @@ class DashConnectionCoordinator(
 
     private val appContext = context.applicationContext
     private val recorder = RideRecorder()
+    private val journeyRecorder = JourneyMapRecorder(timeSource)
+    @Volatile private var requestedTrackJourney = false
+    private var journeyRecordJob: Job? = null
 
     private val _state = MutableStateFlow(
         ConnectionCoordinatorState(
@@ -201,6 +218,7 @@ class DashConnectionCoordinator(
                     }
                     WifiConnStatus.ERROR -> {
                         stopRecording()
+                        stopJourneyRecording()
                         userWantsConnection = false
                         releaseBackgroundResources("wifi error: ${ws.error}")
                         session.disconnect()
@@ -308,7 +326,7 @@ class DashConnectionCoordinator(
         }
     }
 
-    fun connect(autoStartProj: Boolean = false) {
+    fun connect(autoStartProj: Boolean = false, trackJourney: Boolean = false) {
         if (_state.value.isPreviewMode) {
             stopProjection()
         }
@@ -317,6 +335,7 @@ class DashConnectionCoordinator(
                 userWantsConnection = false
                 autoStartProjectionOnConnect = false
             }
+            requestedTrackJourney = false
             authAttempts = 0
             _state.update {
                 it.copy(
@@ -337,6 +356,7 @@ class DashConnectionCoordinator(
                 } else {
                     userWantsConnection = true
                     autoStartProjectionOnConnect = true
+                    requestedTrackJourney = trackJourney
                     false
                 }
             }
@@ -354,6 +374,7 @@ class DashConnectionCoordinator(
             synchronized(modeGuardLock) {
                 userWantsConnection = true
                 autoStartProjectionOnConnect = false
+                requestedTrackJourney = trackJourney
             }
         }
         authAttempts = 0
@@ -406,8 +427,10 @@ class DashConnectionCoordinator(
     /**
      * Starts a debug-only local preview stream that renders real off-screen map/navigation frames
      * without binding dash Wi-Fi, opening UDP sockets, recording telemetry, or holding wake locks.
+     * When [trackJourney] is enabled, opt-in journey map tracking still records GPS fixes so the
+     * Saved Maps flow can be validated without a physical dash.
      */
-    fun startLocalPreview() {
+    fun startLocalPreview(trackJourney: Boolean = false) {
         if (!debugPreviewEnabled) return
         if (aaActiveProvider()) {
             AppLog.w(TAG, "Blocked local preview: Android Auto mode is active")
@@ -422,6 +445,7 @@ class DashConnectionCoordinator(
         cancelReconnectGiveup()
         cancelConnLostAlert()
         stopRecording()
+        stopJourneyRecording()
         session.disconnect()
         wifiManager.disconnect()
         stopKeepAlive(appContext)
@@ -430,6 +454,7 @@ class DashConnectionCoordinator(
             userWantsProjection = true
             autoStartProjectionOnConnect = false
         }
+        requestedTrackJourney = trackJourney
         onSetPreviewMode(true)
         _state.update {
             it.copy(
@@ -442,15 +467,38 @@ class DashConnectionCoordinator(
             )
         }
         locationTracker.start()
+        if (trackJourney) {
+            startJourneyRecording()
+        }
         onStartActiveModeController()
     }
 
-    fun startProjection() {
+    /** Enables or stops opt-in journey tracking during an active stream or preview session. */
+    fun setJourneyTracking(enabled: Boolean) {
+        requestedTrackJourney = enabled
+        val streamingNow = _state.value.stage == LinkConnectionStage.STREAMING ||
+            _state.value.isPreviewMode ||
+            session.state.value == DashState.PROJECTING ||
+            session.state.value == DashState.STREAMING
+        if (enabled && streamingNow) {
+            startJourneyRecording()
+        } else if (!enabled && journeyRecorder.isRecording) {
+            stopJourneyRecording()
+        }
+    }
+
+    fun startProjection(trackJourney: Boolean? = null) {
+        if (trackJourney != null) {
+            requestedTrackJourney = trackJourney
+        }
         if (_state.value.isPreviewMode) return
         val blockedByAa = synchronized(modeGuardLock) {
             val s = session.state.value
             if (s == DashState.PROJECTING || s == DashState.STREAMING) {
                 autoStartProjectionOnConnect = false
+                if (requestedTrackJourney && !journeyRecorder.isRecording) {
+                    startJourneyRecording()
+                }
                 return
             }
             if (s != DashState.CONNECTED) {
@@ -488,6 +536,9 @@ class DashConnectionCoordinator(
         startKeepAlive(appContext)
         locationTracker.start()
         startRecording()
+        if (requestedTrackJourney) {
+            startJourneyRecording()
+        }
         onStartActiveModeController()
     }
 
@@ -503,6 +554,7 @@ class DashConnectionCoordinator(
         }
         locationTracker.stop()
         stopRecording()
+        stopJourneyRecording()
         onTeardownPipeline()
         refreshStage()
     }
@@ -522,6 +574,7 @@ class DashConnectionCoordinator(
 
     fun shutdown() {
         stopRecording()
+        stopJourneyRecording()
         session.disconnect()
         wifiManager.disconnect()
         releaseBackgroundResources("viewModel cleared")
@@ -713,6 +766,85 @@ class DashConnectionCoordinator(
 
         rideRepo.addRide(ride)
         AppLog.i(TAG) { "Ride saved: ${"%.1f".format(ride.distanceKm)} km, ${ride.durationSec}s" }
+    }
+
+    private fun startJourneyRecording() {
+        if (journeyRecorder.isRecording) return
+        journeyRecorder.start()
+        _state.update {
+            it.copy(
+                isTrackingJourney = true,
+                trackedDistanceM = 0.0,
+                trackedDurationSec = 0L,
+                trackedPointCount = 0,
+            )
+        }
+        journeyRecordJob = scope.launch(dispatchers.default) {
+            locationTracker.location.collect { loc ->
+                if (loc != null) {
+                    val alt = if (loc.hasAltitude()) loc.altitude else null
+                    val snap = journeyRecorder.add(
+                        lat = loc.latitude,
+                        lng = loc.longitude,
+                        speedMps = loc.speed,
+                        accuracyM = loc.accuracy,
+                        altitudeM = alt,
+                        timeMs = loc.time,
+                    )
+                    if (snap != null) {
+                        _state.update {
+                            it.copy(
+                                isTrackingJourney = snap.active,
+                                trackedDistanceM = snap.distanceMeters,
+                                trackedDurationSec = snap.durationSec,
+                                trackedPointCount = snap.pointCount,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopJourneyRecording() {
+        journeyRecordJob?.cancel()
+        journeyRecordJob = null
+        requestedTrackJourney = false
+        if (!journeyRecorder.isRecording) {
+            if (_state.value.isTrackingJourney) {
+                _state.update {
+                    it.copy(
+                        isTrackingJourney = false,
+                        trackedDistanceM = 0.0,
+                        trackedDurationSec = 0L,
+                        trackedPointCount = 0,
+                    )
+                }
+            }
+            return
+        }
+        val style = if (mapStyleProvider() == DashMapStyle.Night) JourneyMapStyle.DARK else JourneyMapStyle.LIGHT
+        val recorded = journeyRecorder.stop(
+            style = style,
+            routeColorArgb = routeColorProvider(),
+        )
+        _state.update {
+            it.copy(
+                isTrackingJourney = false,
+                trackedDistanceM = 0.0,
+                trackedDurationSec = 0L,
+                trackedPointCount = 0,
+            )
+        }
+        if (recorded == null) {
+            onJourneyMapResult(JourneyMapSaveResult.TooShort)
+            return
+        }
+        val repo = journeyMapRepo ?: return
+        repo.saveFromRecording(recorded, unitsProvider()) { saved ->
+            onJourneyMapResult(JourneyMapSaveResult.Saved(saved))
+        }
+        AppLog.i(TAG) { "Journey map queued: ${"%.2f".format(recorded.distanceKm)} km, ${recorded.pointCount} pts" }
     }
 
     private data class BatteryState(val level: Int, val temp: Double)

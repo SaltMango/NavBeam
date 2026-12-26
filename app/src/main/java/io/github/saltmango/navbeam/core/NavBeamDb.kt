@@ -12,7 +12,7 @@ import java.util.UUID
  * and `rides/RideStore.kt`. All calls are synchronous; callers execute them off the Main thread.
  */
 class NavBeamDb private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "navbeam.db", null, 10) {
+    SQLiteOpenHelper(context.applicationContext, "navbeam.db", null, 11) {
 
     companion object {
         @Volatile private var instance: NavBeamDb? = null
@@ -41,6 +41,33 @@ class NavBeamDb private constructor(context: Context) :
                  return_route_json TEXT NOT NULL DEFAULT '',
                  is_downloaded INTEGER DEFAULT 1,
                  created_ms INTEGER NOT NULL)"""
+
+        private const val CREATE_SAVED_JOURNEY_MAP =
+            """CREATE TABLE IF NOT EXISTS saved_journey_map(
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 sid TEXT NOT NULL UNIQUE,
+                 title TEXT NOT NULL,
+                 notes TEXT NOT NULL DEFAULT '',
+                 start_ms INTEGER NOT NULL,
+                 end_ms INTEGER NOT NULL,
+                 distance_m REAL NOT NULL,
+                 duration_s INTEGER NOT NULL,
+                 moving_duration_s INTEGER NOT NULL DEFAULT 0,
+                 avg_speed REAL NOT NULL,
+                 max_speed REAL NOT NULL,
+                 elevation_gain_m REAL,
+                 track TEXT NOT NULL DEFAULT '',
+                 samples_json TEXT NOT NULL DEFAULT '',
+                 start_lat REAL NOT NULL DEFAULT 0,
+                 start_lng REAL NOT NULL DEFAULT 0,
+                 end_lat REAL NOT NULL DEFAULT 0,
+                 end_lng REAL NOT NULL DEFAULT 0,
+                 start_location TEXT,
+                 end_location TEXT,
+                 image_file TEXT NOT NULL DEFAULT '',
+                 style TEXT NOT NULL DEFAULT 'DARK',
+                 route_color INTEGER NOT NULL DEFAULT -13058568,
+                 point_count INTEGER NOT NULL DEFAULT 0)"""
 
         private const val CREATE_RIDE =
             """CREATE TABLE IF NOT EXISTS ride(
@@ -99,6 +126,7 @@ class NavBeamDb private constructor(context: Context) :
         )
         db.execSQL(CREATE_RIDE)
         db.execSQL(CREATE_SAVED_ROUTE)
+        db.execSQL(CREATE_SAVED_JOURNEY_MAP)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -158,6 +186,7 @@ class NavBeamDb private constructor(context: Context) :
                 }
             }
             if (oldVersion < 10) execSQL(CREATE_SAVED_ROUTE)
+            if (oldVersion < 11) execSQL(CREATE_SAVED_JOURNEY_MAP)
         }
     }
 

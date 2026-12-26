@@ -251,12 +251,13 @@ fun RouteScreen(
             return
         }
         sent = false
+        val trackJourney = mode == RouteCastMode.FREE_MAP && dashUi.castTrackerEnabled
         if (mode == RouteCastMode.FREE_MAP) {
             dashViewModel.clearDestination()
         } else {
             setDashDestination()
         }
-        dashViewModel.startLocalPreview()
+        dashViewModel.startLocalPreview(trackJourney = trackJourney)
         onSentToDash()
     }
 
@@ -295,6 +296,7 @@ fun RouteScreen(
                     if (dashUi.destinationName != null || dashUi.hasRoute) {
                         dashViewModel.clearDestination()
                     }
+                    dashViewModel.setJourneyTrackingActive(dashUi.castTrackerEnabled)
                 } else {
                     setDashDestination()
                 }
@@ -356,15 +358,16 @@ fun RouteScreen(
                 sent = false
                 return@LaunchedEffect
             }
+            val trackJourney = castMode == RouteCastMode.FREE_MAP && dashUi.castTrackerEnabled
             if (castMode == RouteCastMode.FREE_MAP) {
                 dashViewModel.clearDestination()
             } else {
                 setDashDestination()
             }
             if (dashUi.stage == ConnStage.CONNECTED) {
-                dashViewModel.startProjection()
+                dashViewModel.startProjection(trackJourney = trackJourney)
             } else if (dashUi.stage != ConnStage.STREAMING) {
-                dashViewModel.connect(autoStartProj = true)
+                dashViewModel.connect(autoStartProj = true, trackJourney = trackJourney)
             }
         }
     }
@@ -586,9 +589,23 @@ fun RouteScreen(
                                 destinationName = dashUi.destinationName,
                                 hasRoute = dashUi.hasRoute,
                             ) || (sent && castMode == RouteCastMode.FREE_MAP)
-                            RouteFreeMapCastButton(
+                            RouteCastModeBar(
                                 active = freeMapCastActive,
-                                onClick = { launchOrRequestCast(RouteCastMode.FREE_MAP) },
+                                trackerEnabled = dashUi.castTrackerEnabled || dashUi.isTrackingJourney,
+                                onCastClick = { launchOrRequestCast(RouteCastMode.FREE_MAP) },
+                                onToggleTracker = {
+                                    val next = !(dashUi.castTrackerEnabled || dashUi.isTrackingJourney)
+                                    if (freeMapCastActive && dashUi.stage == ConnStage.STREAMING) {
+                                        dashViewModel.setJourneyTrackingActive(next)
+                                        Toast.makeText(
+                                            ctx,
+                                            if (next) "Journey tracker started" else "Saving tracked journey…",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        dashViewModel.setCastTrackerEnabled(next)
+                                    }
+                                },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .offset { IntOffset(0, -sheetBottomOverlapPx()) }
@@ -723,6 +740,7 @@ fun RouteScreen(
                 dashUi = dashUi,
                 hasConfiguredProfile = activeProfile.isConfigured,
                 freeMap = castMode == RouteCastMode.FREE_MAP,
+                trackJourney = castMode == RouteCastMode.FREE_MAP && dashUi.castTrackerEnabled,
                 onCancel = {
                     dashViewModel.disconnect()
                     sent = false
@@ -978,21 +996,22 @@ private fun RouteMapSetupPlaceholderDarkPreview() {
 }
 
 @Composable
-internal fun RouteFreeMapCastButton(
+internal fun RouteCastModeBar(
     active: Boolean,
-    onClick: () -> Unit,
+    trackerEnabled: Boolean,
+    onCastClick: () -> Unit,
+    onToggleTracker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = NavBeamTheme.colors
     val shape = NavBeamTheme.shapes.pill
-    val bg = if (active) colors.primaryTint else colors.surf1
-    val bd = if (active) colors.primaryTint2 else colors.line
+    val containerBg = if (active) colors.primaryTint else colors.surf1
+    val containerBorder = if (active) colors.primaryTint2 else colors.line
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 46.dp)
             .shadow(
                 elevation = 4.dp,
                 shape = shape,
@@ -1000,60 +1019,110 @@ internal fun RouteFreeMapCastButton(
                 spotColor = colors.shadow,
             )
             .clip(shape)
-            .background(bg)
-            .border(1.dp, bd, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .background(containerBg)
+            .border(1.dp, containerBorder, shape),
     ) {
-        Icon(
-            imageVector = if (active) NavBeamIcons.CastConnected else NavBeamIcons.Cast,
-            contentDescription = null,
-            tint = colors.primary,
-            modifier = Modifier.size(18.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .heightIn(min = 46.dp)
+                .clickable(onClick = onCastClick)
+                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        ) {
+            Icon(
+                imageVector = if (active) NavBeamIcons.CastConnected else NavBeamIcons.Cast,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = freeMapCastButtonLabel(active = active, trackerEnabled = trackerEnabled),
+                color = colors.textHi,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = GeistFamily,
+                maxLines = 1,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(22.dp)
+                .background(if (active) colors.primaryTint2 else colors.line),
         )
-        Text(
-            text = if (active) "Casting Map" else "Cast Map",
-            color = colors.textHi,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = GeistFamily,
-            maxLines = 1,
-        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .heightIn(min = 46.dp)
+                .background(if (trackerEnabled) colors.alertTint else androidx.compose.ui.graphics.Color.Transparent)
+                .clickable(onClick = onToggleTracker)
+                .padding(start = 11.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (trackerEnabled) colors.alert else colors.line3),
+            )
+            Text(
+                text = "Track",
+                color = if (trackerEnabled) colors.alert else colors.textMid,
+                fontSize = 12.5.sp,
+                fontWeight = if (trackerEnabled) FontWeight.Bold else FontWeight.Medium,
+                fontFamily = GeistFamily,
+                maxLines = 1,
+            )
+        }
     }
 }
 
-@Preview(name = "Free Map Cast Button (Light)")
+@Preview(name = "Free Map Cast Bar (Light)")
 @Composable
 private fun RouteFreeMapCastButtonLightPreview() {
     NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Light) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .background(NavBeamTheme.colors.bg1)
                 .statusBarsPadding()
                 .padding(16.dp),
         ) {
-            RouteFreeMapCastButton(active = false, onClick = {})
-            RouteFreeMapCastButton(active = true, onClick = {})
+            RouteCastModeBar(active = false, trackerEnabled = false, onCastClick = {}, onToggleTracker = {})
+            RouteCastModeBar(active = false, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
+            RouteCastModeBar(active = true, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
         }
     }
 }
 
-@Preview(name = "Free Map Cast Button (Dark)")
+@Preview(name = "Free Map Cast Bar (Dark)")
 @Composable
 private fun RouteFreeMapCastButtonDarkPreview() {
     NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Dark) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .background(NavBeamTheme.colors.bg1)
                 .statusBarsPadding()
                 .padding(16.dp),
         ) {
-            RouteFreeMapCastButton(active = false, onClick = {})
-            RouteFreeMapCastButton(active = true, onClick = {})
+            RouteCastModeBar(active = false, trackerEnabled = false, onCastClick = {}, onToggleTracker = {})
+            RouteCastModeBar(active = false, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
+            RouteCastModeBar(active = true, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
         }
     }
+}
+
+internal fun freeMapCastButtonLabel(active: Boolean, trackerEnabled: Boolean): String = when {
+    active && trackerEnabled -> "Tracking Ride"
+    active -> "Casting Map"
+    trackerEnabled -> "Cast & Track"
+    else -> "Cast Map"
 }
 
 internal enum class RouteCastMode {

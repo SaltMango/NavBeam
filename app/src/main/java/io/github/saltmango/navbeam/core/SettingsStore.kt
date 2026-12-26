@@ -85,6 +85,7 @@ object SettingsStore {
     private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
     private const val KEY_NON_LOCATION_PERMISSIONS_SHOWN = "non_location_permissions_prompt_shown"
     private const val KEY_OSM_MAP_THEME = "osm_map_theme"
+    private const val KEY_CAST_TRACKER_MODE = "cast_tracker_mode"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -729,5 +730,13 @@ object SettingsStore {
 
     fun setNonLocationPermissionsPromptShown(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_NON_LOCATION_PERMISSIONS_SHOWN, value).apply()
+    }
+
+    /** Remembers whether Cast Map mode also records a shareable journey map. */
+    fun getCastTrackerMode(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CAST_TRACKER_MODE, false)
+
+    fun setCastTrackerMode(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_CAST_TRACKER_MODE, enabled).apply()
     }
 }

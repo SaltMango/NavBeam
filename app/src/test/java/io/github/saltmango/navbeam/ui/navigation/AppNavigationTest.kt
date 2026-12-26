@@ -15,6 +15,7 @@ class AppNavigationTest {
         assertTrue(shouldShowBottomNav(Screen.AndroidAuto.route))
         assertTrue(shouldShowBottomNav(Screen.Dash.route))
         assertTrue(shouldShowBottomNav(Screen.Rides.route))
+        assertTrue(shouldShowBottomNav(Screen.SavedMaps.route))
     }
 
     @Test

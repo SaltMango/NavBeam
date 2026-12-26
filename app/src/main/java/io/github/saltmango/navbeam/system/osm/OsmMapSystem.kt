@@ -16,6 +16,7 @@ import io.github.saltmango.navbeam.nav.routing.RouteError
 import io.github.saltmango.navbeam.nav.routing.RouteOptions
 import io.github.saltmango.navbeam.nav.routing.RouteOutcome
 import kotlinx.coroutines.CoroutineScope
+import java.io.File
 import org.maplibre.android.LibraryLoader
 import org.maplibre.android.MapLibre
 import org.maplibre.android.ModuleProviderImpl
@@ -29,6 +30,7 @@ internal class OsmMapSystem(
     override val dashRenderer: DashMapRenderer,
     override val inAppMap: InAppMapRenderer,
     dispatchers: AppDispatchers,
+    val archivesProvider: () -> List<File> = { emptyList() },
     fetch: (GeoPoint, List<GeoPoint>) -> RouteOutcome,
 ) : MapSystem {
     override val mode = MapProviderMode.OSM
@@ -70,6 +72,7 @@ internal class OsmMapSystem(
                 },
                 inAppMap = OsmInAppMapRenderer(zones.archives, styles, dispatchers),
                 dispatchers = dispatchers,
+                archivesProvider = { zones.archives.value },
                 fetch = { from, stops -> router.route(from, stops) },
             )
         }

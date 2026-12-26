@@ -146,6 +146,22 @@ class RouteConnectFlowTest {
             ),
             buildConnectSteps(ConnStage.CONNECTED, needsWifiOn = false, freeMap = true),
         )
+        assertEquals(
+            listOf(
+                ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.DONE),
+                ConnectStepState("Authenticate Link", ConnectStepStatus.DONE),
+                ConnectStepState("Cast & Track Journey", ConnectStepStatus.ACTIVE),
+            ),
+            buildConnectSteps(ConnStage.CONNECTED, needsWifiOn = false, freeMap = true, trackJourney = true),
+        )
+    }
+
+    @Test
+    fun freeMapCastButtonLabel_reflectsStreamingAndTrackerState() {
+        assertEquals("Cast Map", freeMapCastButtonLabel(active = false, trackerEnabled = false))
+        assertEquals("Cast & Track", freeMapCastButtonLabel(active = false, trackerEnabled = true))
+        assertEquals("Casting Map", freeMapCastButtonLabel(active = true, trackerEnabled = false))
+        assertEquals("Tracking Ride", freeMapCastButtonLabel(active = true, trackerEnabled = true))
     }
 
     @Test

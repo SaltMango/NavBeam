@@ -46,7 +46,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import io.github.saltmango.navbeam.NavBeamApplication
 import io.github.saltmango.navbeam.BuildConfig
+import io.github.saltmango.navbeam.core.map.OsmMapTheme
+import io.github.saltmango.navbeam.maps.JourneyMapSaveResult
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.AppUpdateDialog
 import io.github.saltmango.navbeam.ui.components.BatteryOptimizationDialog
@@ -67,6 +70,7 @@ import io.github.saltmango.navbeam.viewmodel.RidesViewModel
 import io.github.saltmango.navbeam.viewmodel.RouteEvent
 import io.github.saltmango.navbeam.viewmodel.RoutePrefetchCommand
 import io.github.saltmango.navbeam.viewmodel.RouteViewModel
+import io.github.saltmango.navbeam.viewmodel.SavedMapsViewModel
 
 sealed class Screen(val route: String) {
     object Login : Screen("login")
@@ -78,6 +82,7 @@ sealed class Screen(val route: String) {
     object Dash : Screen("dash")
     object Menu : Screen("menu")
     object Rides : Screen("rides")
+    object SavedMaps : Screen("saved_maps")
     object OfflineMaps : Screen("offline_maps?zone={zone}") {
         fun createRoute(zoneId: String? = null): String =
             if (zoneId.isNullOrBlank()) "offline_maps" else "offline_maps?zone=${android.net.Uri.encode(zoneId)}"
@@ -100,6 +105,7 @@ internal val BOTTOM_NAV_ROUTES = setOf(
     Screen.Dash.route,
     Screen.Menu.route,
     Screen.Rides.route,
+    Screen.SavedMaps.route,
 )
 
 internal fun shouldShowBottomNav(route: String?): Boolean = route in BOTTOM_NAV_ROUTES
@@ -116,6 +122,7 @@ fun AppNavigation(
     profileSetupViewModel: ProfileSetupViewModel = viewModel(factory = NavBeamViewModelFactory),
     menuViewModel: MenuViewModel = viewModel(factory = NavBeamViewModelFactory),
     offlineZonesViewModel: OfflineZonesViewModel = viewModel(factory = NavBeamViewModelFactory),
+    savedMapsViewModel: SavedMapsViewModel = viewModel(factory = NavBeamViewModelFactory),
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -173,6 +180,22 @@ fun AppNavigation(
             when (event) {
                 is RouteEvent.ShowToast -> {
                     Toast.makeText(ctx, event.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val journeyMapEvents = remember(ctx) {
+        (ctx.applicationContext as? NavBeamApplication)?.container?.journeyMapEvents
+    }
+    LaunchedEffect(journeyMapEvents) {
+        journeyMapEvents?.collect { result ->
+            when (result) {
+                is JourneyMapSaveResult.Saved -> {
+                    Toast.makeText(ctx, "Journey map saved to Menu → Saved Maps", Toast.LENGTH_LONG).show()
+                }
+                JourneyMapSaveResult.TooShort -> {
+                    Toast.makeText(ctx, "Move a bit further to save a journey map", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -441,6 +464,7 @@ fun AppNavigation(
                             onNavigate = { dest ->
                                 when (dest) {
                                     "rides" -> navController.navigate(Screen.Rides.route)
+                                    "saved_maps" -> navController.navigate(Screen.SavedMaps.route)
                                     "dash" -> navigateTab(Screen.Dash.route)
                                     "profile_setup" -> navController.navigate(Screen.ProfileSetup.route)
                                     "offline_maps" -> navController.navigate(Screen.OfflineMaps.createRoute())
@@ -468,6 +492,28 @@ fun AppNavigation(
                     composable(Screen.Rides.route) {
                         RidesScreen(
                             ridesViewModel = ridesViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(Screen.SavedMaps.route) {
+                        val mapSystem by routeViewModel.activeMapSystem.collectAsState()
+                        val menuUi by menuViewModel.uiState.collectAsState()
+                        val isMapReady = if (mapSystem.capabilities.requiresApiKey) {
+                            menuUi.hasRequiredMapsKey
+                        } else {
+                            !mapSystem.capabilities.requiresOfflineZones || routeState.downloadedZones.isNotEmpty()
+                        }
+                        val currentOsmTheme = OsmMapTheme.resolve(
+                            menuUi.osmMapTheme,
+                            menuUi.dashStyle.resolve(androidx.compose.foundation.isSystemInDarkTheme()),
+                        )
+                        SavedMapsScreen(
+                            viewModel = savedMapsViewModel,
+                            mapSystem = mapSystem,
+                            activeApiKey = menuUi.activeApiKey,
+                            osmMapTheme = currentOsmTheme,
+                            isMapReady = isMapReady,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -611,6 +657,7 @@ private fun NavBeamBottomNav(
                     Screen.Menu -> currentRoute in listOf(
                         Screen.Menu.route,
                         Screen.Rides.route,
+                        Screen.SavedMaps.route,
                     )
                     else -> currentRoute == tab.screen.route
                 }

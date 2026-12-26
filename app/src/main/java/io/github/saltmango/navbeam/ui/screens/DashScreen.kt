@@ -37,6 +37,7 @@ import io.github.saltmango.navbeam.BuildConfig
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
+import io.github.saltmango.navbeam.maps.JourneyMapMath
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.*
@@ -207,6 +208,10 @@ fun DashScreen(
                         }
                         if (streaming && ui.thermal != "OK") {
                             NavBeamChip(ui.thermal, if (ui.thermal == "Warm") ChipTone.Warn else ChipTone.Alert)
+                        }
+                        if (streaming && ui.isTrackingJourney) {
+                            val (distNum, distUnit) = JourneyMapMath.formatDistance(ui.trackedDistanceM, menuUi.units)
+                            NavBeamChip("REC $distNum $distUnit", ChipTone.Alert, dot = true)
                         }
                         when (ui.stage) {
                             ConnStage.STREAMING -> if (ui.isPreviewMode) {
@@ -625,7 +630,12 @@ fun DashScreen(
                         .padding(16.dp),
                 ) {
                     NavBeamButton(
-                        if (ui.isPreviewMode) "Stop Preview" else "Stop Navigation",
+                        when {
+                            ui.isPreviewMode && ui.isTrackingJourney -> "Stop Preview & Save"
+                            ui.isPreviewMode -> "Stop Preview"
+                            ui.isTrackingJourney -> "Stop & Save Map"
+                            else -> "Stop Navigation"
+                        },
                         onClick = {
                             if (ui.isPreviewMode) {
                                 vm.stopProjection()

@@ -753,8 +753,13 @@ internal fun buildConnectSteps(
     needsWifiOn: Boolean,
     reachedAuth: Boolean = false,
     freeMap: Boolean = false,
+    trackJourney: Boolean = false,
 ): List<ConnectStepState> {
-    val castStepLabel = if (freeMap) "Cast Free Map" else "Cast Navigation"
+    val castStepLabel = when {
+        freeMap && trackJourney -> "Cast & Track Journey"
+        freeMap -> "Cast Free Map"
+        else -> "Cast Navigation"
+    }
     if (needsWifiOn) {
         return listOf(
             ConnectStepState("Join Display Wi-Fi", ConnectStepStatus.ERROR),
@@ -804,6 +809,7 @@ fun RouteConnectingOverlay(
     dashUi: DashUiState,
     hasConfiguredProfile: Boolean,
     freeMap: Boolean = false,
+    trackJourney: Boolean = false,
     onCancel: () -> Unit,
     onLoadProfile: () -> Unit,
     onReconnect: () -> Unit,
@@ -820,12 +826,13 @@ fun RouteConnectingOverlay(
     }
 
     val isActionRequired = dashUi.stage == ConnStage.ERROR || dashUi.needsWifiOn
-    val steps = remember(dashUi.stage, dashUi.needsWifiOn, reachedAuth, freeMap) {
+    val steps = remember(dashUi.stage, dashUi.needsWifiOn, reachedAuth, freeMap, trackJourney) {
         buildConnectSteps(
             stage = dashUi.stage,
             needsWifiOn = dashUi.needsWifiOn,
             reachedAuth = reachedAuth,
             freeMap = freeMap,
+            trackJourney = trackJourney,
         )
     }
 
@@ -887,8 +894,11 @@ fun RouteConnectingOverlay(
                         dashUi.needsWifiOn -> "Turn On Wi-Fi"
                         dashUi.stage == ConnStage.WIFI -> "Connecting to Display"
                         dashUi.stage == ConnStage.AUTH -> "Securing Display Link"
-                        dashUi.stage == ConnStage.CONNECTED ->
-                            if (freeMap) "Starting Free Map" else "Starting Navigation"
+                        dashUi.stage == ConnStage.CONNECTED -> when {
+                            freeMap && trackJourney -> "Starting Map & Tracker"
+                            freeMap -> "Starting Free Map"
+                            else -> "Starting Navigation"
+                        }
                         dashUi.stage == ConnStage.ERROR -> "Connection Failed"
                         else -> "Preparing Connection"
                     },

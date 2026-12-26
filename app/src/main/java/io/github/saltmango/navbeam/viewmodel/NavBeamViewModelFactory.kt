@@ -79,6 +79,15 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
     initializer {
         val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
         val container = app.container
+        SavedMapsViewModel(
+            repo = container.journeyMapRepository,
+            unitsProvider = { container.menuSettingsPort.getUnits() },
+            dispatchers = container.appDispatchers,
+        )
+    }
+    initializer {
+        val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as NavBeamApplication
+        val container = app.container
         RouteViewModel(
             repo = container.navigationRepository,
             activeMapSystem = container.mapSystems.activeSystem,

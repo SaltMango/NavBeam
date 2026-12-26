@@ -51,7 +51,7 @@ class TileCache internal constructor(
 
     companion object {
         // Persist downloaded corridor tiles in filesDir so Android does not evict them mid-ride.
-        private const val CACHE_DIR_NAME = "tiles_gmaps_traffic_v1"
+        internal const val CACHE_DIR_NAME = "tiles_gmaps_traffic_v1"
         private const val PINNED_DIR_NAME = "saved"
         private const val DEFAULT_MEMORY_CACHE_BYTES = 48 * 1024 * 1024
         private const val PRUNE_EVERY_WRITES = 64
@@ -60,6 +60,19 @@ class TileCache internal constructor(
         const val TILE_MAX_AGE_MS = 5 * 60 * 1000L
         const val EPHEMERAL_MAX_BYTES = 128L * 1024L * 1024L
         const val PINNED_MAX_BYTES = 512L * 1024L * 1024L
+
+        /**
+         * Reads a single cached tile PNG directly from disk (preferring pinned `saved/` tiles)
+         * without allocating an in-memory [LruCache]. Caller owns recycling the returned bitmap.
+         */
+        fun loadDiskBitmap(diskDir: File, key: String): Bitmap? {
+            val fileName = key.replace('/', '_') + ".png"
+            val pinned = File(File(diskDir, PINNED_DIR_NAME), fileName)
+            val file = if (pinned.isFile) pinned else File(diskDir, fileName)
+            if (!file.isFile) return null
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+            return BitmapFactory.decodeFile(file.absolutePath, opts)
+        }
 
         private fun memoryCacheBytes(ctx: Context): Int {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

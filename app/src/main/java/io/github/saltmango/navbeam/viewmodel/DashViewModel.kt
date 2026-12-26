@@ -88,6 +88,11 @@ data class DashUiState(
     val aaActive: Boolean = false,
     val mapStreamActive: Boolean = false,
     val isPreviewMode: Boolean = false,
+    val castTrackerEnabled: Boolean = false,
+    val isTrackingJourney: Boolean = false,
+    val trackedDistanceM: Double = 0.0,
+    val trackedDurationSec: Long = 0L,
+    val trackedPointCount: Int = 0,
 )
 
 /** Settings abstraction injected into [DashViewModel] to avoid Android Context dependencies. */
@@ -100,6 +105,8 @@ interface DashSettingsPort {
     fun setCustomFps(profile: String, value: Int)
     fun getCustomBitrate(profile: String): Int
     fun setCustomBitrate(profile: String, value: Int)
+    fun getCastTrackerMode(): Boolean = false
+    fun setCastTrackerMode(enabled: Boolean) {}
 }
 
 /**
@@ -132,6 +139,7 @@ class DashViewModel(
             wifiPassword = connectionCoordinator.state.value.wifiPassword,
             streamQuality = settingsPort.getStreamQuality(),
             navMode = settingsPort.getNavMode(),
+            castTrackerEnabled = settingsPort.getCastTrackerMode(),
         )
     )
     val ui: StateFlow<DashUiState> = _ui.asStateFlow()
@@ -208,6 +216,10 @@ class DashViewModel(
                         aaActive = aa.isActive,
                         mapStreamActive = conn.mapStreamActive,
                         isPreviewMode = conn.isPreviewMode,
+                        isTrackingJourney = conn.isTrackingJourney,
+                        trackedDistanceM = conn.trackedDistanceM,
+                        trackedDurationSec = conn.trackedDurationSec,
+                        trackedPointCount = conn.trackedPointCount,
                     )
                 }
 
@@ -232,11 +244,24 @@ class DashViewModel(
 
     // ── Connection & Projection ───────────────────────────────────────────
 
-    fun connect(autoStartProj: Boolean = false) = connectionCoordinator.connect(autoStartProj)
+    fun connect(autoStartProj: Boolean = false, trackJourney: Boolean = false) =
+        connectionCoordinator.connect(autoStartProj, trackJourney)
 
-    fun startProjection() = connectionCoordinator.startProjection()
+    fun startProjection(trackJourney: Boolean? = null) =
+        connectionCoordinator.startProjection(trackJourney)
 
-    fun startLocalPreview() = connectionCoordinator.startLocalPreview()
+    fun startLocalPreview(trackJourney: Boolean = false) =
+        connectionCoordinator.startLocalPreview(trackJourney)
+
+    fun setCastTrackerEnabled(enabled: Boolean) {
+        settingsPort.setCastTrackerMode(enabled)
+        _ui.update { it.copy(castTrackerEnabled = enabled) }
+    }
+
+    fun setJourneyTrackingActive(enabled: Boolean) {
+        setCastTrackerEnabled(enabled)
+        connectionCoordinator.setJourneyTracking(enabled)
+    }
 
     fun stopProjection() = connectionCoordinator.stopProjection()
 
