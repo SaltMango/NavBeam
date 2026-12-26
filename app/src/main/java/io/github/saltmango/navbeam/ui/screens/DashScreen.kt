@@ -8,24 +8,30 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -59,6 +65,7 @@ fun DashScreen(
     appViewModel: AppViewModel,
     menuViewModel: MenuViewModel,
     routeViewModel: RouteViewModel,
+    onBack: (() -> Unit)? = null,
     onStopNavigation: (() -> Unit)? = null,
 ) {
     val ui by vm.ui.collectAsState()
@@ -148,31 +155,7 @@ fun DashScreen(
         if (essentialOk) connectWithBackgroundCheck()
     }
 
-    var pan by remember { mutableStateOf(Offset.Zero) }
     val adjustMode = ui.adjustMode
-    var joystickVelocity by remember { mutableStateOf(Offset.Zero) }
-
-    LaunchedEffect(ui.lastButton) {
-        val b = ui.lastButton ?: return@LaunchedEffect
-        when {
-            b.startsWith("→") -> pan = Offset((pan.x - 12f).coerceIn(-46f, 46f), pan.y)
-            b.startsWith("←") -> pan = Offset((pan.x + 12f).coerceIn(-46f, 46f), pan.y)
-            b.startsWith("↓") -> pan = Offset(pan.x, (pan.y - 12f).coerceIn(-46f, 46f))
-            b.startsWith("↑") -> pan = Offset(pan.x, (pan.y + 12f).coerceIn(-46f, 46f))
-            b.startsWith("●") -> pan = Offset.Zero
-        }
-    }
-
-    LaunchedEffect(joystickVelocity, adjustMode) {
-        while (adjustMode && (joystickVelocity.x != 0f || joystickVelocity.y != 0f)) {
-            pan = Offset(
-                (pan.x - joystickVelocity.x * 2.4f).coerceIn(-46f, 46f),
-                (pan.y - joystickVelocity.y * 2.4f).coerceIn(-46f, 46f),
-            )
-            vm.panBy(joystickVelocity.x * 4f, joystickVelocity.y * 4f)
-            delay(16)
-        }
-    }
 
     val streaming = ui.stage == ConnStage.STREAMING
     val uiState = rememberUpdatedState(ui)
@@ -195,6 +178,7 @@ fun DashScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             NavBeamScreenHeader(
                 title = "Dash View",
+                onBack = onBack,
                 trailing = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -472,6 +456,10 @@ fun DashScreen(
                                     routeAnimated = menuUi.routeLineAnimated,
                                     osmMapTheme = currentOsmTheme,
                                     onRequestCurrentLocation = appViewModel::requestCurrentLocation,
+                                    zoomOverride = ui.mapZoom,
+                                    panOffsetXPx = ui.panX,
+                                    panOffsetYPx = ui.panY,
+                                    showRecenterButton = false,
                                 ),
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -580,44 +568,19 @@ fun DashScreen(
                 }
 
                 if (ui.navMode == "Map") {
-                    NavBeamCard(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), padding = 12.dp) {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(100.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.bg0)
-                                    .border(1.dp, colors.line2, CircleShape),
-                            ) {
-                                Joystick(size = 90.dp, onMove = { v -> joystickVelocity = if (adjustMode) v else Offset.Zero })
-                            }
-                            Spacer(Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    NavBeamIconButton(icon = NavBeamIcons.Minus, onClick = { vm.zoomOut() }, size = 42.dp)
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("z${ui.mapZoom}", color = colors.primary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = GeistMonoFamily)
-                                        NavBeamEyebrow("ZOOM")
-                                    }
-                                    NavBeamIconButton(icon = NavBeamIcons.Plus, onClick = { vm.zoomIn() }, size = 42.dp)
-                                }
-                                NavBeamButton(
-                                    label = "Recenter",
-                                    onClick = { vm.recenter(); pan = Offset.Zero },
-                                    icon = NavBeamIcons.Recenter,
-                                    variant = BtnVariant.Secondary,
-                                    size = BtnSize.Sm,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
+                    DashMapControlsCard(
+                        panX = ui.panX.roundToInt(),
+                        panY = ui.panY.roundToInt(),
+                        mapZoom = ui.mapZoom,
+                        panEnabled = adjustMode,
+                        onPanBy = { dx, dy -> vm.nudgePanOffset(dx.toFloat(), dy.toFloat()) },
+                        onZoomOut = vm::zoomOut,
+                        onZoomIn = vm::zoomIn,
+                        onRecenter = vm::resetPanOffset,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                    )
                 }
             }
 
@@ -675,5 +638,226 @@ fun DashScreen(
             onKeepAwakeChange = menuViewModel::setKeepAwake,
             onDismiss = { showQuickSettings = false },
         )
+    }
+}
+
+private const val PAN_STEP_FINE = 1
+private const val PAN_STEP_COARSE = 10
+
+@Composable
+private fun DashMapControlsCard(
+    panX: Int,
+    panY: Int,
+    mapZoom: Int,
+    panEnabled: Boolean,
+    onPanBy: (dx: Int, dy: Int) -> Unit,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
+    onRecenter: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = NavBeamTheme.colors
+    NavBeamCard(modifier = modifier, padding = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PanStepperRow(
+                axisLabel = "Pan X",
+                value = panX,
+                enabled = panEnabled,
+                onStep = { dx -> onPanBy(dx, 0) },
+            )
+            PanStepperRow(
+                axisLabel = "Pan Y",
+                value = panY,
+                enabled = panEnabled,
+                onStep = { dy -> onPanBy(0, dy) },
+            )
+            NavBeamDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NavBeamIconButton(
+                        icon = NavBeamIcons.Minus,
+                        onClick = onZoomOut,
+                        size = 40.dp,
+                        contentDescription = "Zoom out",
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.widthIn(min = 38.dp),
+                    ) {
+                        Text(
+                            text = "z$mapZoom",
+                            color = colors.primary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = GeistMonoFamily,
+                        )
+                        NavBeamEyebrow("ZOOM")
+                    }
+                    NavBeamIconButton(
+                        icon = NavBeamIcons.Plus,
+                        onClick = onZoomIn,
+                        size = 40.dp,
+                        contentDescription = "Zoom in",
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                NavBeamButton(
+                    label = "Recenter",
+                    onClick = onRecenter,
+                    icon = NavBeamIcons.Recenter,
+                    variant = BtnVariant.Secondary,
+                    size = BtnSize.Sm,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanStepperRow(
+    axisLabel: String,
+    value: Int,
+    enabled: Boolean,
+    onStep: (Int) -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.48f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = axisLabel,
+            color = colors.textMid,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GeistFamily,
+            maxLines = 1,
+            modifier = Modifier.width(42.dp),
+        )
+        PanStepButton(
+            text = "−$PAN_STEP_COARSE",
+            contentDescription = "$axisLabel minus $PAN_STEP_COARSE",
+            enabled = enabled,
+            onClick = { onStep(-PAN_STEP_COARSE) },
+            modifier = Modifier.width(44.dp),
+        )
+        PanStepButton(
+            text = "−$PAN_STEP_FINE",
+            contentDescription = "$axisLabel minus $PAN_STEP_FINE",
+            enabled = enabled,
+            onClick = { onStep(-PAN_STEP_FINE) },
+            modifier = Modifier.width(38.dp),
+        )
+        Text(
+            text = "$value px",
+            color = colors.textHi,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GeistMonoFamily,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f),
+        )
+        PanStepButton(
+            text = "+$PAN_STEP_FINE",
+            contentDescription = "$axisLabel plus $PAN_STEP_FINE",
+            enabled = enabled,
+            onClick = { onStep(PAN_STEP_FINE) },
+            modifier = Modifier.width(38.dp),
+        )
+        PanStepButton(
+            text = "+$PAN_STEP_COARSE",
+            contentDescription = "$axisLabel plus $PAN_STEP_COARSE",
+            enabled = enabled,
+            onClick = { onStep(PAN_STEP_COARSE) },
+            modifier = Modifier.width(44.dp),
+        )
+    }
+}
+
+@Composable
+private fun PanStepButton(
+    text: String,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = NavBeamTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(38.dp)
+            .clip(shape)
+            .background(colors.surf2)
+            .border(1.dp, colors.line, shape)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+    ) {
+        Text(
+            text = text,
+            color = colors.textHi,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = GeistMonoFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+@Preview(name = "Dash Map Controls (Light)", showBackground = true, widthDp = 360)
+@Composable
+private fun DashMapControlsCardLightPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Light) {
+        Box(
+            modifier = Modifier
+                .background(NavBeamTheme.colors.bg1)
+                .padding(16.dp),
+        ) {
+            DashMapControlsCard(
+                panX = -12,
+                panY = 4,
+                mapZoom = 16,
+                panEnabled = true,
+                onPanBy = { _, _ -> },
+                onZoomOut = {},
+                onZoomIn = {},
+                onRecenter = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Dash Map Controls (Dark)", showBackground = true, widthDp = 360)
+@Composable
+private fun DashMapControlsCardDarkPreview() {
+    NavBeamTheme(mode = io.github.saltmango.navbeam.viewmodel.ThemeMode.Dark) {
+        Box(
+            modifier = Modifier
+                .background(NavBeamTheme.colors.bg1)
+                .padding(16.dp),
+        ) {
+            DashMapControlsCard(
+                panX = -12,
+                panY = 4,
+                mapZoom = 16,
+                panEnabled = true,
+                onPanBy = { _, _ -> },
+                onZoomOut = {},
+                onZoomIn = {},
+                onRecenter = {},
+            )
+        }
     }
 }

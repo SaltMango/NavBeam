@@ -37,4 +37,27 @@ object Mercator {
                 sin(dLng / 2) * sin(dLng / 2)
         return 2 * r * atan(sqrt(a) / sqrt(1 - a))
     }
+
+    /**
+     * Shifts a geographic center by dash viewport pixel offsets ([panX], [panY]) at [zoom]
+     * using the same convention as the dash renderers (positive offsets move the camera
+     * right/down, shifting map content left/up).
+     */
+    fun offsetLatLng(
+        lat: Double,
+        lng: Double,
+        zoom: Int,
+        panX: Float,
+        panY: Float,
+    ): Pair<Double, Double> {
+        if (!panX.isFinite() || !panY.isFinite() || (panX == 0f && panY == 0f)) {
+            return lat to lng
+        }
+        val z = zoom.coerceIn(0, 22)
+        val clampedLat = lat.coerceIn(-85.0511, 85.0511)
+        val maxTile = (1 shl z).toDouble()
+        val tx = (lngToTileX(lng, z) + panX / TILE_SIZE.toDouble()).coerceIn(0.0, maxTile)
+        val ty = (latToTileY(clampedLat, z) + panY / TILE_SIZE.toDouble()).coerceIn(0.0, maxTile)
+        return tileYToLat(ty, z) to tileXToLng(tx, z)
+    }
 }

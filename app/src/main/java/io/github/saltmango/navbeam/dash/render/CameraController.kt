@@ -30,6 +30,10 @@ interface CameraController {
     fun zoomOut()
     fun panBy(dx: Float, dy: Float)
     fun recenter()
+    fun setPanOffset(x: Float, y: Float)
+    fun getPanOffset(): Pair<Float, Float>
+    fun setBaseZoom(zoom: Int)
+    fun getBaseZoom(): Int
     fun setHeadingUp(headingUp: Boolean)
     fun reset()
 }
@@ -49,8 +53,10 @@ class DefaultCameraController(
     private var zoom = 16
     private var baseZoom = 16
     private var headingUp = true
-    private var panX = 0f
-    private var panY = 0f
+    private var panOffsetX = 0f
+    private var panOffsetY = 0f
+    private var manualPanX = 0f
+    private var manualPanY = 0f
     private var followMode = true
 
     private var camLat = 0.0
@@ -88,8 +94,8 @@ class DefaultCameraController(
         lastUpdateMs = nowMs
 
         if (!followMode && nowMs - lastManualPanAt > MANUAL_IDLE_MS) {
-            panX = 0f
-            panY = 0f
+            manualPanX = 0f
+            manualPanY = 0f
             followMode = true
         }
 
@@ -196,8 +202,8 @@ class DefaultCameraController(
             center = GeoPoint(centerLat, centerLng),
             heading = camHeading,
             zoom = zoom,
-            panX = panX,
-            panY = panY,
+            panX = panOffsetX + manualPanX,
+            panY = panOffsetY + manualPanY,
             followMode = followMode
         )
         return cachedPosition
@@ -206,8 +212,8 @@ class DefaultCameraController(
     override fun zoomIn() {
         val clamped = (baseZoom + 1).coerceIn(11, 20)
         if (clamped != baseZoom) {
-            panX *= 2f
-            panY *= 2f
+            manualPanX *= 2f
+            manualPanY *= 2f
             baseZoom = clamped
             zoom = clamped
             lastManualPanAt = timeSource.wallTimeMs()
@@ -218,8 +224,8 @@ class DefaultCameraController(
     override fun zoomOut() {
         val clamped = (baseZoom - 1).coerceIn(11, 20)
         if (clamped != baseZoom) {
-            panX /= 2f
-            panY /= 2f
+            manualPanX /= 2f
+            manualPanY /= 2f
             baseZoom = clamped
             zoom = clamped
             lastManualPanAt = timeSource.wallTimeMs()
@@ -228,27 +234,44 @@ class DefaultCameraController(
     }
 
     override fun panBy(dx: Float, dy: Float) {
-        panX += dx
-        panY += dy
+        manualPanX += dx
+        manualPanY += dy
         followMode = false
         lastManualPanAt = timeSource.wallTimeMs()
         updateCachedPosition()
     }
 
     override fun recenter() {
-        panX = 0f
-        panY = 0f
+        manualPanX = 0f
+        manualPanY = 0f
         followMode = true
         updateCachedPosition()
     }
+
+    override fun setPanOffset(x: Float, y: Float) {
+        panOffsetX = if (x.isFinite()) x else 0f
+        panOffsetY = if (y.isFinite()) y else 0f
+        updateCachedPosition()
+    }
+
+    override fun getPanOffset(): Pair<Float, Float> = panOffsetX to panOffsetY
+
+    override fun setBaseZoom(zoom: Int) {
+        val clamped = zoom.coerceIn(11, 20)
+        baseZoom = clamped
+        this.zoom = clamped
+        updateCachedPosition()
+    }
+
+    override fun getBaseZoom(): Int = baseZoom
 
     private fun updateCachedPosition() {
         cachedPosition = CameraPosition(
             center = GeoPoint(camLat, camLng),
             heading = camHdg,
             zoom = zoom,
-            panX = panX,
-            panY = panY,
+            panX = panOffsetX + manualPanX,
+            panY = panOffsetY + manualPanY,
             followMode = followMode
         )
     }
@@ -258,11 +281,11 @@ class DefaultCameraController(
     }
 
     override fun reset() {
-        zoom = 16
-        baseZoom = 16
+        // Keep persistent calibration (baseZoom, panOffsetX/Y) intact across trip resets.
+        zoom = baseZoom
         headingUp = true
-        panX = 0f
-        panY = 0f
+        manualPanX = 0f
+        manualPanY = 0f
         followMode = true
         camLat = 0.0
         camLng = 0.0
@@ -278,7 +301,14 @@ class DefaultCameraController(
         gpsFixIntervalMs = 0.0
         heldRider = null
         lastManualPanAt = 0L
-        cachedPosition = CameraPosition(GeoPoint(0.0, 0.0), 0f, 16, 0f, 0f, true)
+        cachedPosition = CameraPosition(
+            GeoPoint(0.0, 0.0),
+            0f,
+            baseZoom,
+            panOffsetX,
+            panOffsetY,
+            true,
+        )
     }
 
     private fun predictedDistance(speedMps: Float, elapsedSec: Double): Double =

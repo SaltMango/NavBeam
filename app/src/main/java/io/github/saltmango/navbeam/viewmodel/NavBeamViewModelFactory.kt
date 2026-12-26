@@ -47,6 +47,7 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
                 container.onFollowModeChanged = { follow -> vm.onFollowModeUpdated(follow) }
                 container.onZoomChanged = { zoom -> vm.onZoomUpdated(zoom) }
                 container.onHeadingUpChanged = { headingUp -> vm.onHeadingUpUpdated(headingUp) }
+                container.onPanChanged = { panX, panY -> vm.onPanUpdated(panX, panY) }
                 container.bindDashCoordinators()
             },
             currentLocationProvider = {
@@ -67,6 +68,7 @@ val NavBeamViewModelFactory: ViewModelProvider.Factory = viewModelFactory {
                 container.onFollowModeChanged = null
                 container.onZoomChanged = null
                 container.onHeadingUpChanged = null
+                container.onPanChanged = null
             },
             aaUiState = container.aaController.state,
             onStopAa = {

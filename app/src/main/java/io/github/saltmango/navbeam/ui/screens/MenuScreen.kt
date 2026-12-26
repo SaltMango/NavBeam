@@ -358,7 +358,7 @@ fun MenuScreen(
                 NavBeamRow(
                     icon = NavBeamIcons.Cross,
                     title = "Map Adjust Mode",
-                    sub = "Allows joystick to pan the preview map",
+                    sub = "Allows pan controls to adjust the preview map",
                     trailingContent = {
                         NavBeamToggle(on = dashUi.adjustMode, onChange = { dashViewModel.setAdjustMode(it) })
                     },

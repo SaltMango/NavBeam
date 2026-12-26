@@ -49,6 +49,10 @@ data class MapPreview(
     val bottomOverlayOffsetPx: (() -> Int)? = null,
     val viewportPadding: PaddingValues = PaddingValues(0.dp),
     val offlineZones: OfflineZonePreview? = null,
+    val zoomOverride: Int? = null,
+    val panOffsetXPx: Float = 0f,
+    val panOffsetYPx: Float = 0f,
+    val showRecenterButton: Boolean = true,
 )
 
 data class OfflineZonePreview(

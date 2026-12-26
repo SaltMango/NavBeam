@@ -248,7 +248,15 @@ class AppContainer(context: Context) {
         }
     }
 
-    val cameraController: CameraController by lazy { DefaultCameraController(timeSource) }
+    val cameraController: CameraController by lazy {
+        DefaultCameraController(timeSource).apply {
+            setBaseZoom(SettingsStore.getDashZoom(appContext))
+            setPanOffset(
+                SettingsStore.getDashPanX(appContext),
+                SettingsStore.getDashPanY(appContext),
+            )
+        }
+    }
     val frameStreamer: H264FrameStreamer by lazy { H264FrameStreamer(appDispatchers, timeSource) }
     private val previewFrameStreamer: PreviewOnlyFrameStreamer? by lazy {
         if (BuildConfig.DEBUG) PreviewOnlyFrameStreamer() else null
@@ -380,6 +388,14 @@ class AppContainer(context: Context) {
             override fun setCustomBitrate(profile: String, value: Int) = SettingsStore.setCustomBitrate(appContext, profile, value)
             override fun getCastTrackerMode(): Boolean = SettingsStore.getCastTrackerMode(appContext)
             override fun setCastTrackerMode(enabled: Boolean) = SettingsStore.setCastTrackerMode(appContext, enabled)
+            override fun getDashPanX(): Float = SettingsStore.getDashPanX(appContext)
+            override fun setDashPanX(value: Float) = SettingsStore.setDashPanX(appContext, value)
+            override fun getDashPanY(): Float = SettingsStore.getDashPanY(appContext)
+            override fun setDashPanY(value: Float) = SettingsStore.setDashPanY(appContext, value)
+            override fun getDashZoom(): Int = SettingsStore.getDashZoom(appContext)
+            override fun setDashZoom(value: Int) = SettingsStore.setDashZoom(appContext, value)
+            override fun getDashAdjustMode(): Boolean = SettingsStore.getDashAdjustMode(appContext)
+            override fun setDashAdjustMode(enabled: Boolean) = SettingsStore.setDashAdjustMode(appContext, enabled)
         }
     }
 
@@ -737,6 +753,7 @@ class AppContainer(context: Context) {
     var onFollowModeChanged: ((Boolean) -> Unit)? = null
     var onZoomChanged: ((Int) -> Unit)? = null
     var onHeadingUpChanged: ((Boolean) -> Unit)? = null
+    var onPanChanged: ((Float, Float) -> Unit)? = null
 
     val dashFramePipeline: DashFramePipeline by lazy {
         DashFramePipeline(
@@ -820,6 +837,7 @@ class AppContainer(context: Context) {
             onFollowModeChanged = { follow -> onFollowModeChanged?.invoke(follow) },
             onZoomChanged = { zoom -> onZoomChanged?.invoke(zoom) },
             onHeadingUpChanged = { headingUp -> onHeadingUpChanged?.invoke(headingUp) },
+            onPanChanged = { panX, panY -> onPanChanged?.invoke(panX, panY) },
             onReconnectCounted = { dashConnectionCoordinator.incrementReconnectCount() },
             onFatalStreamFailure = { dashConnectionCoordinator.stopProjection() },
             previewFrameStreamer = previewFrameStreamer,

@@ -196,4 +196,61 @@ class CameraControllerTest {
             timeSource.advance(250L)
         }
     }
+
+    @Test
+    fun persistentOffsetAndBaseZoom_surviveTimeoutZoomRecenterAndReset() {
+        val timeSource = FakeTimeSource()
+        val controller = DefaultCameraController(timeSource)
+        val loc = NavigationLocation(
+            latitude = 12.9716,
+            longitude = 77.5946,
+            speedMps = 0f,
+            bearing = 0f,
+            accuracy = 10f,
+            timeMs = 1_000L,
+            elapsedRealtimeNanos = 1_000_000_000L,
+        )
+        val target = CameraTarget(loc, null, null)
+
+        controller.setBaseZoom(14)
+        controller.setPanOffset(-12f, 8f)
+        assertEquals(14, controller.getBaseZoom())
+        assertEquals(-12f to 8f, controller.getPanOffset())
+
+        // Temporary manual pan adds on top and times out back to the persistent offset.
+        controller.panBy(20f, -10f)
+        var pos = controller.update(target)
+        assertFalse(pos.followMode)
+        assertEquals(8f, pos.panX, 0.01f)
+        assertEquals(-2f, pos.panY, 0.01f)
+
+        timeSource.advance(9_000L)
+        pos = controller.update(target)
+        assertTrue(pos.followMode)
+        assertEquals(-12f, pos.panX, 0.01f)
+        assertEquals(8f, pos.panY, 0.01f)
+
+        // Zoom and recenter preserve the persistent pixel offset.
+        controller.zoomIn()
+        controller.zoomOut()
+        controller.recenter()
+        pos = controller.getPosition()
+        assertEquals(-12f, pos.panX, 0.01f)
+        assertEquals(8f, pos.panY, 0.01f)
+
+        // Reset preserves both persistent offset and base zoom.
+        controller.reset()
+        pos = controller.getPosition()
+        assertEquals(14, pos.zoom)
+        assertEquals(-12f, pos.panX, 0.01f)
+        assertEquals(8f, pos.panY, 0.01f)
+
+        // Non-finite inputs sanitize to 0 and zoom clamps to 11..20.
+        controller.setPanOffset(Float.NaN, Float.POSITIVE_INFINITY)
+        assertEquals(0f to 0f, controller.getPanOffset())
+        controller.setBaseZoom(99)
+        assertEquals(20, controller.getBaseZoom())
+        controller.setBaseZoom(1)
+        assertEquals(11, controller.getBaseZoom())
+    }
 }

@@ -144,6 +144,7 @@ class DashFramePipeline(
     private val onFollowModeChanged: (Boolean) -> Unit,
     private val onZoomChanged: (Int) -> Unit,
     private val onHeadingUpChanged: (Boolean) -> Unit,
+    private val onPanChanged: (Float, Float) -> Unit = { _, _ -> },
     private val onReconnectCounted: () -> Unit,
     private val onFatalStreamFailure: () -> Unit,
     private val debugBlackFrameMode: Boolean = false,
@@ -281,7 +282,7 @@ class DashFramePipeline(
     fun zoomIn() {
         cameraController.zoomIn()
         val pos = cameraController.getPosition()
-        onZoomChanged(pos.zoom)
+        onZoomChanged(cameraController.getBaseZoom())
         invalidateFrameSignature()
         if (pos.center.lat != 0.0) activeMapSystem.value.dashRenderer.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
         mapModeController.requestImmediateFrame()
@@ -290,7 +291,7 @@ class DashFramePipeline(
     fun zoomOut() {
         cameraController.zoomOut()
         val pos = cameraController.getPosition()
-        onZoomChanged(pos.zoom)
+        onZoomChanged(cameraController.getBaseZoom())
         invalidateFrameSignature()
         if (pos.center.lat != 0.0) activeMapSystem.value.dashRenderer.prefetchZoom(pos.center.lat, pos.center.lng, pos.zoom)
         mapModeController.requestImmediateFrame()
@@ -299,6 +300,28 @@ class DashFramePipeline(
     fun panBy(dx: Float, dy: Float) {
         cameraController.panBy(dx, dy)
         onFollowModeChanged(false)
+        mapModeController.requestImmediateFrame()
+    }
+
+    fun setPanOffset(x: Float, y: Float) {
+        cameraController.setPanOffset(x, y)
+        val (ox, oy) = cameraController.getPanOffset()
+        onPanChanged(ox, oy)
+        invalidateFrameSignature()
+        mapModeController.requestImmediateFrame()
+    }
+
+    fun nudgePanOffset(dx: Float, dy: Float) {
+        val (ox, oy) = cameraController.getPanOffset()
+        setPanOffset(ox + dx, oy + dy)
+    }
+
+    fun resetPanOffset() {
+        cameraController.setPanOffset(0f, 0f)
+        cameraController.recenter()
+        onFollowModeChanged(true)
+        onPanChanged(0f, 0f)
+        invalidateFrameSignature()
         mapModeController.requestImmediateFrame()
     }
 

@@ -75,6 +75,8 @@ data class DashUiState(
     val headingUp: Boolean = true,
     val followMode: Boolean = true,
     val adjustMode: Boolean = true,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
     val thermal: String = "OK",
     val needsWifiOn: Boolean = false,
     val riderLat: Double? = null,
@@ -107,6 +109,14 @@ interface DashSettingsPort {
     fun setCustomBitrate(profile: String, value: Int)
     fun getCastTrackerMode(): Boolean = false
     fun setCastTrackerMode(enabled: Boolean) {}
+    fun getDashPanX(): Float = 0f
+    fun setDashPanX(value: Float) {}
+    fun getDashPanY(): Float = 0f
+    fun setDashPanY(value: Float) {}
+    fun getDashZoom(): Int = 16
+    fun setDashZoom(value: Int) {}
+    fun getDashAdjustMode(): Boolean = true
+    fun setDashAdjustMode(enabled: Boolean) {}
 }
 
 /**
@@ -140,6 +150,10 @@ class DashViewModel(
             streamQuality = settingsPort.getStreamQuality(),
             navMode = settingsPort.getNavMode(),
             castTrackerEnabled = settingsPort.getCastTrackerMode(),
+            mapZoom = settingsPort.getDashZoom(),
+            panX = settingsPort.getDashPanX(),
+            panY = settingsPort.getDashPanY(),
+            adjustMode = settingsPort.getDashAdjustMode(),
         )
     )
     val ui: StateFlow<DashUiState> = _ui.asStateFlow()
@@ -363,6 +377,15 @@ class DashViewModel(
         _ui.update { it.copy(followMode = false) }
     }
 
+    fun nudgePanOffset(dx: Float, dy: Float) {
+        framePipeline.nudgePanOffset(dx, dy)
+    }
+
+    fun resetPanOffset() {
+        framePipeline.resetPanOffset()
+        _ui.update { it.copy(followMode = true) }
+    }
+
     fun recenter() {
         framePipeline.recenter()
         _ui.update { it.copy(followMode = true) }
@@ -373,11 +396,14 @@ class DashViewModel(
     }
 
     fun setAdjustMode(enabled: Boolean) {
+        settingsPort.setDashAdjustMode(enabled)
         _ui.update { it.copy(adjustMode = enabled) }
     }
 
     internal fun onZoomUpdated(zoom: Int) {
-        _ui.update { it.copy(mapZoom = zoom) }
+        val clamped = zoom.coerceIn(11, 20)
+        settingsPort.setDashZoom(clamped)
+        _ui.update { it.copy(mapZoom = clamped) }
     }
 
     internal fun onFollowModeUpdated(follow: Boolean) {
@@ -388,6 +414,16 @@ class DashViewModel(
 
     internal fun onHeadingUpUpdated(headingUp: Boolean) {
         _ui.update { it.copy(headingUp = headingUp) }
+    }
+
+    internal fun onPanUpdated(panX: Float, panY: Float) {
+        val safeX = if (panX.isFinite()) panX else 0f
+        val safeY = if (panY.isFinite()) panY else 0f
+        settingsPort.setDashPanX(safeX)
+        settingsPort.setDashPanY(safeY)
+        if (_ui.value.panX != safeX || _ui.value.panY != safeY) {
+            _ui.update { it.copy(panX = safeX, panY = safeY) }
+        }
     }
 
     override fun onCleared() {

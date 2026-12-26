@@ -43,6 +43,7 @@ import io.github.saltmango.navbeam.core.map.InAppMapRenderer
 import io.github.saltmango.navbeam.core.map.MapKeyStore
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.RouteWidthScale
+import io.github.saltmango.navbeam.dash.render.Mercator
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.MapTravelModeToggle
 import io.github.saltmango.navbeam.ui.components.NavBeamIconButton
@@ -94,6 +95,11 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     val onMapClick = preview.onMapClick
     val bottomOverlayOffsetPx = preview.bottomOverlayOffsetPx
     val viewportPadding = preview.viewportPadding
+    val zoomOverride = preview.zoomOverride
+    val panOffsetXPx = preview.panOffsetXPx
+    val panOffsetYPx = preview.panOffsetYPx
+    val hasCameraOverride = zoomOverride != null || panOffsetXPx != 0f || panOffsetYPx != 0f
+    var locatedPreviewCenter by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     val context = LocalContext.current
     val colors = NavBeamTheme.colors
     val playServicesStatus = remember(context) {
@@ -433,7 +439,8 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
         val travelMode = preview.travelMode
         val onTravelModeChange = preview.onTravelModeChange
         val showTravelModeToggle = !navMode && travelMode != null && onTravelModeChange != null
-        val showRecenterButton = hasLocationPermission && onRequestCurrentLocation != null
+        val showRecenterButton =
+        preview.showRecenterButton && hasLocationPermission && onRequestCurrentLocation != null
         if (showTravelModeToggle || showRecenterButton) {
             Column(
                 horizontalAlignment = Alignment.End,
@@ -477,9 +484,17 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
     }
     LaunchedEffect(
         mapsReady, isMapLoaded, riderLat, riderLng, riderBearing, navMode, fitRoute, fitPoints,
-        dest, hasLocationPermission, viewportPadding,
+        dest, hasLocationPermission, viewportPadding, hasCameraOverride,
     ) {
         if (!mapsReady) return@LaunchedEffect
+        if (hasCameraOverride) {
+            if (riderLat == null && riderLng == null && hasLocationPermission && locatedPreviewCenter == null) {
+                onRequestCurrentLocation?.invoke { lat, lng ->
+                    locatedPreviewCenter = lat to lng
+                }
+            }
+            return@LaunchedEffect
+        }
         when {
             fitRoute && fitPoints.size >= 2 -> {
                 if (!isMapLoaded) return@LaunchedEffect
@@ -517,6 +532,7 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
             }
             hasLocationPermission -> {
                 onRequestCurrentLocation?.invoke { lat, lng ->
+                    locatedPreviewCenter = lat to lng
                     coroutineScope.launch {
                         cameraPositionState.animate(
                             CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), FOLLOW_ZOOM)
@@ -525,6 +541,39 @@ private fun GooglePreview(preview: MapPreview, modifier: Modifier, keys: MapKeyS
                 }
             }
         }
+    }
+
+    LaunchedEffect(
+        mapsReady,
+        isMapLoaded,
+        hasCameraOverride,
+        zoomOverride,
+        panOffsetXPx,
+        panOffsetYPx,
+        riderLat,
+        riderLng,
+        dest,
+        locatedPreviewCenter,
+        fitPoints,
+    ) {
+        if (!mapsReady || !hasCameraOverride) return@LaunchedEffect
+        val baseCenter = when {
+            riderLat != null && riderLng != null -> riderLat to riderLng
+            locatedPreviewCenter != null -> locatedPreviewCenter!!
+            dest != null -> dest
+            fitPoints.isNotEmpty() -> fitPoints.first().let { it.lat to it.lng }
+            else -> null
+        } ?: return@LaunchedEffect
+        val dashZoom = zoomOverride ?: 16
+        val (lat, lng) = Mercator.offsetLatLng(
+            lat = baseCenter.first,
+            lng = baseCenter.second,
+            zoom = dashZoom,
+            panX = panOffsetXPx,
+            panY = panOffsetYPx,
+        )
+        val mapZoom = (dashZoom - 1).coerceAtLeast(0).toFloat()
+        cameraPositionState.move(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), mapZoom))
     }
 }
 

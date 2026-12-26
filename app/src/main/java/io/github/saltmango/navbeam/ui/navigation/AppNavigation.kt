@@ -449,6 +449,11 @@ fun AppNavigation(
                             vm = dashViewModel,
                             appViewModel = appViewModel,
                             menuViewModel = menuViewModel,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTab(Screen.Home.route)
+                                }
+                            },
                             onStopNavigation = {
                                 routeViewModel.clear()
                                 navController.popBackStack(Screen.Home.route, inclusive = false)

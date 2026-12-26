@@ -72,6 +72,10 @@ object SettingsStore {
     private const val KEY_DASH_CALL_CARD = "dash_call_card"
     private const val KEY_DASH_JOYSTICK = "dash_joystick"
     private const val KEY_DASH_ACTION_ECHO = "dash_action_echo"
+    private const val KEY_DASH_PAN_X = "dash_pan_x"
+    private const val KEY_DASH_PAN_Y = "dash_pan_y"
+    private const val KEY_DASH_ZOOM = "dash_zoom"
+    private const val KEY_DASH_ADJUST_MODE = "dash_adjust_mode"
     private const val KEY_BIKE_NAME = "bike_name"
     private const val KEY_ROUTE_COLOR = "route_color"
     private const val KEY_ROUTE_COLOR_CUSTOM = "route_color_custom"
@@ -601,6 +605,44 @@ object SettingsStore {
 
     fun setDashActionEchoEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_DASH_ACTION_ECHO, value).apply()
+    }
+
+    /** Persistent horizontal pixel offset for the rendered dash map viewport. */
+    fun getDashPanX(context: Context): Float {
+        val raw = prefs(context).getFloat(KEY_DASH_PAN_X, 0f)
+        return if (raw.isFinite()) raw else 0f
+    }
+
+    fun setDashPanX(context: Context, value: Float) {
+        val safe = if (value.isFinite()) value else 0f
+        prefs(context).edit().putFloat(KEY_DASH_PAN_X, safe).apply()
+    }
+
+    /** Persistent vertical pixel offset for the rendered dash map viewport. */
+    fun getDashPanY(context: Context): Float {
+        val raw = prefs(context).getFloat(KEY_DASH_PAN_Y, 0f)
+        return if (raw.isFinite()) raw else 0f
+    }
+
+    fun setDashPanY(context: Context, value: Float) {
+        val safe = if (value.isFinite()) value else 0f
+        prefs(context).edit().putFloat(KEY_DASH_PAN_Y, safe).apply()
+    }
+
+    /** Persistent base zoom level for the dash map viewport. */
+    fun getDashZoom(context: Context): Int =
+        prefs(context).getInt(KEY_DASH_ZOOM, 16).coerceIn(11, 20)
+
+    fun setDashZoom(context: Context, value: Int) {
+        prefs(context).edit().putInt(KEY_DASH_ZOOM, value.coerceIn(11, 20)).apply()
+    }
+
+    /** Whether Dash View pan stepper controls are enabled. */
+    fun getDashAdjustMode(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DASH_ADJUST_MODE, true)
+
+    fun setDashAdjustMode(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DASH_ADJUST_MODE, value).apply()
     }
 
     fun getBikeName(context: Context): String =

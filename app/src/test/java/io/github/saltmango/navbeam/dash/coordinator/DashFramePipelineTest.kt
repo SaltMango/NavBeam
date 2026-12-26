@@ -666,6 +666,74 @@ class DashFramePipelineTest {
         registry.release()
     }
 
+    @Test
+    fun panZoomRecenterAndReset_reportUpdatedPanCoordinates() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = object : AppDispatchers by AppDispatchers {
+            override val main = dispatcher
+            override val default = dispatcher
+            override val rendering = dispatcher
+        }
+        val clock = object : TimeSource {
+            override fun wallTimeMs() = 1_000L
+            override fun monotonicNanos() = 1_000_000_000L
+        }
+        val registry = testMapRegistry(MapProviderMode.ROUTES)
+        val profile = DashTestProfiles.testProfile()
+        val panUpdates = mutableListOf<Pair<Float, Float>>()
+        val pipeline = DashFramePipeline(
+            session = DashSession(backgroundScope, { profile }, dispatchers, clock),
+            activeMapSystem = registry.activeSystem,
+            cameraController = DefaultCameraController(clock),
+            frameStreamer = NoFrames,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            timeSource = clock,
+            profileProvider = { profile },
+            streamQualityProvider = { "Balanced" },
+            navModeProvider = { "Map" },
+            routeColorProvider = { 0 },
+            routeWidthProvider = { 8f },
+            customFpsProvider = { 4 },
+            customBitrateProvider = { 200 },
+            navigationStateProvider = { NavigationState() },
+            navigationRouteProvider = { null },
+            navSnapshotProvider = { NavCoordinatorSnapshot() },
+            locationProvider = { null },
+            lastKnownLocationProvider = { null },
+            incomingCallCallerProvider = { null },
+            userWantsProjectionProvider = { false },
+            onStartMediaForwarding = {},
+            onStopMediaForwarding = {},
+            onLocationProfileChanged = {},
+            onFollowModeChanged = {},
+            onZoomChanged = {},
+            onHeadingUpChanged = {},
+            onPanChanged = { x, y -> panUpdates += x to y },
+            onReconnectCounted = {},
+            onFatalStreamFailure = {},
+        )
+
+        pipeline.nudgePanOffset(10f, -1f)
+        pipeline.panBy(50f, 50f)
+        pipeline.zoomIn()
+        pipeline.zoomOut()
+        pipeline.recenter()
+        pipeline.nudgePanOffset(-10f, 11f)
+        pipeline.resetCamera()
+        pipeline.resetPanOffset()
+
+        assertEquals(
+            listOf(
+                10f to -1f,
+                0f to 10f,
+                0f to 0f,
+            ),
+            panUpdates,
+        )
+        registry.release()
+    }
+
     private object NoFrames : FrameStreamer {
         override suspend fun start(config: StreamerConfig) = error("Streaming should not start")
         override suspend fun submitFrame(bitmap: Bitmap) = error("No frames should be submitted")

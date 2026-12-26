@@ -42,6 +42,7 @@ import io.github.saltmango.navbeam.core.SettingsStore
 import io.github.saltmango.navbeam.core.map.InAppMapRenderer
 import io.github.saltmango.navbeam.core.map.MapPreview
 import io.github.saltmango.navbeam.core.map.OsmMapTheme
+import io.github.saltmango.navbeam.dash.render.Mercator
 import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.components.*
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
@@ -202,7 +203,9 @@ internal class OsmInAppMapRenderer(
                 val showTravelModeToggle =
                     !preview.navMode && travelMode != null && onTravelModeChange != null
                 val showRecenterButton =
-                    preview.hasLocationPermission && onRequestCurrentLocation != null
+                    preview.showRecenterButton &&
+                        preview.hasLocationPermission &&
+                        onRequestCurrentLocation != null
                 if (showThemePicker || showTravelModeToggle || showRecenterButton) {
                     val mapScope = rememberCoroutineScope()
                     Column(
@@ -225,7 +228,7 @@ internal class OsmInAppMapRenderer(
                                 onSelect = onTravelModeChange,
                             )
                         }
-                        if (preview.hasLocationPermission && onRequestCurrentLocation != null) {
+                        if (showRecenterButton) {
                             NavBeamIconButton(
                                 icon = NavBeamIcons.Recenter,
                                 onClick = {
@@ -691,7 +694,15 @@ internal class OsmInAppMapRenderer(
         }
         val hasRouteToFit = fitPoints.distinct().size >= 2
 
-        LaunchedEffect(ready, fitPoints, preview.navMode, preview.riderLat, preview.riderLng, top, bottom) {
+        var locatedPreviewCenter by remember(ready) { mutableStateOf<Pair<Double, Double>?>(null) }
+        val zoomOverride = preview.zoomOverride
+        val hasCameraOverride = zoomOverride != null || preview.panOffsetXPx != 0f || preview.panOffsetYPx != 0f
+
+        LaunchedEffect(
+            ready, fitPoints, preview.navMode, preview.riderLat, preview.riderLng, top, bottom,
+            hasCameraOverride,
+        ) {
+            if (hasCameraOverride) return@LaunchedEffect
             val riderLat = preview.riderLat
             val riderLng = preview.riderLng
             when {
@@ -723,12 +734,24 @@ internal class OsmInAppMapRenderer(
                 preview.riderLng == null
         )
 
-        LaunchedEffect(ready, preview.dest, preview.navMode, hasRouteToFit, locationEnabled) {
+        LaunchedEffect(ready, preview.dest, preview.navMode, hasRouteToFit, locationEnabled, hasCameraOverride) {
             if (preview.navMode || hasRouteToFit) return@LaunchedEffect
             val dest = preview.dest
             val riderLat = preview.riderLat
             val riderLng = preview.riderLng
             when {
+                hasCameraOverride && riderLat == null && riderLng == null &&
+                    locationEnabled && preview.onRequestCurrentLocation != null && locatedPreviewCenter == null -> {
+                    preview.onRequestCurrentLocation.invoke { lat, lng ->
+                        locationScope.launch(dispatchers.main) {
+                            if (map === ready) {
+                                pushLocationFixToMap(ready, lat, lng)
+                                locatedPreviewCenter = lat to lng
+                            }
+                        }
+                    }
+                }
+                hasCameraOverride -> Unit
                 dest != null -> ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(dest.first, dest.second), 13.0))
                 riderLat != null && riderLng != null -> {
                     ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(riderLat, riderLng), OSM_FOLLOW_ZOOM))
@@ -741,6 +764,7 @@ internal class OsmInAppMapRenderer(
                         locationScope.launch(dispatchers.main) {
                             if (map === ready) {
                                 pushLocationFixToMap(ready, lat, lng)
+                                locatedPreviewCenter = lat to lng
                                 if (allowAutoCenterOnUser) {
                                     ready.animateCamera(
                                         CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), OSM_FOLLOW_ZOOM),
@@ -753,6 +777,38 @@ internal class OsmInAppMapRenderer(
                 }
                 else -> ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(20.5937, 78.9629), 4.0))
             }
+        }
+
+        LaunchedEffect(
+            ready,
+            hasCameraOverride,
+            zoomOverride,
+            preview.panOffsetXPx,
+            preview.panOffsetYPx,
+            preview.riderLat,
+            preview.riderLng,
+            preview.dest,
+            locatedPreviewCenter,
+            fitPoints,
+        ) {
+            if (!hasCameraOverride) return@LaunchedEffect
+            val baseCenter = when {
+                preview.riderLat != null && preview.riderLng != null -> preview.riderLat to preview.riderLng
+                locatedPreviewCenter != null -> locatedPreviewCenter!!
+                preview.dest != null -> preview.dest
+                fitPoints.isNotEmpty() -> fitPoints.first().let { it.lat to it.lng }
+                else -> null
+            } ?: return@LaunchedEffect
+            val dashZoom = zoomOverride ?: 16
+            val (lat, lng) = Mercator.offsetLatLng(
+                lat = baseCenter.first,
+                lng = baseCenter.second,
+                zoom = dashZoom,
+                panX = preview.panOffsetXPx,
+                panY = preview.panOffsetYPx,
+            )
+            val mapZoom = (dashZoom - 1).coerceAtLeast(0).toDouble()
+            ready.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), mapZoom))
         }
         return ready
     }
