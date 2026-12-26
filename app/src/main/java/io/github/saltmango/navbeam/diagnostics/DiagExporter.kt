@@ -17,6 +17,7 @@ import io.github.saltmango.navbeam.dash.profile.DashProfileRepository
 import io.github.saltmango.navbeam.rides.SqliteRideStore
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Privacy-preserving bug report & diagnostics dispatcher (zero servers, zero user PII).
@@ -35,16 +36,71 @@ object DiagExporter {
     private const val KEY_LAST_PROMPTED_CRASH_MS = "last_prompted_crash_ms"
     private const val GITHUB_NEW_ISSUE_URL = "https://github.com/SaltMango/NavBeam/issues/new"
     private const val MAX_BODY_CHARS = 4200
+    private const val CRASH_PREFIX = "crash-"
+    private const val EXIT_PREFIX = "crash-exit-"
+    private const val TRACE_MARKER = "--- trace / tombstone ---"
+    private const val MATCHING_CRASH_WINDOW_MS = 120_000L
+    private val WHEN_EPOCH_REGEX = Regex("""^when=\S+\s+\((\d+)\)$""")
 
     fun pendingCrashReport(context: Context): File? = runCatching {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastPrompted = prefs.getLong(KEY_LAST_PROMPTED_CRASH_MS, 0L)
         val dir = DiagLogStore.diagDir(context)
-        dir.listFiles { f ->
-            f.isFile && f.length() > 0L && f.name.startsWith("crash-") && f.name.endsWith(".log")
+        val files = dir.listFiles { f ->
+            f.isFile && f.length() > 0L && f.name.startsWith(CRASH_PREFIX) && f.name.endsWith(".log")
         }
             ?.filter { it.lastModified() > lastPrompted }
-            ?.maxByOrNull { it.lastModified() }
+            .orEmpty()
+        selectPreferredCrashFile(files)
+    }.getOrNull()
+
+    /**
+     * Picks the most informative crash report from [files].
+     *
+     * On a JVM crash, [CrashGuard] writes `crash-*.log` with the stack trace before exit, and
+     * [ExitInfoCollector] writes a newer `crash-exit-*.log` on the next launch with no trace
+     * stream for `REASON_CRASH`. Prefer the matching `crash-*.log` so bug reports keep the trace.
+     */
+    internal fun selectPreferredCrashFile(files: List<File>): File? {
+        if (files.isEmpty()) return null
+        val latest = files.maxByOrNull { it.lastModified() } ?: return null
+        if (!isExitInfoFile(latest) || !isJvmCrashExit(latest) || hasTraceSection(latest)) return latest
+
+        val exitTs = parseWhenEpochMs(latest) ?: return latest
+        val matchingCrash = files
+            .asSequence()
+            .filter { !isExitInfoFile(it) }
+            .mapNotNull { file ->
+                val crashTs = parseWhenEpochMs(file) ?: return@mapNotNull null
+                val delta = abs(exitTs - crashTs)
+                if (delta <= MATCHING_CRASH_WINDOW_MS) file to delta else null
+            }
+            .minByOrNull { it.second }
+            ?.first
+
+        return matchingCrash ?: latest
+    }
+
+    private fun isExitInfoFile(file: File): Boolean = file.name.startsWith(EXIT_PREFIX)
+
+    private fun isJvmCrashExit(file: File): Boolean = runCatching {
+        file.useLines { lines ->
+            lines.take(12).any { it.startsWith("exception=JVM_CRASH") }
+        }
+    }.getOrDefault(false)
+
+    private fun hasTraceSection(file: File): Boolean = runCatching {
+        file.useLines { lines ->
+            lines.any { it.startsWith(TRACE_MARKER) }
+        }
+    }.getOrDefault(false)
+
+    private fun parseWhenEpochMs(file: File): Long? = runCatching {
+        file.useLines { lines ->
+            lines.take(12).firstNotNullOfOrNull { line ->
+                WHEN_EPOCH_REGEX.matchEntire(line.trim())?.groupValues?.get(1)?.toLongOrNull()
+            }
+        }
     }.getOrNull()
 
     fun markCrashPrompted(context: Context, crashFile: File? = null) {
@@ -256,9 +312,11 @@ object DiagExporter {
     }.getOrDefault("")
 
     private fun latestCrashOrExitFile(context: Context): File? = runCatching {
-        DiagLogStore.diagDir(context)
-            .listFiles { f -> f.isFile && f.length() > 0L && f.name.startsWith("crash-") && f.name.endsWith(".log") }
-            ?.maxByOrNull { it.lastModified() }
+        val files = DiagLogStore.diagDir(context)
+            .listFiles { f -> f.isFile && f.length() > 0L && f.name.startsWith(CRASH_PREFIX) && f.name.endsWith(".log") }
+            ?.toList()
+            .orEmpty()
+        selectPreferredCrashFile(files)
     }.getOrNull()
 
     private fun buildTraceExcerpt(context: Context, crashFile: File?, maxChars: Int): String = runCatching {
