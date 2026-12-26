@@ -210,6 +210,329 @@ private fun MaskToggleSegment(
     }
 }
 
+/** Compact pill toggles for dash map overlays (Speed & Fuel persist to settings; Call previews locally). */
+@Composable
+fun DashOverlayTogglesRow(
+    showSpeed: Boolean,
+    onToggleSpeed: () -> Unit,
+    showFuel: Boolean,
+    onToggleFuel: () -> Unit,
+    modifier: Modifier = Modifier,
+    showCallPreview: Boolean? = null,
+    onToggleCallPreview: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OverlayTogglePill(
+            label = "Speed",
+            checked = showSpeed,
+            description = "GPS speed badge on dash map",
+            onClick = onToggleSpeed,
+        )
+        OverlayTogglePill(
+            label = "Fuel",
+            checked = showFuel,
+            description = "Fuel range badge on dash map",
+            onClick = onToggleFuel,
+        )
+        if (showCallPreview != null && onToggleCallPreview != null) {
+            OverlayTogglePill(
+                label = "Call",
+                checked = showCallPreview,
+                description = "Preview incoming call banner",
+                onClick = onToggleCallPreview,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OverlayTogglePill(
+    label: String,
+    checked: Boolean,
+    description: String,
+    onClick: () -> Unit,
+) {
+    val colors = NavBeamTheme.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (checked) colors.primaryTint2 else colors.surf1.copy(alpha = 0.92f))
+            .border(
+                width = 1.dp,
+                color = if (checked) colors.primary.copy(alpha = 0.6f) else colors.line,
+                shape = CircleShape,
+            )
+            .clickable(role = Role.Switch, onClick = onClick)
+            .semantics {
+                this.selected = checked
+                this.contentDescription = "$description, ${if (checked) "on" else "off"}"
+            }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (checked) colors.primary else colors.line2),
+        )
+        Text(
+            text = label,
+            color = if (checked) colors.textHi else colors.textLo,
+            fontSize = 11.sp,
+            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+            fontFamily = GeistMonoFamily,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Mirrors the HUD pills drawn by `MapRenderer` (Google/Tile) and `MapLibreDashRenderer` (OSM)
+ * on top of the offline map preview so overlay placement can be inspected without streaming.
+ */
+@Composable
+fun DashHudPreviewOverlay(
+    isOsm: Boolean,
+    isCircle: Boolean,
+    gpsStatus: GpsStatus,
+    modifier: Modifier = Modifier,
+    maneuver: String? = null,
+    etaPrimary: String? = null,
+    etaSecondary: String? = null,
+    speedText: String? = null,
+    fuelRangeText: String? = null,
+    lowFuel: Boolean = false,
+    incomingCallCaller: String? = null,
+    osmAttribution: String? = null,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val s = (maxHeight.value / 170f).coerceIn(0.68f, 1.25f)
+        val topPad = (if (isCircle) 12f else 6f) * s
+        val bottomPad = (if (isCircle) 4f else 6f) * s
+        val pillGap = 3.dp * s
+
+        // Top HUD stack
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(pillGap),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topPad.dp, start = 16.dp, end = 16.dp),
+        ) {
+            if (isOsm) {
+                etaPrimary?.let { primary ->
+                    val label = etaSecondary?.let { "$primary · $it" } ?: primary
+                    DashHudPill(text = label, scale = s, fontSizeSp = 10f, bgColor = Color(0xFF161D26))
+                }
+            } else {
+                maneuver?.takeIf { it.isNotBlank() }?.let { turn ->
+                    DashHudPill(
+                        text = turn,
+                        scale = s,
+                        fontSizeSp = 10.5f,
+                        bgColor = Color(0xE60C0E12),
+                        borderColor = Color(0x55FFFFFF),
+                    )
+                }
+                if (gpsStatus == GpsStatus.LOST || gpsStatus == GpsStatus.WEAK) {
+                    val lost = gpsStatus == GpsStatus.LOST
+                    DashHudPill(
+                        text = if (lost) "GPS lost" else "GPS weak",
+                        scale = s,
+                        fontSizeSp = 9.5f,
+                        textColor = if (lost) Color(0xFFEA4335) else Color(0xFFFBBC05),
+                        bgColor = Color(0xE60C0E12),
+                        borderColor = Color(0x44FFFFFF),
+                    )
+                }
+            }
+        }
+
+        // Bottom HUD stack (stacked upward matching MapRenderer / MapLibreDashRenderer)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(pillGap),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = bottomPad.dp, start = 8.dp, end = 8.dp),
+        ) {
+            if (isOsm) {
+                speedText?.let {
+                    DashHudPill(text = it, scale = s, fontSizeSp = 10f, bgColor = Color(0xFF161D26), rounded = false)
+                }
+                fuelRangeText?.let {
+                    DashHudPill(
+                        text = if (lowFuel) "LOW · $it" else it,
+                        scale = s,
+                        fontSizeSp = 9.5f,
+                        bgColor = if (lowFuel) Color(0xDDD32F2F) else Color(0xFF161D26),
+                        rounded = false,
+                    )
+                }
+                val gpsLabel = when (gpsStatus) {
+                    GpsStatus.LOST -> "GPS lost"
+                    GpsStatus.WEAK -> "GPS weak"
+                    GpsStatus.GOOD -> "GPS OK"
+                }
+                DashHudPill(text = gpsLabel, scale = s, fontSizeSp = 9f, bgColor = Color(0xFF161D26))
+                osmAttribution?.let {
+                    DashHudPill(text = it, scale = s, fontSizeSp = 8.5f, bgColor = Color(0xCC161D26))
+                }
+            } else {
+                speedText?.let {
+                    val speedAlign = if (isCircle) Alignment.CenterHorizontally else Alignment.Start
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = when (speedAlign) {
+                        Alignment.Start -> Alignment.CenterStart
+                        else -> Alignment.Center
+                    }) {
+                        DashHudPill(
+                            text = it,
+                            scale = s,
+                            fontSizeSp = 9.5f,
+                            bgColor = Color(0xCC111827),
+                            rounded = false,
+                        )
+                    }
+                }
+                fuelRangeText?.let {
+                    DashHudPill(
+                        text = if (lowFuel) "LOW · $it" else it,
+                        scale = s,
+                        fontSizeSp = 9.5f,
+                        bgColor = if (lowFuel) Color(0xDDD32F2F) else Color(0xCC111827),
+                        rounded = false,
+                    )
+                }
+                etaPrimary?.let { primary ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xE60C0E12))
+                            .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                            .padding(horizontal = (10f * s).dp, vertical = (3.5f * s).dp),
+                    ) {
+                        Text(
+                            text = primary,
+                            color = Color.White,
+                            fontSize = (10.5f * s).sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = GeistMonoFamily,
+                            maxLines = 1,
+                        )
+                        etaSecondary?.let { sec ->
+                            Text(
+                                text = sec,
+                                color = Color(0xFFD0D7DE),
+                                fontSize = (8.5f * s).sp,
+                                fontFamily = GeistMonoFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                osmAttribution?.let {
+                    Text(
+                        text = it,
+                        color = Color.White,
+                        fontSize = (8f * s).sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = GeistFamily,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0x99000000))
+                            .padding(horizontal = (4f * s).dp, vertical = (1f * s).dp),
+                    )
+                }
+            }
+        }
+
+        // Center incoming-call banner
+        incomingCallCaller?.let { caller ->
+            if (isOsm) {
+                Box(modifier = Modifier.align(Alignment.Center)) {
+                    DashHudPill(
+                        text = "Incoming call · $caller",
+                        scale = s,
+                        fontSizeSp = 11f,
+                        bgColor = Color(0xFF161D26),
+                    )
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape((8f * s).dp))
+                        .background(Color(0xE60C0E12))
+                        .padding(horizontal = (12f * s).dp, vertical = (6f * s).dp),
+                ) {
+                    Text(
+                        text = "Incoming call",
+                        color = Color(0xFFD0D7DE),
+                        fontSize = (8.5f * s).sp,
+                        fontFamily = GeistFamily,
+                    )
+                    Text(
+                        text = caller,
+                        color = Color.White,
+                        fontSize = (11.5f * s).sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = GeistFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "UP answer · DOWN reject",
+                        color = Color(0xFF60A5FA),
+                        fontSize = (8f * s).sp,
+                        fontFamily = GeistMonoFamily,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashHudPill(
+    text: String,
+    scale: Float,
+    fontSizeSp: Float,
+    bgColor: Color,
+    textColor: Color = Color.White,
+    borderColor: Color? = null,
+    rounded: Boolean = true,
+) {
+    val shape = if (rounded) CircleShape else RoundedCornerShape((6f * scale).dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(shape)
+            .background(bgColor)
+            .then(if (borderColor != null) Modifier.border(1.dp, borderColor, shape) else Modifier)
+            .padding(horizontal = (8f * scale).dp, vertical = (2.5f * scale).dp),
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = (fontSizeSp * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = GeistMonoFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 private fun K1gRoundClusterFrame(
     outerSize: Dp,
@@ -1154,6 +1477,56 @@ private fun K1gClusterRawPreview() {
                 MockMapSurface()
             }
             ClusterMaskToggle(showRawFrame = true, onSelectRaw = {})
+        }
+    }
+}
+
+@Preview(name = "Dash Overlays & Toggles (Dark)", showBackground = true, backgroundColor = 0xFF081018)
+@Composable
+private fun DashOverlayPreviewDark() {
+    NavBeamTheme(mode = ThemeMode.Dark) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .background(NavBeamTheme.colors.bg1)
+                .padding(16.dp),
+        ) {
+            DashClusterPreview(
+                displayShape = DisplayShape.CIRCLE,
+                displayWidth = 526,
+                displayHeight = 300,
+                stage = ConnStage.OFFLINE,
+                gpsStatus = GpsStatus.WEAK,
+                thermal = "OK",
+                mapZoom = 16,
+                maneuver = "Turn left · Residency Rd",
+                remainingKm = 8.4,
+                nextTurnDistanceM = 240.0,
+                clockText = "14:40",
+                showRawFrame = false,
+            ) {
+                MockMapSurface()
+                DashHudPreviewOverlay(
+                    isOsm = false,
+                    isCircle = true,
+                    gpsStatus = GpsStatus.WEAK,
+                    maneuver = "Turn left · Residency Rd",
+                    etaPrimary = "14 min",
+                    etaSecondary = "8.4 km · 14:54",
+                    speedText = "48 km/h",
+                    fuelRangeText = "Range 240 km",
+                )
+            }
+            ClusterMaskToggle(showRawFrame = false, onSelectRaw = {})
+            DashOverlayTogglesRow(
+                showSpeed = true,
+                onToggleSpeed = {},
+                showFuel = true,
+                onToggleFuel = {},
+                showCallPreview = false,
+                onToggleCallPreview = {},
+            )
         }
     }
 }

@@ -87,6 +87,7 @@ fun DashScreen(
 
     var showQuickSettings by remember { mutableStateOf(false) }
     var showRawFrame by remember { mutableStateOf(false) }
+    var previewIncomingCall by remember { mutableStateOf(false) }
     var clockText by remember {
         mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
     }
@@ -463,6 +464,36 @@ fun DashScreen(
                                 ),
                                 modifier = Modifier.fillMaxSize(),
                             )
+                            val isOsmMap = mapSystem.capabilities.osmAttribution != null
+                            val previewSpeedText = if (menuUi.showGpsSpeedOnDash) {
+                                JourneyMapMath.formatSpeed((ui.gpsSpeedMps ?: 0f).toDouble(), menuUi.units)
+                            } else {
+                                null
+                            }
+                            val previewFuelText = if (menuUi.showFuelRangeOnDash) {
+                                if (menuUi.units.equals("Miles", ignoreCase = true)) "Range 149 mi" else "Range 240 km"
+                            } else {
+                                null
+                            }
+                            val previewEtaPrimary = ui.etaMinutes?.let { "$it min" }
+                            val previewEtaSecondary = listOfNotNull(
+                                ui.remainingKm?.let { km ->
+                                    if (km >= 10) "%.0f km".format(km) else "%.1f km".format(km)
+                                },
+                                ui.etaArrival,
+                            ).joinToString(" · ").takeIf { it.isNotBlank() }
+                            DashHudPreviewOverlay(
+                                isOsm = isOsmMap,
+                                isCircle = isCircle,
+                                gpsStatus = ui.gpsStatus,
+                                maneuver = if (ui.offRoute) "Rerouting…" else ui.maneuver,
+                                etaPrimary = previewEtaPrimary,
+                                etaSecondary = previewEtaSecondary,
+                                speedText = previewSpeedText,
+                                fuelRangeText = previewFuelText,
+                                incomingCallCaller = if (previewIncomingCall) "Alex" else null,
+                                osmAttribution = mapSystem.capabilities.osmAttribution,
+                            )
                         } else {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
@@ -479,6 +510,22 @@ fun DashScreen(
                         ClusterMaskToggle(
                             showRawFrame = showRawFrame,
                             onSelectRaw = { showRawFrame = it },
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+
+                    if (ui.navMode == "Map") {
+                        DashOverlayTogglesRow(
+                            showSpeed = menuUi.showGpsSpeedOnDash,
+                            onToggleSpeed = { menuViewModel.setShowGpsSpeedOnDash(!menuUi.showGpsSpeedOnDash) },
+                            showFuel = menuUi.showFuelRangeOnDash,
+                            onToggleFuel = { menuViewModel.setShowFuelRangeOnDash(!menuUi.showFuelRangeOnDash) },
+                            showCallPreview = if (!streaming) previewIncomingCall else null,
+                            onToggleCallPreview = if (!streaming) {
+                                { previewIncomingCall = !previewIncomingCall }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }

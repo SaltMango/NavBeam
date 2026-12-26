@@ -244,4 +244,52 @@ class DashNavigationCoordinatorTest {
         assertTrue(coordinator.state.value.routePoints.isEmpty())
         assertEquals(Triple("NavBeam", null, null), routeCards.lastOrNull())
     }
+
+    @Test
+    fun onLocationSample_exposesGpsSpeedWhenFixValidAndClearsWhenLost() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val timeSource = FakeTimeSource()
+        val coordinator = DashNavigationCoordinator(
+            navEngine = DefaultNavigationEngine(timeSource),
+            routeProvider = { _, _ -> RouteOutcome.Failure(RouteError.NETWORK_ERROR, "offline") },
+            announceCue = { _, _, _ -> },
+            lastKnownLocationProvider = { null },
+            timeSource = timeSource,
+            dispatchers = dispatchers,
+            scope = backgroundScope,
+        )
+
+        coordinator.onLocationSample(
+            NavigationLocation(
+                12.9716,
+                77.5946,
+                13.5f,
+                0f,
+                5f,
+                timeSource.nowMs,
+                timeSource.monotonicNanos(),
+            )
+        )
+        assertEquals(13.5f, coordinator.state.value.gpsSpeedMps ?: -1f, 0.001f)
+
+        coordinator.onLocationSample(
+            NavigationLocation(
+                12.9717,
+                77.5947,
+                -2f,
+                0f,
+                5f,
+                timeSource.nowMs + 1_000L,
+                (timeSource.nowMs + 1_000L) * 1_000_000L,
+            )
+        )
+        assertEquals(0f, coordinator.state.value.gpsSpeedMps ?: -1f, 0.001f)
+
+        // Advance past GPS loss timeout and trigger watchdog tick directly.
+        timeSource.nowMs += 30_000L
+        coordinator.onWatchdogTick()
+        assertEquals(NavigationGpsStatus.LOST, coordinator.state.value.gpsStatus)
+        assertEquals(null, coordinator.state.value.gpsSpeedMps)
+    }
 }
