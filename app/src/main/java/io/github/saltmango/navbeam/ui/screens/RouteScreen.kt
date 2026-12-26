@@ -7,11 +7,25 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -28,9 +42,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -1005,13 +1022,63 @@ internal fun RouteCastModeBar(
 ) {
     val colors = NavBeamTheme.colors
     val shape = NavBeamTheme.shapes.pill
-    val containerBg = if (active) colors.primaryTint else colors.surf1
-    val containerBorder = if (active) colors.primaryTint2 else colors.line
+    val colorSpec = tween<androidx.compose.ui.graphics.Color>(
+        durationMillis = 220,
+        easing = FastOutSlowInEasing,
+    )
+    // Composite translucent theme tints over surf1 so the map and active bar never bleed through.
+    val containerBg by animateColorAsState(
+        targetValue = if (active) colors.primaryTint.compositeOver(colors.surf1) else colors.surf1,
+        animationSpec = colorSpec,
+        label = "castBarBg",
+    )
+    val containerBorder by animateColorAsState(
+        targetValue = if (active) colors.primaryTint2.compositeOver(colors.surf1) else colors.line,
+        animationSpec = colorSpec,
+        label = "castBarBorder",
+    )
+    val trackBg by animateColorAsState(
+        targetValue = when {
+            trackerEnabled -> colors.alertTint.compositeOver(colors.surf1)
+            active -> colors.surf1
+            else -> colors.surf2
+        },
+        animationSpec = colorSpec,
+        label = "trackChipBg",
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = when {
+            trackerEnabled -> colors.alert.copy(alpha = 0.35f)
+            active -> colors.line2
+            else -> colors.line
+        },
+        animationSpec = colorSpec,
+        label = "trackChipBorder",
+    )
+    val trackDot by animateColorAsState(
+        targetValue = if (trackerEnabled) colors.alert else colors.line3,
+        animationSpec = colorSpec,
+        label = "trackChipDot",
+    )
+    val trackText by animateColorAsState(
+        targetValue = if (trackerEnabled) colors.alert else colors.textMid,
+        animationSpec = colorSpec,
+        label = "trackChipText",
+    )
+    val trackDotScale by animateFloatAsState(
+        targetValue = if (trackerEnabled) 1.15f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "trackDotScale",
+    )
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .heightIn(min = 46.dp)
+            .height(IntrinsicSize.Min)
+            .heightIn(min = 48.dp)
             .shadow(
                 elevation = 4.dp,
                 shape = shape,
@@ -1026,56 +1093,94 @@ internal fun RouteCastModeBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
-                .heightIn(min = 46.dp)
-                .clickable(onClick = onCastClick)
+                .fillMaxHeight()
+                .clickable(role = Role.Button, onClick = onCastClick)
                 .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
         ) {
-            Icon(
-                imageVector = if (active) NavBeamIcons.CastConnected else NavBeamIcons.Cast,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = freeMapCastButtonLabel(active = active, trackerEnabled = trackerEnabled),
-                color = colors.textHi,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = GeistFamily,
-                maxLines = 1,
-            )
+            AnimatedContent(
+                targetState = active,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.8f, animationSpec = tween(200, easing = FastOutSlowInEasing)))
+                        .togetherWith(
+                            fadeOut(tween(120)) + scaleOut(targetScale = 0.8f, animationSpec = tween(150, easing = FastOutSlowInEasing)),
+                        )
+                },
+                label = "castIconTransition",
+            ) { isActive ->
+                Icon(
+                    imageVector = if (isActive) NavBeamIcons.CastConnected else NavBeamIcons.Cast,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            // Animate width on the label slot so the outer pill chrome and Track chip move together without clipping.
+            AnimatedContent(
+                targetState = freeMapCastButtonLabel(active = active, trackerEnabled = trackerEnabled),
+                contentAlignment = Alignment.CenterStart,
+                transitionSpec = {
+                    fadeIn(tween(180, delayMillis = 40, easing = FastOutSlowInEasing))
+                        .togetherWith(fadeOut(tween(120, easing = FastOutSlowInEasing)))
+                        .using(
+                            SizeTransform(clip = true) { _, _ ->
+                                tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                            },
+                        )
+                },
+                label = "castLabelTransition",
+            ) { label ->
+                Text(
+                    text = label,
+                    color = colors.textHi,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = GeistFamily,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
 
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(1.dp)
-                .height(22.dp)
-                .background(if (active) colors.primaryTint2 else colors.line),
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .heightIn(min = 46.dp)
-                .background(if (trackerEnabled) colors.alertTint else androidx.compose.ui.graphics.Color.Transparent)
-                .clickable(onClick = onToggleTracker)
-                .padding(start = 11.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                .fillMaxHeight()
+                .toggleable(
+                    value = trackerEnabled,
+                    role = Role.Switch,
+                    onValueChange = { onToggleTracker() },
+                )
+                .padding(start = 2.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
         ) {
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (trackerEnabled) colors.alert else colors.line3),
-            )
-            Text(
-                text = "Track",
-                color = if (trackerEnabled) colors.alert else colors.textMid,
-                fontSize = 12.5.sp,
-                fontWeight = if (trackerEnabled) FontWeight.Bold else FontWeight.Medium,
-                fontFamily = GeistFamily,
-                maxLines = 1,
-            )
+                    .heightIn(min = 34.dp)
+                    .clip(shape)
+                    .background(trackBg)
+                    .border(1.dp, trackBorder, shape)
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .graphicsLayer {
+                            scaleX = trackDotScale
+                            scaleY = trackDotScale
+                        }
+                        .clip(CircleShape)
+                        .background(trackDot),
+                )
+                Text(
+                    text = "Track",
+                    color = trackText,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = GeistFamily,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -1094,6 +1199,7 @@ private fun RouteFreeMapCastButtonLightPreview() {
         ) {
             RouteCastModeBar(active = false, trackerEnabled = false, onCastClick = {}, onToggleTracker = {})
             RouteCastModeBar(active = false, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
+            RouteCastModeBar(active = true, trackerEnabled = false, onCastClick = {}, onToggleTracker = {})
             RouteCastModeBar(active = true, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
         }
     }
@@ -1113,6 +1219,7 @@ private fun RouteFreeMapCastButtonDarkPreview() {
         ) {
             RouteCastModeBar(active = false, trackerEnabled = false, onCastClick = {}, onToggleTracker = {})
             RouteCastModeBar(active = false, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
+            RouteCastModeBar(active = true, trackerEnabled = false, onCastClick = {}, onToggleTracker = {})
             RouteCastModeBar(active = true, trackerEnabled = true, onCastClick = {}, onToggleTracker = {})
         }
     }
