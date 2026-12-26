@@ -14,7 +14,7 @@ import java.io.IOException
 
 /**
  * Validates downloaded APKs against the installed package identity and installs updates via
- * Android's [PackageInstaller] session API (`UPDATE_PACKAGES_WITHOUT_USER_ACTION` on API 31+).
+ * Android's [PackageInstaller] session API with explicit user confirmation.
  */
 class AndroidApkInstaller(
     context: Context,
@@ -54,7 +54,7 @@ class AndroidApkInstaller(
     }.getOrDefault(defaultValue = false)
 
     /**
-     * Streams [apkFile] into a [PackageInstaller.Session] and commits it for background self-update.
+     * Streams [apkFile] into a [PackageInstaller.Session] and commits it for prompt-based self-update.
      * Must be invoked on an I/O thread; session status is delivered to [AppUpdateInstallReceiver].
      */
     fun installWithPackageInstaller(apkFile: File): Result<Unit> = runCatching {
@@ -78,7 +78,7 @@ class AndroidApkInstaller(
             setAppPackageName(appContext.packageName)
             setSize(apkSize)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)

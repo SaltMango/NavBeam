@@ -40,9 +40,8 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Optional: Gemini / voice assistant mic forwarding when enabled on the Android Auto tab. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Self-update: background & prompt-based PackageInstaller installation for downloaded GitHub release APKs. -->
+    <!-- Self-update: prompt-based PackageInstaller installation for downloaded GitHub release APKs. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Detect Android Auto installation & version for the Android Auto tab -->
     <queries>

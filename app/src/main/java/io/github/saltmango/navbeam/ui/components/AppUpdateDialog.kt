@@ -363,7 +363,7 @@ fun AppUpdateDialog(
 
                     is AppUpdateState.Installing -> {
                         Text(
-                            text = "Installing update in the background via Android PackageInstaller…",
+                            text = "Opening Android installer to confirm the update…",
                             color = colors.textMid,
                             fontSize = 13.5.sp,
                             lineHeight = 19.sp,
