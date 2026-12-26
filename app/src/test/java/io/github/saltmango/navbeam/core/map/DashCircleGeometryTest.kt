@@ -36,4 +36,65 @@ class DashCircleGeometryTest {
 
         assertEquals(255f, hudHalfWidth(526, 300, top = 10f, bottom = 40f, circle = false), 0.01f)
     }
+
+    @Test
+    fun `speed circle badge stays inside bottom-right bezel for dome, square, and rect displays`() {
+        val dome = dashCircleGeometry(526, 300)
+        val domeBadge = speedCircleBadgePlacement(526, 300, circle = true, bottomInset = dome.bottomInset)
+        assertTrue("Expected dome badge on right half, got ${domeBadge.cx}", domeBadge.cx > 440f)
+        val domeDist = kotlin.math.hypot(domeBadge.cx - dome.centerX, domeBadge.cy - dome.centerY) + domeBadge.radius
+        assertTrue("Expected dome badge inside circle radius, got $domeDist", domeDist <= dome.radius - 4f)
+
+        val square = dashCircleGeometry(400, 400)
+        val sqBadge = speedCircleBadgePlacement(400, 400, circle = true, bottomInset = square.bottomInset)
+        val sqDist = kotlin.math.hypot(sqBadge.cx - square.centerX, sqBadge.cy - square.centerY) + sqBadge.radius
+        assertTrue("Expected square badge inside circle radius, got $sqDist", sqDist <= square.radius - 4f)
+
+        val rectBadge = speedCircleBadgePlacement(526, 300, circle = false, bottomInset = 6f)
+        assertEquals(526f - 8f - rectBadge.radius, rectBadge.cx, 0.01f)
+        assertEquals(300f - 6f - 8f - rectBadge.radius, rectBadge.cy, 0.01f)
+    }
+
+    @Test
+    fun `fuel range badge sits immediately left of speed circle without overlapping`() {
+        val dome = dashCircleGeometry(526, 300)
+        val speed = speedCircleBadgePlacement(526, 300, circle = true, bottomInset = dome.bottomInset)
+        val fuelWithSpeed = fuelRangeBadgePlacement(
+            width = 526,
+            height = 300,
+            circle = true,
+            bottomInset = dome.bottomInset,
+            pillWidth = 90f,
+            hasSpeed = true,
+        )
+        assertTrue("Expected fuel right edge left of speed circle", fuelWithSpeed.right < speed.cx - speed.radius)
+        assertEquals(speed.cy, (fuelWithSpeed.top + fuelWithSpeed.bottom) / 2f, 0.01f)
+
+        val fuelSolo = fuelRangeBadgePlacement(
+            width = 526,
+            height = 300,
+            circle = true,
+            bottomInset = dome.bottomInset,
+            pillWidth = 90f,
+            hasSpeed = false,
+        )
+        assertTrue("Expected solo fuel badge tucked to the right side", fuelSolo.right > fuelWithSpeed.right)
+    }
+
+    @Test
+    fun `incoming call card fits inside circular and rectangular displays`() {
+        val dome = dashCircleGeometry(526, 300)
+        val domeCard = incomingCallCardPlacement(526, 300, circle = true)
+        assertTrue("Expected card wide enough for caller + buttons", (domeCard.right - domeCard.left) >= 240f)
+        val topDist = kotlin.math.hypot(domeCard.right - dome.centerX, domeCard.top - dome.centerY)
+        assertTrue("Expected card corner inside dome circle, got $topDist", topDist <= dome.radius - 4f)
+
+        val square = dashCircleGeometry(400, 400)
+        val sqCard = incomingCallCardPlacement(400, 400, circle = true)
+        val sqDist = kotlin.math.hypot(sqCard.right - square.centerX, sqCard.top - square.centerY)
+        assertTrue("Expected card corner inside square circle, got $sqDist", sqDist <= square.radius - 4f)
+
+        val rectCard = incomingCallCardPlacement(526, 300, circle = false)
+        assertEquals(263f, (rectCard.left + rectCard.right) / 2f, 0.01f)
+    }
 }

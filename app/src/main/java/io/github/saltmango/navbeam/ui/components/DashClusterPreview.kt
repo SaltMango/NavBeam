@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
+import io.github.saltmango.navbeam.ui.NavBeamIcons
 import io.github.saltmango.navbeam.ui.theme.GeistFamily
 import io.github.saltmango.navbeam.ui.theme.GeistMonoFamily
 import io.github.saltmango.navbeam.ui.theme.NavBeamTheme
@@ -309,7 +312,7 @@ fun DashHudPreviewOverlay(
     fuelRangeText: String? = null,
     lowFuel: Boolean = false,
     incomingCallCaller: String? = null,
-    osmAttribution: String? = null,
+    isDarkMap: Boolean = false,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val s = (maxHeight.value / 170f).coerceIn(0.68f, 1.25f)
@@ -330,6 +333,12 @@ fun DashHudPreviewOverlay(
                     val label = etaSecondary?.let { "$primary · $it" } ?: primary
                     DashHudPill(text = label, scale = s, fontSizeSp = 10f, bgColor = Color(0xFF161D26))
                 }
+                val gpsLabel = when (gpsStatus) {
+                    GpsStatus.LOST -> "GPS lost"
+                    GpsStatus.WEAK -> "GPS weak"
+                    GpsStatus.GOOD -> "GPS OK"
+                }
+                DashHudPill(text = gpsLabel, scale = s, fontSizeSp = 9f, bgColor = Color(0xFF161D26))
             } else {
                 maneuver?.takeIf { it.isNotBlank() }?.let { turn ->
                     DashHudPill(
@@ -354,149 +363,278 @@ fun DashHudPreviewOverlay(
             }
         }
 
-        // Bottom HUD stack (stacked upward matching MapRenderer / MapLibreDashRenderer)
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(pillGap),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(bottom = bottomPad.dp, start = 8.dp, end = 8.dp),
-        ) {
-            if (isOsm) {
-                speedText?.let {
-                    DashHudPill(text = it, scale = s, fontSizeSp = 10f, bgColor = Color(0xFF161D26), rounded = false)
-                }
-                fuelRangeText?.let {
-                    DashHudPill(
-                        text = if (lowFuel) "LOW · $it" else it,
-                        scale = s,
-                        fontSizeSp = 9.5f,
-                        bgColor = if (lowFuel) Color(0xDDD32F2F) else Color(0xFF161D26),
-                        rounded = false,
-                    )
-                }
-                val gpsLabel = when (gpsStatus) {
-                    GpsStatus.LOST -> "GPS lost"
-                    GpsStatus.WEAK -> "GPS weak"
-                    GpsStatus.GOOD -> "GPS OK"
-                }
-                DashHudPill(text = gpsLabel, scale = s, fontSizeSp = 9f, bgColor = Color(0xFF161D26))
-                osmAttribution?.let {
-                    DashHudPill(text = it, scale = s, fontSizeSp = 8.5f, bgColor = Color(0xCC161D26))
-                }
-            } else {
-                speedText?.let {
-                    val speedAlign = if (isCircle) Alignment.CenterHorizontally else Alignment.Start
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = when (speedAlign) {
-                        Alignment.Start -> Alignment.CenterStart
-                        else -> Alignment.Center
-                    }) {
-                        DashHudPill(
-                            text = it,
-                            scale = s,
-                            fontSizeSp = 9.5f,
-                            bgColor = Color(0xCC111827),
-                            rounded = false,
-                        )
-                    }
-                }
-                fuelRangeText?.let {
-                    DashHudPill(
-                        text = if (lowFuel) "LOW · $it" else it,
-                        scale = s,
-                        fontSizeSp = 9.5f,
-                        bgColor = if (lowFuel) Color(0xDDD32F2F) else Color(0xCC111827),
-                        rounded = false,
-                    )
-                }
-                etaPrimary?.let { primary ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xE60C0E12))
-                            .border(1.dp, Color(0x44FFFFFF), CircleShape)
-                            .padding(horizontal = (10f * s).dp, vertical = (3.5f * s).dp),
-                    ) {
-                        Text(
-                            text = primary,
-                            color = Color.White,
-                            fontSize = (10.5f * s).sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = GeistMonoFamily,
-                            maxLines = 1,
-                        )
-                        etaSecondary?.let { sec ->
-                            Text(
-                                text = sec,
-                                color = Color(0xFFD0D7DE),
-                                fontSize = (8.5f * s).sp,
-                                fontFamily = GeistMonoFamily,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                osmAttribution?.let {
+        // Bottom HUD stack (Google ETA stays bottom-center matching MapRenderer)
+        if (!isOsm && etaPrimary != null) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomPad.dp, start = 8.dp, end = 8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xE60C0E12))
+                    .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                    .padding(horizontal = (10f * s).dp, vertical = (3.5f * s).dp),
+            ) {
+                Text(
+                    text = etaPrimary,
+                    color = Color.White,
+                    fontSize = (10.5f * s).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = GeistMonoFamily,
+                    maxLines = 1,
+                )
+                etaSecondary?.let { sec ->
                     Text(
-                        text = it,
-                        color = Color.White,
-                        fontSize = (8f * s).sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = GeistFamily,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0x99000000))
-                            .padding(horizontal = (4f * s).dp, vertical = (1f * s).dp),
+                        text = sec,
+                        color = Color(0xFFD0D7DE),
+                        fontSize = (8.5f * s).sp,
+                        fontFamily = GeistMonoFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
 
-        // Center incoming-call banner
-        incomingCallCaller?.let { caller ->
-            if (isOsm) {
-                Box(modifier = Modifier.align(Alignment.Center)) {
-                    DashHudPill(
-                        text = "Incoming call · $caller",
+        // Bottom-right cluster: fuel range pill immediately left of the circular speed badge
+        if (fuelRangeText != null || lowFuel || speedText != null) {
+            val fuelLabel = when {
+                fuelRangeText != null && lowFuel -> "LOW · $fuelRangeText"
+                fuelRangeText != null -> fuelRangeText
+                lowFuel -> "LOW"
+                else -> null
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp * s),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        end = ((if (isCircle) 10f else 8f) * s).dp,
+                        bottom = ((if (isCircle) 6f else 8f) * s).dp,
+                    ),
+            ) {
+                fuelLabel?.let { label ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp * s),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape((6f * s).dp))
+                            .background(if (lowFuel) Color(0xDDD32F2F) else Color(0xCC111827))
+                            .padding(horizontal = (7f * s).dp, vertical = (2.5f * s).dp),
+                    ) {
+                        FuelPumpIcon(
+                            tint = Color.White,
+                            modifier = Modifier.size((9.5f * s).dp),
+                        )
+                        Text(
+                            text = label,
+                            color = Color.White,
+                            fontSize = (8.5f * s).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = GeistMonoFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                speedText?.let { speed ->
+                    DashSpeedCircleBadge(
+                        speedText = speed,
                         scale = s,
-                        fontSizeSp = 11f,
-                        bgColor = Color(0xFF161D26),
+                        isDark = isDarkMap,
                     )
                 }
-            } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            }
+        }
+
+        // Center automotive incoming-call banner matching live dash renderers
+        incomingCallCaller?.let { caller ->
+            DashIncomingCallCard(
+                caller = caller,
+                scale = s,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(
+                        start = (12f * s).dp,
+                        end = (12f * s).dp,
+                        bottom = ((if (isCircle) 28f else 0f) * s).dp,
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DashIncomingCallCard(
+    caller: String,
+    scale: Float,
+    modifier: Modifier = Modifier,
+) {
+    val avatarSize = (30f * scale).dp
+    val btnSize = (22f * scale).dp
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((8f * scale).dp),
+        modifier = modifier
+            .shadow(elevation = 8.dp, shape = CircleShape)
+            .clip(CircleShape)
+            .background(Color(0xF00F172A))
+            .border(1.dp, Color(0x4DFFFFFF), CircleShape)
+            .padding(
+                start = (7f * scale).dp,
+                end = (8f * scale).dp,
+                top = (6f * scale).dp,
+                bottom = (6f * scale).dp,
+            ),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(avatarSize + (4f * scale).dp)
+                .clip(CircleShape)
+                .background(Color(0x3322C55E)),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(avatarSize)
+                    .clip(CircleShape)
+                    .background(Color(0xFF16A34A)),
+            ) {
+                Icon(
+                    imageVector = NavBeamIcons.Phone,
+                    contentDescription = "Incoming call",
+                    tint = Color.White,
+                    modifier = Modifier.size((15f * scale).dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.widthIn(min = (76f * scale).dp, max = (140f * scale).dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = "INCOMING CALL",
+                color = Color(0xFF94A3B8),
+                fontSize = (7f * scale).sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = GeistMonoFamily,
+                lineHeight = (8f * scale).sp,
+                maxLines = 1,
+            )
+            Text(
+                text = caller,
+                color = Color.White,
+                fontSize = (12.5f * scale).sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = GeistFamily,
+                lineHeight = (14.5f * scale).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy((6f * scale).dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .clip(RoundedCornerShape((8f * s).dp))
-                        .background(Color(0xE60C0E12))
-                        .padding(horizontal = (12f * s).dp, vertical = (6f * s).dp),
+                        .size(btnSize)
+                        .clip(CircleShape)
+                        .background(Color(0xFF16A34A)),
                 ) {
-                    Text(
-                        text = "Incoming call",
-                        color = Color(0xFFD0D7DE),
-                        fontSize = (8.5f * s).sp,
-                        fontFamily = GeistFamily,
-                    )
-                    Text(
-                        text = caller,
-                        color = Color.White,
-                        fontSize = (11.5f * s).sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = GeistFamily,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "UP answer · DOWN reject",
-                        color = Color(0xFF60A5FA),
-                        fontSize = (8f * s).sp,
-                        fontFamily = GeistMonoFamily,
+                    Icon(
+                        imageVector = NavBeamIcons.ChevronUp,
+                        contentDescription = "Press up to answer",
+                        tint = Color.White,
+                        modifier = Modifier.size((14f * scale).dp),
                     )
                 }
+                Text(
+                    text = "UP",
+                    color = Color(0xFF86EFAC),
+                    fontSize = (6.5f * scale).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = GeistMonoFamily,
+                    lineHeight = (7.5f * scale).sp,
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(btnSize)
+                        .clip(CircleShape)
+                        .background(Color(0xFFDC2626)),
+                ) {
+                    Icon(
+                        imageVector = NavBeamIcons.ChevronDown,
+                        contentDescription = "Press down to decline",
+                        tint = Color.White,
+                        modifier = Modifier.size((14f * scale).dp),
+                    )
+                }
+                Text(
+                    text = "DN",
+                    color = Color(0xFFFCA5A5),
+                    fontSize = (6.5f * scale).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = GeistMonoFamily,
+                    lineHeight = (7.5f * scale).sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashSpeedCircleBadge(
+    speedText: String,
+    scale: Float,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val parts = speedText.trim().split(Regex("\\s+"), limit = 2)
+    val value = parts.firstOrNull().orEmpty()
+    val unit = parts.getOrNull(1)
+    val diameter = (38f * scale).dp
+    val bgColor = if (isDark) Color(0xEE18202B) else Color(0xF5FFFFFF)
+    val borderColor = if (isDark) Color(0xCC94A3B8) else Color(0xCC1E293B)
+    val valueColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val unitColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(diameter)
+            .shadow(elevation = 4.dp, shape = CircleShape)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(width = (1.5f * scale).dp.coerceAtLeast(1.dp), color = borderColor, shape = CircleShape),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = value,
+                color = valueColor,
+                fontSize = ((if (value.length >= 3) 10.5f else 13f) * scale).sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = GeistMonoFamily,
+                lineHeight = ((if (value.length >= 3) 11f else 13.5f) * scale).sp,
+                maxLines = 1,
+            )
+            if (!unit.isNullOrBlank()) {
+                Text(
+                    text = unit,
+                    color = unitColor,
+                    fontSize = (6.8f * scale).sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = GeistFamily,
+                    lineHeight = (7.2f * scale).sp,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -1229,14 +1367,17 @@ private fun AbsTelltaleSilhouette(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun FuelPumpIcon(modifier: Modifier = Modifier) {
+private fun FuelPumpIcon(
+    modifier: Modifier = Modifier,
+    tint: Color = ClusterMuted,
+) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val stroke = 1.dp.toPx()
         // Pump body outline.
         drawRoundRect(
-            color = ClusterMuted,
+            color = tint,
             topLeft = Offset(w * 0.14f, h * 0.14f),
             size = Size(w * 0.50f, h * 0.78f),
             cornerRadius = CornerRadius(1.5f, 1.5f),
@@ -1244,7 +1385,7 @@ private fun FuelPumpIcon(modifier: Modifier = Modifier) {
         )
         // Small window fill inside pump.
         drawRect(
-            color = ClusterWhite,
+            color = if (tint == ClusterMuted) ClusterWhite else tint,
             topLeft = Offset(w * 0.24f, h * 0.26f),
             size = Size(w * 0.30f, h * 0.22f),
         )
@@ -1257,7 +1398,7 @@ private fun FuelPumpIcon(modifier: Modifier = Modifier) {
         }
         drawPath(
             path = hose,
-            color = ClusterMuted,
+            color = tint,
             style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
@@ -1515,7 +1656,7 @@ private fun DashOverlayPreviewDark() {
                     etaPrimary = "14 min",
                     etaSecondary = "8.4 km · 14:54",
                     speedText = "48 km/h",
-                    fuelRangeText = "Range 240 km",
+                    fuelRangeText = "240 km",
                 )
             }
             ClusterMaskToggle(showRawFrame = false, onSelectRaw = {})
@@ -1527,6 +1668,47 @@ private fun DashOverlayPreviewDark() {
                 showCallPreview = false,
                 onToggleCallPreview = {},
             )
+        }
+    }
+}
+
+@Preview(name = "Dash Incoming Call Card (Dark)", showBackground = true, backgroundColor = 0xFF081018)
+@Composable
+private fun DashIncomingCallPreviewDark() {
+    NavBeamTheme(mode = ThemeMode.Dark) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .background(NavBeamTheme.colors.bg1)
+                .padding(16.dp),
+        ) {
+            DashClusterPreview(
+                displayShape = DisplayShape.CIRCLE,
+                displayWidth = 526,
+                displayHeight = 300,
+                stage = ConnStage.STREAMING,
+                gpsStatus = GpsStatus.GOOD,
+                thermal = "OK",
+                mapZoom = 16,
+                maneuver = "Turn left · Residency Rd",
+                remainingKm = 8.4,
+                nextTurnDistanceM = 240.0,
+                clockText = "15:45",
+                showRawFrame = false,
+            ) {
+                MockMapSurface()
+                DashHudPreviewOverlay(
+                    isOsm = true,
+                    isCircle = true,
+                    gpsStatus = GpsStatus.GOOD,
+                    etaPrimary = "14 min",
+                    etaSecondary = "8.4 km · 15:59",
+                    speedText = "48 km/h",
+                    fuelRangeText = "240 km",
+                    incomingCallCaller = "Alex Morgan",
+                )
+            }
         }
     }
 }

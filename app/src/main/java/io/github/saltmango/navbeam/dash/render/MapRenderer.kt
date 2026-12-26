@@ -16,6 +16,9 @@ import io.github.saltmango.navbeam.core.map.DashMapFrame
 import io.github.saltmango.navbeam.core.map.DashMapStyle
 import io.github.saltmango.navbeam.core.map.RouteWidthScale
 import io.github.saltmango.navbeam.core.map.dashCircleGeometry
+import io.github.saltmango.navbeam.core.map.drawFuelRangeBadge
+import io.github.saltmango.navbeam.core.map.drawIncomingCallCard
+import io.github.saltmango.navbeam.core.map.drawSpeedCircleBadge
 import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import kotlin.math.abs
@@ -134,9 +137,17 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
         textSize = 10f
         textAlign = Paint.Align.CENTER
     }
-    private val callOverlayAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF2A93B.toInt()
-        textSize = 10f
+    private val speedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val speedStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val speedValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+    }
+    private val speedUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
     }
     private val attributionStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -455,7 +466,6 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
                     baseline += bigFm.descent + gap - smallFm.ascent
                     canvas.drawText(secondary, cxp, baseline, etaSmallPaint)
                 }
-                bottomCursor = pillTop - 6f
             }
         }
 
@@ -469,52 +479,54 @@ internal class MapRenderer(private val tiles: TileProvider, private val attribut
         val fuelLabel = when {
             f.fuelRangeText != null && f.lowFuel -> "LOW · ${f.fuelRangeText}"
             f.fuelRangeText != null -> f.fuelRangeText
-            f.lowFuel -> "LOW FUEL"
+            f.lowFuel -> "LOW"
             else -> null
         }
         if (fuelLabel != null) {
-            val pillTop = bottomCursor - 22f
-            val pillBottom = bottomCursor
-            val cy = (pillTop + pillBottom) / 2f
-            val maxHalf = hudHalfWidth(w, h, pillTop, pillBottom, isCircle)
-            val textW = callOverlaySub.measureText(fuelLabel)
-            val half = minOf(textW / 2f + 10f, maxHalf).coerceAtLeast(24f)
-            pillRect.set(w / 2f - half, pillTop, w / 2f + half, pillBottom)
-            callOverlayBg.color = if (f.lowFuel) 0xDDD32F2F.toInt() else 0xCC111827.toInt()
-            canvas.drawRoundRect(pillRect, 8f, 8f, callOverlayBg)
-            callOverlayBg.color = Color.argb(230, 12, 14, 18)
-            canvas.drawText(fuelLabel, w / 2f, cy + 4f, callOverlaySub)
-            bottomCursor = pillTop - 4f
+            val origBg = callOverlayBg.color
+            drawFuelRangeBadge(
+                canvas = canvas,
+                label = fuelLabel,
+                lowFuel = f.lowFuel,
+                hasSpeed = f.speedText != null,
+                width = w,
+                height = h,
+                circle = isCircle,
+                bottomInset = circleGeom?.bottomInset ?: 6f,
+                bgPaint = callOverlayBg,
+                textPaint = callOverlaySub,
+            )
+            callOverlayBg.color = origBg
         }
 
         f.speedText?.let { speed ->
-            val pillTop = bottomCursor - 22f
-            val pillBottom = bottomCursor
-            val cy = (pillTop + pillBottom) / 2f
-            val cx = if (isCircle) w / 2f else 56f
-            val maxHalf = hudHalfWidth(w, h, pillTop, pillBottom, isCircle)
-            val textW = callOverlaySub.measureText(speed)
-            val half = minOf(textW / 2f + 10f, maxHalf).coerceAtLeast(24f)
-            pillRect.set(cx - half, pillTop, cx + half, pillBottom)
-            callOverlayBg.color = 0xCC111827.toInt()
-            canvas.drawRoundRect(pillRect, 8f, 8f, callOverlayBg)
-            callOverlayBg.color = Color.argb(230, 12, 14, 18)
-            canvas.drawText(speed, cx, cy + 4f, callOverlaySub)
+            drawSpeedCircleBadge(
+                canvas = canvas,
+                speedText = speed,
+                width = w,
+                height = h,
+                circle = isCircle,
+                bottomInset = circleGeom?.bottomInset ?: 6f,
+                isDark = isNight,
+                fillPaint = speedFillPaint,
+                strokePaint = speedStrokePaint,
+                valuePaint = speedValuePaint,
+                unitPaint = speedUnitPaint,
+            )
         }
 
         f.incomingCallCaller?.let { caller ->
-            val cxp = w / 2f
-            val cyp = h / 2f
-            val maxHalf = hudHalfWidth(w, h, cyp - 26f, cyp + 26f, isCircle)
-            val half = minOf(h * 0.28f, maxHalf).coerceAtLeast(24f)
-            pillRect.set(cxp - half, cyp - 26f, cxp + half, cyp + 26f)
-            canvas.drawRoundRect(pillRect, 10f, 10f, callOverlayBg)
-            canvas.drawText("Incoming call", cxp, cyp - 11f, callOverlaySub)
-            val maxTitleW = (half - 8f) * 2f
-            val count = callOverlayTitle.breakText(caller, true, maxTitleW, null)
-            val label = if (count < caller.length) caller.take((count - 1).coerceAtLeast(0)) + "…" else caller
-            canvas.drawText(label, cxp, cyp + 5f, callOverlayTitle)
-            canvas.drawText("UP answer · DOWN reject", cxp, cyp + 19f, callOverlayAccent)
+            drawIncomingCallCard(
+                canvas = canvas,
+                caller = caller,
+                width = w,
+                height = h,
+                circle = isCircle,
+                fillPaint = speedFillPaint,
+                strokePaint = speedStrokePaint,
+                titlePaint = callOverlayTitle,
+                subPaint = callOverlaySub,
+            )
         }
 
         if (circleGeom != null) {

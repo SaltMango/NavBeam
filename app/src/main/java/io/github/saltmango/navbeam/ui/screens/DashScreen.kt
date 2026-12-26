@@ -461,6 +461,7 @@ fun DashScreen(
                                     panOffsetXPx = ui.panX,
                                     panOffsetYPx = ui.panY,
                                     showRecenterButton = false,
+                                    showAttribution = false,
                                 ),
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -471,7 +472,7 @@ fun DashScreen(
                                 null
                             }
                             val previewFuelText = if (menuUi.showFuelRangeOnDash) {
-                                if (menuUi.units.equals("Miles", ignoreCase = true)) "Range 149 mi" else "Range 240 km"
+                                if (menuUi.units.equals("Miles", ignoreCase = true)) "149 mi" else "240 km"
                             } else {
                                 null
                             }
@@ -482,6 +483,14 @@ fun DashScreen(
                                 },
                                 ui.etaArrival,
                             ).joinToString(" · ").takeIf { it.isNotBlank() }
+                            val previewIsDarkMap = if (isOsmMap) {
+                                OsmMapTheme.resolve(
+                                    menuUi.osmMapTheme,
+                                    menuUi.dashStyle.resolve(isSystemInDarkTheme()),
+                                ).isDark
+                            } else {
+                                menuUi.dashStyle.resolve(isSystemInDarkTheme()) == io.github.saltmango.navbeam.core.map.DashMapStyle.Night
+                            }
                             DashHudPreviewOverlay(
                                 isOsm = isOsmMap,
                                 isCircle = isCircle,
@@ -492,7 +501,7 @@ fun DashScreen(
                                 speedText = previewSpeedText,
                                 fuelRangeText = previewFuelText,
                                 incomingCallCaller = if (previewIncomingCall) "Alex" else null,
-                                osmAttribution = mapSystem.capabilities.osmAttribution,
+                                isDarkMap = previewIsDarkMap,
                             )
                         } else {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

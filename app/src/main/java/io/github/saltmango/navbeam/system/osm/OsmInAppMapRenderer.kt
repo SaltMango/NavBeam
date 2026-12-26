@@ -325,54 +325,56 @@ internal class OsmInAppMapRenderer(
                 }
             }
 
-            val badgeIsDark = if (archives.isNotEmpty()) activeTheme.isDark else colors.isDark
-            val glassBg = Brush.verticalGradient(
-                colors = if (badgeIsDark) {
-                    listOf(
-                        Color(0xFF0E1B26).copy(alpha = 0.74f),
-                        Color(0xFF081018).copy(alpha = 0.86f),
-                    )
+            if (preview.showAttribution) {
+                val badgeIsDark = if (archives.isNotEmpty()) activeTheme.isDark else colors.isDark
+                val glassBg = Brush.verticalGradient(
+                    colors = if (badgeIsDark) {
+                        listOf(
+                            Color(0xFF0E1B26).copy(alpha = 0.74f),
+                            Color(0xFF081018).copy(alpha = 0.86f),
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.86f),
+                            Color(0xFFF4F7FA).copy(alpha = 0.78f),
+                        )
+                    },
+                )
+                val glassBorder = if (badgeIsDark) {
+                    Color.White.copy(alpha = 0.24f)
                 } else {
-                    listOf(
-                        Color.White.copy(alpha = 0.86f),
-                        Color(0xFFF4F7FA).copy(alpha = 0.78f),
-                    )
-                },
-            )
-            val glassBorder = if (badgeIsDark) {
-                Color.White.copy(alpha = 0.24f)
-            } else {
-                Color(0xFF0E1B26).copy(alpha = 0.16f)
-            }
-            val badgeTextColor = if (badgeIsDark) {
-                Color(0xFFF1F5F9).copy(alpha = 0.90f)
-            } else {
-                Color(0xFF0E1B26).copy(alpha = 0.88f)
-            }
+                    Color(0xFF0E1B26).copy(alpha = 0.16f)
+                }
+                val badgeTextColor = if (badgeIsDark) {
+                    Color(0xFFF1F5F9).copy(alpha = 0.90f)
+                } else {
+                    Color(0xFF0E1B26).copy(alpha = 0.88f)
+                }
 
-            Text(
-                text = OsmAttribution.DASH_BADGE,
-                color = badgeTextColor,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = GeistFamily,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .then(
-                        if (preview.bottomOverlayOffsetPx != null) {
-                            Modifier
-                                .offset { IntOffset(0, -preview.bottomOverlayOffsetPx.invoke()) }
-                                .padding(start = 12.dp, bottom = 12.dp)
-                        } else {
-                            Modifier.padding(start = 12.dp, bottom = 10.dp)
-                        },
-                    )
-                    .clip(CircleShape)
-                    .background(glassBg)
-                    .border(0.75.dp, glassBorder, CircleShape)
-                    .clickable { uriHandler.openUri(OsmAttribution.COPYRIGHT_URL) }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+                Text(
+                    text = OsmAttribution.DASH_BADGE,
+                    color = badgeTextColor,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = GeistFamily,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .then(
+                            if (preview.bottomOverlayOffsetPx != null) {
+                                Modifier
+                                    .offset { IntOffset(0, -preview.bottomOverlayOffsetPx.invoke()) }
+                                    .padding(start = 12.dp, bottom = 12.dp)
+                            } else {
+                                Modifier.padding(start = 12.dp, bottom = 10.dp)
+                            },
+                        )
+                        .clip(CircleShape)
+                        .background(glassBg)
+                        .border(0.75.dp, glassBorder, CircleShape)
+                        .clickable { uriHandler.openUri(OsmAttribution.COPYRIGHT_URL) }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
         }
     }
 

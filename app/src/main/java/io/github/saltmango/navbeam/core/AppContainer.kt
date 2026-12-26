@@ -806,9 +806,9 @@ class AppContainer(context: Context) {
                 if (SettingsStore.getShowFuelRangeOnDash(appContext)) {
                     dashSession.fuelRangeKm.value?.let { km ->
                         if (SettingsStore.getUnits(appContext) == "Miles") {
-                            "Range ${Math.round(km * 0.621371)} mi"
+                            "${Math.round(km * 0.621371)} mi"
                         } else {
-                            "Range $km km"
+                            "$km km"
                         }
                     }
                 } else {

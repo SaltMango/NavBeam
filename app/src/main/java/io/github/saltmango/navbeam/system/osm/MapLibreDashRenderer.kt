@@ -12,6 +12,9 @@ import io.github.saltmango.navbeam.core.map.DashMapRenderer
 import io.github.saltmango.navbeam.core.map.OsmMapTheme
 import io.github.saltmango.navbeam.core.map.PrefetchProgress
 import io.github.saltmango.navbeam.core.map.dashCircleGeometry
+import io.github.saltmango.navbeam.core.map.drawFuelRangeBadge
+import io.github.saltmango.navbeam.core.map.drawIncomingCallCard
+import io.github.saltmango.navbeam.core.map.drawSpeedCircleBadge
 import io.github.saltmango.navbeam.core.map.hudHalfWidth
 import io.github.saltmango.navbeam.dash.profile.DisplayShape
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +45,19 @@ internal class MapLibreDashRenderer(
     private var height = 0
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    private val speedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val speedStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val speedValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    private val speedUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
     }
     private val path = Path()
@@ -142,29 +158,69 @@ internal class MapLibreDashRenderer(
 
         val circle = frame.displayShape == DisplayShape.CIRCLE
         val circleGeom = if (circle) dashCircleGeometry(w, h) else null
-        val topInset = circleGeom?.topInset ?: 8f
-        var bottomCursor = h - (circleGeom?.bottomInset ?: 6f)
+        var topCursor = circleGeom?.topInset ?: 8f
+        val bottomInset = circleGeom?.bottomInset ?: 6f
         frame.etaPrimary?.let {
             val eta = frame.etaSecondary?.let { arrival -> "$it · $arrival" } ?: it
-            pill(canvas, eta, topInset, circle, 19f)
+            topCursor += pillBelow(canvas, eta, topCursor, circle, 19f)
         }
-        bottomCursor -= pillAbove(canvas, OsmAttribution.DASH_BADGE, bottomCursor, circle, 14f)
         val gps = when {
             frame.gpsLost -> "GPS lost"
             frame.gpsWeak -> "GPS weak"
             else -> "GPS OK"
         }
-        bottomCursor -= pillAbove(canvas, gps, bottomCursor, circle, 15f)
+        pillBelow(canvas, gps, topCursor, circle, 15f)
         val fuelLabel = when {
             frame.fuelRangeText != null && frame.lowFuel -> "LOW · ${frame.fuelRangeText}"
             frame.fuelRangeText != null -> frame.fuelRangeText
-            frame.lowFuel -> "LOW FUEL"
+            frame.lowFuel -> "LOW"
             else -> null
         }
-        fuelLabel?.let { bottomCursor -= pillAbove(canvas, it, bottomCursor, circle, 15f) }
-        frame.speedText?.let { pillAbove(canvas, it, bottomCursor, circle, 16f) }
+        fuelLabel?.let { label ->
+            paint.textSize = 11f
+            paint.color = Color.WHITE
+            drawFuelRangeBadge(
+                canvas = canvas,
+                label = label,
+                lowFuel = frame.lowFuel,
+                hasSpeed = frame.speedText != null,
+                width = w,
+                height = h,
+                circle = circle,
+                bottomInset = bottomInset,
+                bgPaint = speedFillPaint,
+                textPaint = paint,
+            )
+        }
+        frame.speedText?.let { speed ->
+            drawSpeedCircleBadge(
+                canvas = canvas,
+                speedText = speed,
+                width = w,
+                height = h,
+                circle = circle,
+                bottomInset = circleGeom?.bottomInset ?: 6f,
+                isDark = theme.isDark,
+                fillPaint = speedFillPaint,
+                strokePaint = speedStrokePaint,
+                valuePaint = speedValuePaint,
+                unitPaint = speedUnitPaint,
+            )
+        }
         if (files.isEmpty()) pill(canvas, "Offline map required", h * .40f, circle, 20f)
-        frame.incomingCallCaller?.let { pill(canvas, "Incoming call · $it", h * .50f, circle, 22f) }
+        frame.incomingCallCaller?.let { caller ->
+            drawIncomingCallCard(
+                canvas = canvas,
+                caller = caller,
+                width = w,
+                height = h,
+                circle = circle,
+                fillPaint = speedFillPaint,
+                strokePaint = speedStrokePaint,
+                titlePaint = speedValuePaint,
+                subPaint = speedUnitPaint,
+            )
+        }
         if (circleGeom != null) {
             val size = (w.toLong() shl 32) or (h.toLong() and 0xffffffffL)
             if (maskSize != size) {
@@ -180,9 +236,9 @@ internal class MapLibreDashRenderer(
         }
     }
 
-    private fun pillAbove(canvas: Canvas, label: String, bottom: Float, circle: Boolean, size: Float): Float {
+    private fun pillBelow(canvas: Canvas, label: String, top: Float, circle: Boolean, size: Float): Float {
         val height = size + 9f
-        pill(canvas, label, bottom - height, circle, size)
+        pill(canvas, label, top, circle, size)
         return height + 4f
     }
 

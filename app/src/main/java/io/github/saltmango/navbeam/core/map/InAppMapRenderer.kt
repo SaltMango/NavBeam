@@ -53,6 +53,7 @@ data class MapPreview(
     val panOffsetXPx: Float = 0f,
     val panOffsetYPx: Float = 0f,
     val showRecenterButton: Boolean = true,
+    val showAttribution: Boolean = true,
 )
 
 data class OfflineZonePreview(
