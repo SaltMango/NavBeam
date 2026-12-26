@@ -699,31 +699,29 @@ internal class OsmInAppMapRenderer(
         val hasCameraOverride = zoomOverride != null || preview.panOffsetXPx != 0f || preview.panOffsetYPx != 0f
 
         LaunchedEffect(
-            ready, fitPoints, preview.navMode, preview.riderLat, preview.riderLng, top, bottom,
+            ready, preview.navMode, preview.riderLat, preview.riderLng, preview.riderBearing,
             hasCameraOverride,
         ) {
-            if (hasCameraOverride) return@LaunchedEffect
-            val riderLat = preview.riderLat
-            val riderLng = preview.riderLng
-            when {
-                preview.navMode && riderLat != null && riderLng != null -> {
-                    ready.cameraPosition = CameraPosition.Builder().target(LatLng(riderLat, riderLng))
-                        .zoom(15.0).bearing(preview.riderBearing.toDouble()).build()
-                }
-                hasRouteToFit -> {
-                    val edgePaddingPx = (28f * density.density).roundToInt()
-                    val bounds = LatLngBounds.Builder().includes(fitPoints.map { LatLng(it.lat, it.lng) }).build()
-                    ready.moveCamera(
-                        CameraUpdateFactory.newLatLngBounds(
-                            bounds,
-                            edgePaddingPx,
-                            top + edgePaddingPx,
-                            edgePaddingPx,
-                            bottom + edgePaddingPx,
-                        )
-                    )
-                }
-            }
+            if (hasCameraOverride || !preview.navMode) return@LaunchedEffect
+            val riderLat = preview.riderLat ?: return@LaunchedEffect
+            val riderLng = preview.riderLng ?: return@LaunchedEffect
+            ready.cameraPosition = CameraPosition.Builder().target(LatLng(riderLat, riderLng))
+                .zoom(15.0).bearing(preview.riderBearing.toDouble()).build()
+        }
+
+        LaunchedEffect(ready, fitPoints, preview.navMode, hasRouteToFit, top, bottom, hasCameraOverride) {
+            if (hasCameraOverride || preview.navMode || !hasRouteToFit) return@LaunchedEffect
+            val edgePaddingPx = (28f * density.density).roundToInt()
+            val bounds = LatLngBounds.Builder().includes(fitPoints.map { LatLng(it.lat, it.lng) }).build()
+            ready.moveCamera(
+                CameraUpdateFactory.newLatLngBounds(
+                    bounds,
+                    edgePaddingPx,
+                    top + edgePaddingPx,
+                    edgePaddingPx,
+                    bottom + edgePaddingPx,
+                )
+            )
         }
 
         val allowAutoCenterOnUser by rememberUpdatedState(
