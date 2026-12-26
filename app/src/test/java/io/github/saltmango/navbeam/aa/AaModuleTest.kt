@@ -31,7 +31,7 @@ class AaModuleTest {
         assertEquals("127.0.0.1", cfg.host)
         assertEquals(5277, cfg.port)
         assertEquals(AaFitDefaults.DEFAULT_DENSITY, cfg.density)
-        assertEquals(180, cfg.density)
+        assertEquals(160, cfg.density)
         assertTrue(cfg.motorcycle)
         assertTrue(cfg.navChannel)
         assertTrue(cfg.mediaChannel)
@@ -41,7 +41,7 @@ class AaModuleTest {
         assertEquals(AaInfoRingConfig.DEFAULT_SECONDS, cfg.infoRing.seconds)
 
         val aaConfig = cfg.toAaConfig()
-        assertEquals(180, aaConfig.density)
+        assertEquals(160, aaConfig.density)
         assertTrue(aaConfig.motorcycle)
         assertTrue(aaConfig.navigation)
         assertTrue(aaConfig.media)
@@ -52,12 +52,13 @@ class AaModuleTest {
 
     @Test
     fun `AaFitDefaults allowedDensity restricts to supported DPIs`() {
+        assertEquals(160, AaFitDefaults.allowedDensity(160))
         assertEquals(180, AaFitDefaults.allowedDensity(180))
         assertEquals(200, AaFitDefaults.allowedDensity(200))
         assertEquals(220, AaFitDefaults.allowedDensity(220))
-        assertEquals(180, AaFitDefaults.allowedDensity(120))
-        assertEquals(180, AaFitDefaults.allowedDensity(160))
-        assertEquals(180, AaFitDefaults.allowedDensity(240))
+        assertEquals(160, AaFitDefaults.allowedDensity(120))
+        assertEquals(160, AaFitDefaults.allowedDensity(140))
+        assertEquals(160, AaFitDefaults.allowedDensity(240))
     }
 
     @Test

@@ -31,8 +31,11 @@ data class AaFitParams(
  * Measured defaults and valid bounds for Android Auto framing and display density.
  */
 object AaFitDefaults {
-    const val DEFAULT_DENSITY = 180
-    val DENSITIES = listOf(180, 200, 220)
+    // 160 DPI keeps 800×480 wide enough (800×400 dp with bottom rail) that Google Maps stays out
+    // of Limited mode and exposes search, map buttons, and keyboard input. Higher DPIs shrink the
+    // available dp area (e.g., 180 DPI gives 631×427 dp) and trigger compact/Limited Maps UI.
+    const val DEFAULT_DENSITY = 160
+    val DENSITIES = listOf(160, 180, 200, 220)
 
     val CROP_RANGE = 20..100
     val MOVE_RANGE = -150..150

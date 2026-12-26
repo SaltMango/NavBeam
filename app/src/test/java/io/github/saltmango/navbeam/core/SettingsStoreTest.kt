@@ -152,9 +152,11 @@ class SettingsStoreTest {
         assertEquals(AaFitDefaults.DEFAULT_APPS_FIT, initial.appsFit)
         assertEquals(AaInfoRingConfig(), initial.infoRing)
 
-        // Unsupported densities fall back to 180
+        // Unsupported densities fall back to default (160)
         SettingsStore.setAaDensity(store, 120)
-        assertEquals(180, SettingsStore.getAaDensity(store))
+        assertEquals(160, SettingsStore.getAaDensity(store))
+        SettingsStore.setAaDensity(store, 160)
+        assertEquals(160, SettingsStore.getAaDensity(store))
         SettingsStore.setAaDensity(store, 220)
         assertEquals(220, SettingsStore.getAaDensity(store))
 

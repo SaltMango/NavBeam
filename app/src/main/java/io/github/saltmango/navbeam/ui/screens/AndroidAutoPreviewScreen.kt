@@ -337,7 +337,7 @@ fun AndroidAutoPreviewScreen(
                     Text("Reset to default", color = colors.textHi, fontSize = 13.5.sp)
                 }
 
-                // Density (DPI): supported dash densities 180, 200, 220
+                // Density (DPI): supported densities (160 keeps Maps out of Limited mode on 800×480)
                 NavBeamSection("Display density (DPI)", contentPadding = 14.dp) {
                     val options = AaFitDefaults.DENSITIES.map { it.toString() }
                     val selected = AaFitDefaults.allowedDensity(ui.config.density).toString()
