@@ -1,13 +1,13 @@
 # NavBeam 🧭⚡
 
-**Universal low-power, screen-off navigation & telemetry streamer for vehicle digital dashes.**
+**Low-power, screen-off navigation, Android Auto, live map casting & ride tracking for motorcycle digital dashes.**
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B%20(API%2029%2B)-green.svg)](https://developer.android.com)
 [![Language](https://img.shields.io/badge/Language-Kotlin%20%2F%20Compose-purple.svg)](https://kotlinlang.org)
 [![Maps](https://img.shields.io/badge/Maps-OpenStreetMap%20%2B%20MapLibre%20%2B%20BRouter-orange.svg)](https://www.openstreetmap.org/copyright)
 
-NavBeam is an open-source, vendor-neutral Android navigation engine designed to project turn-by-turn routes, maps, and media onto vehicle digital displays (such as round TFT clusters) — **while keeping your phone screen completely OFF in your pocket or tank bag.**
+NavBeam is an open-source, vendor-neutral Android companion app that puts turn-by-turn navigation, full offline maps, Android Auto, music, calls, and ride tracking onto your vehicle's digital display (like round TFT clusters) — **while keeping your phone screen completely OFF in your pocket or tank bag.**
 
 > ⚠️ **Independent, Community Project:** NavBeam is an independent open-source project and is not affiliated with, endorsed by, or sponsored by any vehicle or hardware manufacturer. All hardware links and protocol profiles are unofficial community implementations designed strictly for interoperability with equipment you already own. NavBeam only streams a display video feed over Wi-Fi and reads control inputs; it never touches the engine, ECU, brakes, or any vehicle safety system. Use at your own risk.
 >
@@ -17,95 +17,124 @@ NavBeam is an open-source, vendor-neutral Android navigation engine designed to 
 
 ## Why NavBeam?
 
-Standard smartphone mirroring lights up the phone's OLED display continuously while transmitting what's on screen. On a long ride under direct sunlight, this rapidly overheats the phone, throttles GPS performance, and drains the battery.
+Normal screen mirroring keeps your phone's screen glowing at full brightness for the whole ride. Under sunlight, that drains your battery fast and overheats your phone.
 
-NavBeam solves this at the architectural level:
-
-> **It renders the map off-screen, hardware-encodes the canvas to an H.264 video stream, and transmits it directly over local Wi-Fi to the vehicle display — allowing your phone screen to remain 100% OFF for the entire journey.**
+NavBeam renders the map **off-screen** and sends it straight to your dash over Wi-Fi — **so your phone screen stays 100% OFF from start to finish.**
 
 ---
 
 ## Features
 
-- **🧭 Full Turn-by-Turn Navigation** — Share any destination or pin directly from Google Maps into NavBeam. Previews the route, calculates live distance and ETA, and automatically calculates off-route reroutes on the fly.
-- **🔋 Zero Screen Heat (Endurance-Built)** — Hardware H.264 encode via Android `MediaCodec` at low bitrate (~200 kbps), motion-adaptive frame pacing (4 FPS), wake locks, and thermal back-off so your phone stays cool.
-- **🗺️ Offline India OSM Mode + Google Modes** — Switch between keyless offline India maps ([MapLibre Native](https://maplibre.org/projects/native/) vector `.pmtiles`, SQLite `.poi` search, and [BRouter](https://github.com/abrensch/brouter) `.rd5` turn-by-turn routing from OpenStreetMap) or bring-your-own Google Directions / Routes API keys.
-- **🔌 Pluggable Hardware Profiles** — Vendor-neutral profile architecture. Hardware parameters (Wi-Fi SSIDs, socket ports, display resolutions, packet framing, and maneuver glyph IDs) are decoupled into extensible, community-driven profiles.
-- **🔊 On-Device Voice Guidance** — Off / Chime-before-turns / Spoken turn-by-turn audio cues powered by Android's native offline Text-to-Speech (TTS).
-- **🏍️ Automatic Ride Tracking** — Automatically logs every connected session: distance, duration, average/maximum speed, battery/thermal stats, and GPS track geometry saved to on-device SQLite.
-- **🩺 Local-First Diagnostics** — Captures JVM crashes, native/ANR process exits (`ApplicationExitInfo`), non-fatal errors, and ride session logs locally with one-tap `.zip` export for bug reports — zero servers, zero tracking, zero cost.
-- **🕹️ Handlebar Controls** — Reads physical handlebar joystick/button events over the protocol control plane to pan, zoom, and navigate without taking your hands off the grips.
+### 🗺️ Maps & Navigation
+- **Full Offline OpenStreetMap Mode** — Ride completely offline with no internet and no API keys. Download (or import) regional map packs for offline vector maps, offline place search, and offline turn-by-turn routing.
+- **Google Maps Modes (Optional)** — Prefer live Google traffic and Places search? Add your own Google **Directions** or **Routes v2** API key and switch between OSM and Google anytime.
+- **Live Map Cast Mode (Free Ride)** — Just riding around without a destination? Cast a live moving map straight to your dash.
+- **Turn-by-Turn Navigation** — Share any location or pin directly from Google Maps into NavBeam (or search in-app) with live distance, ETA, heading-up view, and automatic off-route rerouting.
+- **Multi-Stop Routes** — Add, remove, and reorder stops along your trip before you roll out.
+- **Two-Wheeler & Car Routing** — Pick your vehicle mode and toggle **Avoid Tolls**, **No Highways**, or **No Ferries**.
+- **Saved Destinations & Offline Routes** — Bookmark favorite places with notes, and save full routes offline in **both directions** for zero-signal rides.
+- **Arrow-Only Mode** — Skip the map video and show crisp turn-by-turn arrows only when you want maximum battery life.
+
+### 🤖 Android Auto on Your Dash
+- **Android Auto Projection** — Project Google Maps, Waze, Spotify, and your favorite Android Auto apps directly onto your bike's display.
+- **Dash Mask & Framing** — Live preview with a round-dash bezel mask, landscape fullscreen mode, touch control on the preview, and separate **Navigation** and **Apps** crop/move adjustments.
+- **Display Density (DPI)** — Switch between `160`, `180`, `200`, and `220 DPI` (`160` default keeps Google Maps' search, buttons, and keyboard unlocked).
+- **Info Ring & Audio** — Show weather, battery, signal & GPS inside a rotating info ring, plus toggles for motorcycle profile, media/call forwarding, audio forwarding, and **Gemini voice mic**.
+- **One-Tap Switch Guard** — Easily switch between NavBeam's native Map Stream and Android Auto without conflicts.
+
+### 📍 Track Route & Ride History
+- **Track Route (Saved Journey Maps)** — Toggle **Track** ON beside **Cast Map** to record your free ride with speed and elevation data. When you stop casting, NavBeam generates a **shareable poster map** with **Dark / Light** styles, custom title & notes, **Save to Gallery**, **Share Image**, and **GPX Export**.
+- **Automatic Ride History** — Every connected dash session is logged automatically with route sketch, distance, duration, average & max speed, stops, battery usage, and phone temperature.
+
+### 🎨 Customization & Cockpit Preview
+- **7 Offline Map Themes** — Choose from `Voyager`, `Positron`, `Toner`, `Dark Matter`, `Midnight`, `Dash Day`, and `Dash Night`, plus **Day / Night / Auto** dash styling and **Light / Dark / System** app themes.
+- **Route Line Styling** — Customize route colors (`Laser Purple`, `Acid Pink`, `Fuchsia`, `Black`, `Default Blue`, or any hex color), line thickness, and animated flow arrows.
+- **Live Dash Cockpit Preview** — Preview the exact round bezel view (or raw frame) right on your phone, with quick toggles for **GPS speed**, **fuel range (DTE)**, and **incoming call preview**.
+- **Stream Quality Presets** — Pick **Max**, **Smooth**, **Balanced**, **RE Stock**, **Battery Saver**, or dial in **Custom** FPS and bitrate per riding speed (Highway, City, Slow, Stopped, Cornering).
+- **Distance Units** — Switch between **Kilometres** and **Miles**.
+
+### 🕹️ Handlebar Controls, Media & Calls
+- **Custom Joystick Mapping** — Remap your bike's joystick buttons in **Map** and **Media** modes (`Zoom in/out`, `Next/Previous song`, `Play/Pause`, `Volume up/down`, or `Nothing`) with optional action name flash on the dash.
+- **Voice Guidance** — Choose **Off**, **Tone** (chime before turns), or **Voice** (spoken turn-by-turn directions) directly on your phone/headset.
+- **Now-Playing & Caller ID** — See the current song and **Who's calling** on the dash (compact banner over the map or full native popup).
+- **Answer / Reject Calls from Joystick** — Use **Up** to answer and **Down** to reject incoming calls without touching your phone.
+- **Live Phone & Bike Badges** — Optionally show live phone battery, charging, GPS, signal, volume, **GPS speed**, and **fuel range (DTE)** on the dash.
+
+### 🔋 Screen-Off Endurance, Profiles & Privacy
+- **Screen-Off Riding & Live Notification** — Lock your phone and put it away; streaming and GPS keep running in the background with a live progress notification and Android 16 status-bar chip. Includes auto-connect, **Turn phone screen off**, **Keep dash awake**, and thermal protection.
+- **Pluggable Hardware Profiles** — Import `.json` or `.navbeam` profiles from files, WhatsApp/Telegram/Mail, clipboard JSON, or an HTTPS/GitHub link — verify before activating, switch between multiple dashes, and share profiles with optional Wi-Fi password removal.
+- **100% Local & Private** — No accounts, no cloud servers, no tracking. All rides, saved maps, and API keys stay on your phone.
+- **One-Tap Diagnostics & Bug Reports** — Export local crash/ride logs as a `.zip` or open a pre-filled GitHub issue with zero personal data.
+- **Easy App Updates** — Built-in GitHub Releases updater (manual or automatic on launch), plus full **Obtainium** support.
 
 ---
 
 ## How It Works
 
 ```
-Destination / Maps Share ──▶ Route Engine (BRouter / Google) ──▶ Off-Screen Map Renderer (Canvas)
-                                                                              │
-                                                                   Hardware MediaCodec (H.264)
-                                                                              │
-                                                                    RTP Packetizer over UDP
-                                                                              ▼
-                                                                  Vehicle TFT Cluster Display
+Destination / Maps Share ──▶ Route Engine (BRouter / Google) ──▶ Off-Screen Map Renderer (MapLibre / Tiles)
+                                                                                  │
+Android Auto (127.0.0.1:5277) ──▶ AAP/TLS Bridge & Framing ────────────▶ Hardware MediaCodec (H.264)
+                                                                                  │
+                                                                    Zero-Alloc RTP Packetizer (UDP)
+                                                                                  ▼
+                                                                     Vehicle TFT Cluster Display
                   ┌───────────────────────────────────────┴───────────────────────────────────────┐
                   │                 Hardware Profile Control Plane (UDP Broadcast)                │
                   │   • Wi-Fi Discovery (SSID / WPA2)     • Rolling Sequence TLVs                 │
-                  │   • Ephemeral RSA/AES Handshake       • Heartbeat & Watchdogs                 │
+                  │   • Ephemeral RSA/AES Handshake       • Heartbeat, Status & Joystick Inputs   │
                   └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-1. **Off-Screen Rendering:** The map and turn maneuvers are drawn to a virtual off-screen `Surface` using either offline PMTiles vectors rendered by headless MapLibre or cached Google tiles.
-2. **Hardware Encoding:** Android's hardware `MediaCodec` encodes the surface into an H.264 video stream with Baseline Profile constraints.
-3. **Wireless Streaming:** Video slices are packaged into an RTP stream over the profile-configured UDP port.
-4. **Control Plane:** The background control loop handles discovery, mutual authentication, periodic keep-alives (1 Hz route card / 4 Hz projection frame), and handlebar input handling.
-
----
-
-## Tech Stack
-
-- **Platform:** Native Android (Kotlin, Jetpack Compose, Coroutines/Flow)
-- **Video Pipeline:** `MediaCodec` H.264 hardware encoder → Custom zero-allocation RTP packetizer → UDP DatagramSocket
-- **Offline Mapping & Routing:** OpenStreetMap regional India zones via MapLibre Native (`11.8.0`, PMTiles v3 vectors + a separate `.poi` SQLite index) and BRouter (`1.7.9`, `.rd5` offline road routing)
-- **Online Mapping & Routing (Optional):** Google Maps SDK, Places API, Directions API, and Routes API v2 (user-supplied API key)
-- **Storage & Diagnostics:** Local SQLite database (100% on-device) + local crash/exit/ride `.zip` export via `FileProvider`
-- **Audio & Positioning:** Native `TextToSpeech` engine and raw Android `LocationManager` GPS
+1. **Off-Screen Render or Android Auto Capture:** NavBeam renders the map and turn cues off-screen (headless MapLibre PMTiles or cached Google tiles), or captures and frames the `800×480` Android Auto feed.
+2. **Hardware Encoding:** Android's `MediaCodec` encodes the stream into low-bitrate H.264 (with software fallback and automatic recovery).
+3. **Wireless Streaming:** Frames are sent as an RTP/UDP stream to the dash over local Wi-Fi while the control loop keeps the link alive and handles handlebar inputs.
 
 ---
 
 ## Download & Installation
 
-**📦 Download the latest APK from [GitHub Releases](https://github.com/SaltMango/NavBeam/releases/latest)** and sideload it onto your phone (enable "Install unknown apps" when prompted). No account or setup is required.
+**📦 Download the latest APK from [GitHub Releases](https://github.com/SaltMango/NavBeam/releases/latest)** and install it on your phone (enable "Install unknown apps" when prompted). No account required.
 
-All releases are signed with the stable project release key so updates install in place without losing your ride logs or settings.
+All releases are signed with the same release key so updates install in place without losing your rides, saved maps, or settings. You can also update right inside the app under **Menu → App Updates**.
 
 ### 🔄 Automatic Updates via Obtainium (Recommended)
 
-To receive automatic release notifications and one-tap in-place updates:
 1. Install **[Obtainium](https://github.com/ImranR98/Obtainium)** (free, open-source app manager).
 2. Tap **Add App** and paste: `https://github.com/SaltMango/NavBeam`
-3. Obtainium will automatically track every new release and notify you when an update is available.
+3. Obtainium will notify you whenever a new NavBeam release is available.
 
 ---
 
-## How to Use
+## Quick Start
 
-> **Important:** NavBeam is completely vendor-neutral and does **not** ship with proprietary manufacturer keys or dash configurations built in. **You need a device profile `.json` file for your specific display and must upload it into the app before connecting.**
+> **Note:** NavBeam is vendor-neutral and does **not** ship with proprietary keys or dash configs built in. Import a `.json` / `.navbeam` profile for your display before connecting.
 
-1. **Get a Device Profile (`.json`):**
-   - Obtain a tested `.json` profile for your dash model from the community, or create one matching the [`DashProfile.json`](DashProfile.json) template schema (display size, Wi-Fi prefix/ports, protocol framing, maneuvers, and input bindings).
-2. **Upload the `.json` in NavBeam:**
-   - On first launch, tap **Get Started** to open **Hardware profile** (or open **Menu → Hardware profile** later).
-   - Tap **Select .json File to Upload**, pick your device `.json` file, and select it as the active profile.
-3. **Choose Map Engine (Optional Offline India or Google Key):**
-   - Switch to **OSM** in **Menu → Map & Routing API** and download one or more regional India bundles from [`SaltMango/navbeam-maps`](https://github.com/SaltMango/navbeam-maps/releases), or supply your own Google API key.
-4. **Grant Permissions:**
-   - Allow Wi-Fi / Nearby Devices and precise Location (required by Android to discover and connect to the dash hotspot and provide GPS turn-by-turn). Optionally enable Notification access for now-playing & call overlays.
-5. **Navigate & Lock Your Phone:**
-   - Search for a destination in NavBeam (or **Share** any pin/route directly from Google Maps into NavBeam) and tap **Send to Dash**.
-   - Approve Android's one-time Wi-Fi connection prompt when linking to the dash. Once streaming starts, you can turn your phone screen **OFF** and put it in your pocket.
-6. **Diagnostics & Bug Reports (Optional):**
-   - Everything stays local on your device. If you hit a crash or want to share ride performance stats, use **Menu → Diagnostics & Bug Reports → Report Issue on GitHub** or **Share Diagnostics (.zip)**.
+1. **Import a Hardware Profile:**
+   - Open **Hardware Profile** on first launch (or **Menu → Hardware profile**).
+   - Import a `.json` / `.navbeam` file via **file picker**, **URL / GitHub link**, **Paste JSON**, or by sharing/opening the file directly in NavBeam.
+   - Review the summary and activate it. Schema reference: [`DashProfile.json`](DashProfile.json).
+2. **Pick Your Map Mode:**
+   - Go to **Menu → Map & Routing API** and choose **OpenStreetMap** (download or import offline zones in **Offline Map Zones**) or enter your own **Google Directions** / **Google Routes v2** API key.
+3. **Grant Permissions:**
+   - Check **Menu → Permissions** for Location, Nearby Wi-Fi, Bluetooth, Notifications, and Battery Optimization exemption. Optionally enable **Notification access** (music & caller ID), **Calls** (joystick answer/reject), and **Microphone** (Android Auto voice).
+4. **Hit the Road:**
+   - **Turn-by-Turn:** Search a destination (or **Share** from Google Maps), add stops if you like, and tap **Send to Dash**.
+   - **Live Map / Track Route:** Tap **Cast Map** (toggle **Track** ON to save a shareable Journey Map + GPX when you finish).
+   - **Android Auto:** Turn on Developer Options → **Start head unit server** in Android Auto settings, connect from the **Auto** tab, and fine-tune framing in **Android Auto screen**.
+   - Turn your phone screen **OFF** and ride!
+
+---
+
+## Tech Stack
+
+- **Platform:** Native Android (`minSdk 29` / Android 10+, `targetSdk 36`, `arm64-v8a`), Kotlin `2.2`, Jetpack Compose, Material 3, Coroutines/Flow
+- **Video Pipeline:** `MediaCodec` H.264 hardware encoder → Zero-allocation RFC 6184 RTP packetizer → UDP `DatagramSocket`
+- **Android Auto Bridge:** Local AAP head unit client (`open-headunit`-based) with `Protobuf` (`4.33.6`) & `Conscrypt` (`2.6.1`)
+- **Offline Maps & Routing:** MapLibre Native (`11.8.0`, bundled headless JNI adapter, PMTiles v3 + `.poi` SQLite search) & BRouter (`1.7.9`, `.rd5` routing)
+- **Online Maps (Optional):** Google Maps SDK, Maps Compose, Places API, Directions API, and Routes API v2 (encrypted user-supplied API keys)
+- **Storage & Diagnostics:** Local SQLite (`ride`, `saved_route`, `saved_location`, `saved_journey_map`), cloud backup disabled, `.zip` log export via `FileProvider`
+- **Audio & Sensors:** Native `TextToSpeech`, `LocationManager` / Fused Location Provider, and `NotificationListenerService`
 
 ---
 
@@ -116,19 +145,30 @@ To receive automatic release notifications and one-tap in-place updates:
 git clone https://github.com/SaltMango/NavBeam.git
 cd NavBeam
 
-# Build debug APK
-./gradlew :app:assembleDebug
+# Build debug APK and run unit tests
+./gradlew :app:assembleDebug testDebugUnitTest
 ```
 
-The APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
+The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
 
-*No proprietary API keys are required to build or run.* Offline OSM mode works completely on-device with no API keys.
+- **Native MapLibre Build:** Requires Android **NDK `27.1.12297006`** and SDK **CMake `4.1.2`** (`arm64-v8a` only). CMake fetches the pinned MapLibre source automatically, or you can point `NAVBEAM_MAPLIBRE_SOURCE` to an existing checkout. See [`docs/OSM_MAPLIBRE.md`](docs/OSM_MAPLIBRE.md).
+- *No proprietary API keys are required to build or run.* Offline OSM mode works completely on-device without API keys.
+
+---
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Navigation engine, camera controller, map systems, and frame streaming architecture.
+- [`docs/OSM_MAPLIBRE.md`](docs/OSM_MAPLIBRE.md) — Headless MapLibre Native setup and offline PMTiles zone format.
+- [`docs/TESTING.md`](docs/TESTING.md) — Test strategy and roadmap.
+- [`docs/TODO.md`](docs/TODO.md) — Active roadmap and backlog.
+- [`CHANGELOG.md`](CHANGELOG.md) — Release history and upgrade notes.
 
 ---
 
 ## Contributing & Hardware Profiles
 
-Contributions, bug reports, and profile extensions are welcome!
+Contributions, bug reports, and profile extensions are welcome! See [`CONTRIBUTING.md`](CONTRIBUTING.md) for guidelines.
 
 - **Hardware Testing:** Report protocol behavior, connection results, and firmware compatibility for different vehicle models.
 - **Hardware Profiles:** Help expand hardware profile definitions for new TFT dashes and DIY displays (ESP32 / Raspberry Pi).
@@ -139,8 +179,10 @@ Contributions, bug reports, and profile extensions are welcome!
 ## Data Attribution & Third-Party Licenses
 
 - **OpenStreetMap:** Offline maps, POIs, and routing data are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [Open Database License 1.0 (ODbL 1.0)](https://opendatacommons.org/licenses/odbl/1-0/).
-- **MapLibre Native (`11.8.0`)** renders offline PMTiles and is licensed under [BSD-2-Clause](https://github.com/maplibre/maplibre-native/blob/android-v11.8.0/LICENSE.md).
+- **MapLibre Native (`11.8.0`):** Offline vector rendering, licensed under [BSD-2-Clause](https://github.com/maplibre/maplibre-native/blob/android-v11.8.0/LICENSE.md).
 - **BRouter (`1.7.9`):** Offline routing engine and `car-vario.brf` / `lookups.dat` profiles, licensed under the [MIT License](https://github.com/abrensch/brouter/blob/master/LICENSE).
+- **Noto Sans Bold glyphs (OpenMapTiles fonts v2.0):** Licensed under the SIL Open Font License 1.1.
+- **Conscrypt / Protocol Buffers:** TLS provider and wire serialization for the Android Auto head unit bridge.
 
 ---
 
