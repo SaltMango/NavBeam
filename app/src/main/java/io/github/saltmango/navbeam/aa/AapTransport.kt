@@ -188,6 +188,8 @@ class AapTransport(
         stats?.sensor()
     }
 
+    internal fun isSensorStarted(type: Int): Boolean = startedSensors.contains(type)
+
     /** The last night value we reported (also the value sent when AA starts the NIGHT sensor). */
     @Volatile var nightMode: Boolean = false
 

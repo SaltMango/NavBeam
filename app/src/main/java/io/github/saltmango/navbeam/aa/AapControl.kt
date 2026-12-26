@@ -397,14 +397,6 @@ internal class AapControlGateway(
         if (channel == Channel.ID_SEN) {
             val tuning = signalTuning()
             aapTransport.send(DrivingStatusEvent(tuning.drivingStatus.protoStatus))
-            if (tuning.announceParkingBrake) {
-                aapTransport.send(ParkingBrakeEvent(engaged = tuning.parkingBrakeEngaged))
-            }
-            if (tuning.announceStopSignals) {
-                aapTransport.send(CarSpeedEvent(if (tuning.speedZero) 0 else 4_000))
-                aapTransport.send(GearEvent(tuning.gear.protoGear))
-                aapTransport.send(RpmEvent(if (tuning.rpmZero) 0 else 1_500))
-            }
         }
         return 0
     }

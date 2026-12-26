@@ -80,4 +80,49 @@ class AaModuleTest {
         assertEquals("navbeam", ServiceDiscoveryResponse.vehicleIdOf(AaConfig(motorcycle = false)))
         assertEquals("navbeam-moto-1", ServiceDiscoveryResponse.vehicleIdOf(AaConfig(motorcycle = true)))
     }
+
+    @Test
+    fun `default AaConfig and AaDevSignalTuning omit static stop and parking brake sensors`() {
+        val defaultConfig = AaConfig()
+        val sessionAaConfig = AaSessionConfig().toAaConfig()
+        val defaultTuning = AaDevSignalTuning()
+
+        assertFalse(defaultConfig.announceParkingBrake)
+        assertFalse(defaultConfig.announceStopSignals)
+        assertFalse(sessionAaConfig.announceParkingBrake)
+        assertFalse(sessionAaConfig.announceStopSignals)
+        assertFalse(defaultTuning.announceParkingBrake)
+        assertFalse(defaultTuning.announceStopSignals)
+
+        val defaultResponse = ServiceDiscoveryResponse(defaultConfig)
+            .parse(io.github.saltmango.navbeam.aa.proto.Control.ServiceDiscoveryResponse.newBuilder())
+            .build()
+        val defaultSensors = defaultResponse.servicesList
+            .first { it.id == Channel.ID_SEN }
+            .sensorSourceService
+            .sensorsList
+            .map { it.type }
+        assertEquals(
+            listOf(
+                io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.DRIVING_STATUS,
+                io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.NIGHT,
+            ),
+            defaultSensors,
+        )
+
+        val optInResponse = ServiceDiscoveryResponse(
+            AaConfig(announceParkingBrake = true, announceStopSignals = true),
+        )
+            .parse(io.github.saltmango.navbeam.aa.proto.Control.ServiceDiscoveryResponse.newBuilder())
+            .build()
+        val optInSensors = optInResponse.servicesList
+            .first { it.id == Channel.ID_SEN }
+            .sensorSourceService
+            .sensorsList
+            .map { it.type }
+        assertTrue(optInSensors.contains(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.PARKING_BRAKE))
+        assertTrue(optInSensors.contains(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.CAR_SPEED))
+        assertTrue(optInSensors.contains(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.GEAR))
+        assertTrue(optInSensors.contains(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.RPM))
+    }
 }

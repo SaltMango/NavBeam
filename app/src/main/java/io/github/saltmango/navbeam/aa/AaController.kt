@@ -511,17 +511,21 @@ class AaController internal constructor(
         }
     }
 
-    /** Re-send configured DrivingStatus, ParkingBrake, and NightMode events on the active transport. */
+    /** Re-send configured DrivingStatus, NightMode, and any AA-started vehicle sensors on the active transport. */
     fun sendDevSignalsNow() {
         val transport = activeTransport ?: return
         val tuning = devSignalTuning
         transport.send(DrivingStatusEvent(tuning.drivingStatus.protoStatus))
-        if (tuning.announceParkingBrake) {
+        if (transport.isSensorStarted(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.PARKING_BRAKE_VALUE)) {
             transport.send(ParkingBrakeEvent(engaged = tuning.parkingBrakeEngaged))
         }
-        if (tuning.announceStopSignals) {
+        if (transport.isSensorStarted(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.CAR_SPEED_VALUE)) {
             transport.send(CarSpeedEvent(if (tuning.speedZero) 0 else 4_000))
+        }
+        if (transport.isSensorStarted(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.GEAR_VALUE)) {
             transport.send(GearEvent(tuning.gear.protoGear))
+        }
+        if (transport.isSensorStarted(io.github.saltmango.navbeam.aa.proto.Sensors.SensorType.RPM_VALUE)) {
             transport.send(RpmEvent(if (tuning.rpmZero) 0 else 1_500))
         }
         transport.sendNightMode(tuning.nightMode)
