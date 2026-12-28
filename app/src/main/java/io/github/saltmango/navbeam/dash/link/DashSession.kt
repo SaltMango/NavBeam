@@ -87,6 +87,7 @@ class DashSession(
 
     private var socket: DashTransport? = null
     private var auth: DashAuth? = null
+    private val navEntryPace = NavEntryPace { timeSource.monotonicNanos() / 1_000_000L }
     @Volatile private var authConfirmed = false
     @Volatile private var authRetries = 0
     @Volatile private var lastRxMs = 0L
@@ -204,6 +205,7 @@ class DashSession(
 
     fun connect(ssid: String, network: Network? = null, hostname: String = "NavBeam") {
         if (_state.value != DashState.IDLE && _state.value != DashState.ERROR) return
+        navEntryPace.sessionStarts()
         AppLog.i(TAG) { "connect() — network=$network" }
         AppLog.diag("session", "connect(hostnameLen=${hostname.length})")
         sessionJob = scope.launch(dispatchers.networking) { runSession(ssid, network, hostname) }
@@ -309,6 +311,7 @@ class DashSession(
             try {
                 enterNavMode(sock)
                 _state.value = DashState.STREAMING
+                navEntryPace.streamStarts()
                 AppLog.i(TAG) { "STREAMING (Navigation only)" }
                 AppLog.diag("session", "nav-mode kick sent — STREAMING (Navigation only)")
                 withContext(dispatchers.main) {
@@ -348,6 +351,7 @@ class DashSession(
     fun startStreaming() {
         if (_state.value != DashState.PROJECTING) return
         _state.value = DashState.STREAMING
+        navEntryPace.streamStarts()
         launchProjectionHeartbeat()
         launchRouteCardKeepAlive()
         launchNavInfo()
@@ -472,9 +476,14 @@ class DashSession(
             sock.send(DashCommands.emptyLists(profile)); delay(40)
         }
 
-        repeat(4) {
+        val pace = navEntryPace.entryStarts()
+        val pauses = NavEntryPace.pausesMs(pace)
+        val paceLabel = if (pace == NavEntryPace.Pace.QUICK) "fast (4x100 ms)" else "normal (100/500/500/500 ms)"
+        AppLog.i(TAG) { "nav entry: $paceLabel" }
+        AppLog.diag("session", "nav entry: $paceLabel")
+        for (pauseMs in pauses) {
             sock.send(DashCommands.routeCard(profile, destinationName, projectionOn = false))
-            delay(if (it < 1) 100 else 500)
+            delay(pauseMs)
         }
         if (videoProjectionEnabled) {
             sock.send(DashCommands.projectionFrame(profile)); delay(60)
@@ -857,6 +866,10 @@ class DashSession(
     private fun fail(msg: String) {
         AppLog.e(TAG, "ERROR — $msg")
         AppLog.diag("error", "session fail: $msg")
+        navEntryPace.fell(msg)?.let { note ->
+            AppLog.w(TAG, note)
+            AppLog.diag("session", note)
+        }
         rxJob?.cancel()
         heartbeatJob?.cancel()
         socket?.close()

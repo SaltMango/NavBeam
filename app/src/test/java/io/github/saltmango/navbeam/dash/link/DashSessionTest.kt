@@ -224,4 +224,83 @@ class DashSessionTest {
         assertTrue(errors.isNotEmpty())
         assertTrue(transport.closed)
     }
+
+    @Test
+    fun enterNavigation_usesQuickPaceAndFallsBackOnceAfterEarlyFailure() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val timeSource = FakeTimeSource()
+        val baseProfile = DashTestProfiles.testProfile()
+        val profile = baseProfile.copy(
+            protocol = baseProfile.protocol.copy(authType = "NONE", rxWatchdogMs = 3_000L),
+            commands = baseProfile.commands.copy(
+                navContext = emptyList(),
+                emptyLists = emptyList(),
+                navPlaceholder = emptyList(),
+            ),
+        )
+        var transport = FakeDashTransport()
+
+        val session = DashSession(
+            scope = backgroundScope,
+            profileProvider = { profile },
+            dispatchers = testDispatchers(dispatcher),
+            timeSource = timeSource,
+            socketFactory = { _, _, _ -> transport },
+        )
+
+        // First connect uses quick pace (4 x 100 ms = 400 ms route cards + 60 ms proj + 40 ms navStart = 500 ms).
+        session.connect("TEST_BIKE")
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertEquals(DashState.CONNECTED, session.state.value)
+
+        session.enterNavigation(projection = true)
+        advanceTimeBy(550.milliseconds)
+        runCurrent()
+        assertEquals(DashState.PROJECTING, session.state.value)
+        session.startStreaming()
+        assertEquals(DashState.STREAMING, session.state.value)
+
+        // Trigger an early failure within the 20 s trial window.
+        transport.incoming.send(
+            buildIncomingPacket(
+                profile.protocol.incomingHeaderOffset,
+                DashPacket.tlv(profile.commands.telemetryPlainType, 0x01, 0x02),
+            )
+        )
+        runCurrent()
+        timeSource.nowMs += 4_000L
+        advanceTimeBy(1_100.milliseconds)
+        runCurrent()
+        assertEquals(DashState.ERROR, session.state.value)
+
+        // Second connect must fall back once to old pace (100/500/500/500 ms = 1600 ms route cards).
+        transport = FakeDashTransport()
+        session.connect("TEST_BIKE")
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertEquals(DashState.CONNECTED, session.state.value)
+
+        session.enterNavigation(projection = true)
+        advanceTimeBy(700.milliseconds)
+        runCurrent()
+        assertEquals("Fallback should still be in route-card pacing at 700 ms", DashState.CONNECTED, session.state.value)
+
+        advanceTimeBy(1_100.milliseconds)
+        runCurrent()
+        assertEquals(DashState.PROJECTING, session.state.value)
+
+        // Third connect returns to quick pace.
+        session.disconnect()
+        transport = FakeDashTransport()
+        session.connect("TEST_BIKE")
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        session.enterNavigation(projection = true)
+        advanceTimeBy(550.milliseconds)
+        runCurrent()
+        assertEquals(DashState.PROJECTING, session.state.value)
+
+        session.disconnect()
+    }
 }
