@@ -53,6 +53,36 @@ class DashSocket(
             if (sender == null || sender.isLoopbackAddress || sender.isAnyLocalAddress) return false
             return sender.address.contentEquals(expectedDash.address)
         }
+
+        /**
+         * Assigns the rolling sequence number, patches [data], and invokes [transmit] atomically
+         * under [lock] so control packets leave in sequence order (out-of-order packets are dropped
+         * by the dash). Failure handling runs outside [lock] so logging never blocks other senders.
+         */
+        internal inline fun sendSequenced(
+            lock: Any,
+            seq: AtomicInteger,
+            data: ByteArray,
+            protocolConfig: ProtocolConfig,
+            transmit: (ByteArray) -> Unit,
+            onFailure: (Exception) -> Unit,
+        ): ByteArray? {
+            var failure: Exception? = null
+            val pkt = synchronized(lock) {
+                val numbered = DashPacket.patchSeq(data, seq.getAndIncrement(), protocolConfig)
+                try {
+                    transmit(numbered)
+                } catch (e: Exception) {
+                    failure = e
+                }
+                numbered
+            }
+            if (failure != null) {
+                onFailure(failure)
+                return null
+            }
+            return pkt
+        }
     }
 
     val dashIp: String get() = networkConfig.gatewayIp
@@ -117,18 +147,22 @@ class DashSocket(
         }
     }
 
-    /** Send a control packet with the rolling sequence byte patched. */
+    /** Send a control packet with the rolling sequence byte patched under [txLock]. */
     override fun send(data: ByteArray) {
-        val pkt = DashPacket.patchSeq(data, seq.getAndIncrement(), protocolConfig)
-        AppLog.i(TAG) { "TX ->$broadcastIp:$ctrlPort  ${pkt.size}B  ${pkt.hex()}" }
-        try {
-            synchronized(txLock) {
-                txSendPacket.setData(pkt, 0, pkt.size)
+        val pkt = sendSequenced(
+            lock = txLock,
+            seq = seq,
+            data = data,
+            protocolConfig = protocolConfig,
+            transmit = { numbered ->
+                txSendPacket.setData(numbered, 0, numbered.size)
                 txSocket.send(txSendPacket)
-            }
-        } catch (e: Exception) {
-            AppLog.w(TAG, "TX send failed (link down?): ${e.message}")
-        }
+            },
+            onFailure = { e ->
+                AppLog.w(TAG, "TX send failed (link down?): ${e.message}")
+            },
+        ) ?: return
+        AppLog.i(TAG) { "TX ->$broadcastIp:$ctrlPort  ${pkt.size}B  ${pkt.hex()}" }
     }
 
     val rtpSent = AtomicInteger(0)
