@@ -19,11 +19,12 @@ import java.util.concurrent.TimeUnit
 @OptIn(ExperimentalCoroutinesApi::class)
 class H264FrameStreamerTest {
 
-    private class FakeEncoder : EncoderWrapper {
+    private class FakeEncoder(private val software: Boolean = false) : EncoderWrapper {
         var prepareCount = 0
         var renderFrameCount = 0
         var releaseCount = 0
         var requestBitrateCount = 0
+        var tickTransitionsCount = 0
         var lastBitrate = 0
         var throwOnError = false
         val releasedLatch = CountDownLatch(1)
@@ -48,6 +49,12 @@ class H264FrameStreamerTest {
 
         override fun drain() {}
 
+        override fun isSoftware(): Boolean = software
+
+        override fun tickTransitions() {
+            tickTransitionsCount++
+        }
+
         override fun release() {
             releaseCount++
             releasedLatch.countDown()
@@ -71,10 +78,10 @@ class H264FrameStreamerTest {
     }
 
     private fun createFakeBitmap(): Bitmap {
-        val unsafeField = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")
-        unsafeField.isAccessible = true
-        val unsafe = unsafeField.get(null) as sun.misc.Unsafe
-        return unsafe.allocateInstance(Bitmap::class.java) as Bitmap
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        return unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, Bitmap::class.java) as Bitmap
     }
 
     @Test
@@ -185,6 +192,7 @@ class H264FrameStreamerTest {
         encoders[2].throwOnError = true
         streamer.submitFrame(bitmap)
         assertTrue(failed)
+        streamer.stop()
     }
 
     @Test
@@ -221,6 +229,7 @@ class H264FrameStreamerTest {
         streamer.start(config)
         streamer.submitDraw { }
         assertEquals(1, encoders.single().renderFrameCount)
+        assertTrue(encoders.single().tickTransitionsCount >= 1)
 
         // Emit valid Annex-B SPS/PPS/IDR before stop: bytesSent increases.
         val idrStream = byteArrayOf(
@@ -237,5 +246,36 @@ class H264FrameStreamerTest {
         capturedCallback?.invoke(idrStream, true)
         assertEquals(bytesBeforeStop, streamer.getMetrics().totalBytesSent)
         assertFalse(streamer.isRunning())
+    }
+
+    @Test
+    fun getMetrics_reportsSoftwareWhenEncoderSelectsSoftwareDefault() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val dispatchers = testDispatchers(dispatcher)
+        val streamer = H264FrameStreamer(
+            dispatchers = dispatchers,
+            timeSource = FakeTimeSource(),
+            encoderFactory = { _, _ -> FakeEncoder(software = true) },
+        )
+        val session = DashSession(
+            scope = backgroundScope,
+            profileProvider = { DashTestProfiles.testProfile() },
+            dispatchers = dispatchers,
+        )
+        val config = StreamerConfig(
+            session = session,
+            initialBitrate = 250_000,
+            initialFrameDurationMs = 250L,
+            width = 640,
+            height = 480,
+            h264Level = "4.0",
+            rtpMaxPayloadBytes = 1380,
+            rtpPayloadType = 96,
+            forceSoftware = false,
+        )
+
+        streamer.start(config)
+        assertEquals("Software", streamer.getMetrics().encoderMode)
+        streamer.stop()
     }
 }

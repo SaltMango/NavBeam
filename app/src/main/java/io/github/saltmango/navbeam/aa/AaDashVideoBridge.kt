@@ -1,8 +1,10 @@
 package io.github.saltmango.navbeam.aa
 
+import io.github.saltmango.navbeam.core.AndroidTimeSource
 import io.github.saltmango.navbeam.core.AppDispatchers
 import io.github.saltmango.navbeam.core.AppLog
 import io.github.saltmango.navbeam.core.MotionProfile
+import io.github.saltmango.navbeam.core.TimeSource
 import io.github.saltmango.navbeam.dash.link.DashSession
 import io.github.saltmango.navbeam.dash.link.DashState
 import io.github.saltmango.navbeam.dash.profile.DashProfile
@@ -10,10 +12,16 @@ import io.github.saltmango.navbeam.dash.profile.DisplayConfig
 import io.github.saltmango.navbeam.dash.render.MotionProfileEvaluator
 import io.github.saltmango.navbeam.dash.video.DashEncoder
 import io.github.saltmango.navbeam.dash.video.DashH264RtpSink
+import io.github.saltmango.navbeam.dash.video.KeyframeCap
+import io.github.saltmango.navbeam.dash.video.OutputStallWatchdog
+import io.github.saltmango.navbeam.dash.video.TransitionGuard
+import io.github.saltmango.navbeam.dash.video.TransitionKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,6 +36,7 @@ internal class AaDashVideoBridge(
     private val compositor: AaGlCompositor,
     private val dashSession: DashSession,
     private val dispatchers: AppDispatchers = AppDispatchers,
+    private val timeSource: TimeSource = AndroidTimeSource,
     private val profileProvider: () -> DashProfile,
     private val configProvider: () -> AaSessionConfig,
     private val qualityProvider: () -> String,
@@ -35,9 +44,15 @@ internal class AaDashVideoBridge(
     private val customFpsProvider: (String) -> Int,
 ) {
     private val lock = Any()
+    private val keyframeCap = KeyframeCap()
+    private val transitions = TransitionGuard(safetyAsks = true)
+    private val stallWatchdog = OutputStallWatchdog(
+        clockMs = { timeSource.monotonicNanos() / 1_000_000L },
+    )
     private var running = false
     private var generation = 0
     private var activeJob: Job? = null
+    private var watchdogJob: Job? = null
     private var encoder: DashEncoder? = null
     private var useSoftwareEncoder = false
     private var loggedFirstFrame = false
@@ -54,6 +69,7 @@ internal class AaDashVideoBridge(
             useSoftwareEncoder = false
             loggedFirstFrame = false
         }
+        stallWatchdog.reset()
 
         val job = scope.launch(dispatchers.encoder) {
             try {
@@ -117,7 +133,8 @@ internal class AaDashVideoBridge(
                 }
 
                 if (!isCurrent(mine)) return@launch
-                rebuildEncoder(mine, display, fps, bitrateBps, forceSoftware = false)
+                rebuildEncoder(mine, display, fps, bitrateBps, forceSoftware = false, openingKind = TransitionKind.OPENING)
+                startWatchdog(mine)
                 AppLog.i(TAG) {
                     "AA -> Dash projection started (${display.width}x${display.height}, ${fps}fps, ${bitrateBps / 1000}kbps, quality=$quality)"
                 }
@@ -147,17 +164,22 @@ internal class AaDashVideoBridge(
     /** Stops encoding, detaches GL output cleanly before releasing MediaCodec, and ends Dash projection. */
     fun stop() {
         val jobToCancel: Job?
+        val watchdogToCancel: Job?
         val encToRelease: DashEncoder?
         synchronized(lock) {
-            if (!running && activeJob == null && encoder == null) return
+            if (!running && activeJob == null && watchdogJob == null && encoder == null) return
             running = false
             generation++
             jobToCancel = activeJob
             activeJob = null
+            watchdogToCancel = watchdogJob
+            watchdogJob = null
             encToRelease = encoder
             encoder = null
         }
         jobToCancel?.cancel()
+        watchdogToCancel?.cancel()
+        stallWatchdog.reset()
 
         compositor.clearOutput {
             runCatching { encToRelease?.release() }
@@ -172,6 +194,31 @@ internal class AaDashVideoBridge(
         AppLog.i(TAG) { "AA -> Dash projection stopped" }
     }
 
+    private fun startWatchdog(mine: Int) {
+        val job = scope.launch(dispatchers.default) {
+            while (isActive && isCurrent(mine)) {
+                delay(OutputStallWatchdog.TICK_MS)
+                if (!isCurrent(mine)) break
+                val stalledMs = stallWatchdog.check(dashSession.heardAgoMs())
+                if (stalledMs != null) {
+                    dashSession.reportOutputStall(stalledMs)
+                    break
+                }
+                if (!stallWatchdog.isSendInFlight()) {
+                    synchronized(lock) { encoder }?.tickTransitions()
+                }
+            }
+        }
+        synchronized(lock) {
+            if (isCurrent(mine)) {
+                watchdogJob?.cancel()
+                watchdogJob = job
+            } else {
+                job.cancel()
+            }
+        }
+    }
+
     private fun applyMapping(cfg: AaSessionConfig, display: DisplayConfig) {
         val content = cfg.toMargins().contentRect(AaVideo.WIDTH, AaVideo.HEIGHT)
         val mapping = DashFrameFit.mappingOf(cfg.navFit, content, display.width, display.height)
@@ -184,7 +231,12 @@ internal class AaDashVideoBridge(
         fps: Int,
         bitrateBps: Int,
         forceSoftware: Boolean,
+        openingKind: TransitionKind,
     ) {
+        if (openingKind != TransitionKind.OPENING) {
+            keyframeCap.startRamp()
+        }
+
         val rtpSink = DashH264RtpSink(
             maxPayloadBytes = display.rtpMaxPayloadBytes,
             payloadType = display.rtpPayloadType,
@@ -198,7 +250,7 @@ internal class AaDashVideoBridge(
                     if (isCurrent(mine) && !useSoftwareEncoder) {
                         useSoftwareEncoder = true
                         AppLog.w(TAG, "SPS profile mismatch — falling back to software encoder for AA -> Dash")
-                        rebuildEncoder(mine, display, fps, bitrateBps, forceSoftware = true)
+                        rebuildEncoder(mine, display, fps, bitrateBps, forceSoftware = true, openingKind = TransitionKind.RECONNECTION)
                     }
                 }
             },
@@ -208,7 +260,12 @@ internal class AaDashVideoBridge(
         val emitFrame: (ByteArray, Boolean, Long) -> Unit = { annexB, isKey, ptsMs ->
             if (isCurrent(mine)) {
                 ptsCursorMs = maxOf(ptsCursorMs + 1L, ptsMs)
-                rtpSink.emit(annexB, ptsCursorMs)
+                stallWatchdog.sendStarted()
+                try {
+                    rtpSink.emit(annexB, ptsCursorMs)
+                } finally {
+                    stallWatchdog.sendFinished()
+                }
                 if (!loggedFirstFrame) {
                     loggedFirstFrame = true
                     AppLog.i(TAG) { "First AA video frame encoded for Dash (key=$isKey, ${annexB.size}B)" }
@@ -219,7 +276,7 @@ internal class AaDashVideoBridge(
         val (targetW, targetH) = alignedOutputSize(display)
         var outW = targetW
         var outH = targetH
-        var newEncoder = buildEncoder(outW, outH, fps, bitrateBps, display.h264Level, forceSoftware, emitFrame)
+        var newEncoder = buildEncoder(outW, outH, fps, bitrateBps, display.h264Level, forceSoftware, openingKind, emitFrame)
         val prepared = runCatching { newEncoder.prepare() }
         if (prepared.isFailure && (outW != display.width || outH != display.height)) {
             runCatching { newEncoder.release() }
@@ -229,7 +286,7 @@ internal class AaDashVideoBridge(
             )
             outW = display.width
             outH = display.height
-            newEncoder = buildEncoder(outW, outH, fps, bitrateBps, display.h264Level, forceSoftware, emitFrame)
+            newEncoder = buildEncoder(outW, outH, fps, bitrateBps, display.h264Level, forceSoftware, openingKind, emitFrame)
             newEncoder.prepare()
         } else {
             prepared.getOrThrow()
@@ -249,7 +306,7 @@ internal class AaDashVideoBridge(
             encoder = newEncoder
         }
 
-        compositor.setOutput(encSurface, outW, outH)
+        compositor.setOutput(encSurface, outW, outH, onFrameSubmitted = { stallWatchdog.frameProduced() })
         if (prevEncoder != null) {
             runCatching { prevEncoder.release() }
         }
@@ -262,6 +319,7 @@ internal class AaDashVideoBridge(
         bitrateBps: Int,
         h264Level: String,
         forceSoftware: Boolean,
+        openingKind: TransitionKind,
         emitFrame: (ByteArray, Boolean, Long) -> Unit,
     ): DashEncoder = DashEncoder(
         onEncodedData = { annexB, isKey -> emitFrame(annexB, isKey, 0L) },
@@ -272,6 +330,10 @@ internal class AaDashVideoBridge(
         initialBitrate = bitrateBps,
         h264Level = h264Level,
         onEncodedDataWithPts = emitFrame,
+        keyframeCap = keyframeCap,
+        transitions = transitions,
+        openingKind = openingKind,
+        clockMs = { timeSource.monotonicNanos() / 1_000_000L },
     )
 
     private fun alignedOutputSize(display: DisplayConfig): Pair<Int, Int> =

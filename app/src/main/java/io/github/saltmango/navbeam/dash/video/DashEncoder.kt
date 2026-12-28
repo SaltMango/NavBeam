@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 
@@ -26,6 +27,10 @@ class DashEncoder(
     val initialBitrate: Int,
     val h264Level: String,
     private val onEncodedDataWithPts: ((ByteArray, Boolean, Long) -> Unit)? = null,
+    private val keyframeCap: KeyframeCap = KeyframeCap(),
+    private val transitions: TransitionGuard = TransitionGuard(),
+    private val openingKind: TransitionKind = TransitionKind.OPENING,
+    private val clockMs: () -> Long = SystemClock::elapsedRealtime,
 ) : EncoderWrapper {
     companion object {
         const val ENCODER_RELEASE_TIMEOUT_MS = 15_000L
@@ -33,34 +38,55 @@ class DashEncoder(
         private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
         private const val I_FRAME_INTERVAL_SEC = 1
         private const val REPEAT_PREVIOUS_FRAME_AFTER_US = 900_000L
+        private const val SYNC_COALESCE_MS = 500L
+        private const val MAX_TRANSITION_FALLBACKS = 2
+        private const val FEATURE_QP_BOUNDS = "qp-bounds"
+        private const val FEATURE_INTRA_REFRESH = "intra-refresh"
         private const val TAG = "DashEncoder"
     }
 
+    private val paramLock = Any()
     private var codec: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var callbackThread: HandlerThread? = null
     private var callbackHandler: Handler? = null
     var encoderName: String = ""; private set
+    @Volatile private var activeIsSoftware: Boolean = false
+
+    override fun isSoftware(): Boolean = activeIsSoftware
 
     /** Surface created via [MediaCodec.createInputSurface] when encoding from OpenGL ES, or null. */
     fun inputSurfaceOrNull(): Surface? = inputSurface
 
-    private var currentBitrate = initialBitrate
+    private var baseBitrate = initialBitrate
+    private var currentAppliedBitrate = initialBitrate
     private val bitrateBundle = Bundle(1)
     private val syncBundle = Bundle(1).apply {
         putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
     }
+    private val refreshPeriodFrames = fps.coerceAtLeast(1)
 
     @Volatile private var released = false
     @Volatile private var asyncError: MediaCodec.CodecException? = null
+    @Volatile private var parameterSetBytes = 0
+    @Volatile private var guardToken = 0
+    @Volatile private var lastKeyframeOutMs = 0L
+    @Volatile private var lastSyncRequestMs = 0L
     private var firstFramePtsUs = -1L
     private var lastPtsMs = 0L
 
     override fun prepare() {
         released = false
         asyncError = null
+        parameterSetBytes = 0
+        lastKeyframeOutMs = 0L
+        lastSyncRequestMs = 0L
         firstFramePtsUs = -1L
         lastPtsMs = 0L
+        synchronized(paramLock) {
+            baseBitrate = initialBitrate
+            currentAppliedBitrate = keyframeCap.effective(initialBitrate)
+        }
 
         val thread = HandlerThread("DashEncoderCallback").apply { start() }
         val handler = Handler(thread.looper)
@@ -68,7 +94,9 @@ class DashEncoder(
         callbackHandler = handler
 
         val fullFormat = buildFormat(includeLevel = true, includeLowLatency = true)
-        val name = if (forceSoftware) selectSoftwareEncoder(fullFormat) else selectHardwareEncoder(fullFormat)
+        val mediaTekDefault = !forceSoftware && MediaTekPhone.current
+        val preferSoftware = forceSoftware || mediaTekDefault
+        val name = if (preferSoftware) selectSoftwareEncoder(fullFormat) else selectHardwareEncoder(fullFormat)
 
         val callback = object : MediaCodec.Callback() {
             override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
@@ -101,6 +129,15 @@ class DashEncoder(
                         buf.position(info.offset)
                         buf.limit(info.offset + info.size)
                         val data = ByteArray(info.size).also { buf.get(it) }
+                        if (isConfig) {
+                            parameterSetBytes = info.size
+                        } else if (isKey) {
+                            val now = clockMs()
+                            lastKeyframeOutMs = now
+                            val sent = KeyframeCap.sentBytes(data, parameterSetBytes)
+                            keyframeCap.onKeyframe(sent)?.let { applyEffectiveBitrate(it) }
+                            transitions.keyframe(now, sent, guardToken).line?.let { Log.i(TAG, it) }
+                        }
                         if (onEncodedDataWithPts != null) {
                             onEncodedDataWithPts.invoke(data, isKey, ptsMs)
                         } else {
@@ -121,11 +158,44 @@ class DashEncoder(
             var surface: Surface? = null
             try {
                 encoderName = created.name
-                Log.i(TAG, "Encoder: $encoderName (forcedSoftware=$forceSoftware)")
+                activeIsSoftware = created.codecInfo.isSoftwareOnly ||
+                    MediaTekPhone.isAndroidSoftwareEncoder(encoderName)
+                val reason = when {
+                    forceSoftware -> "forcedSoftware=true"
+                    mediaTekDefault && activeIsSoftware -> "default: MediaTek"
+                    mediaTekDefault -> "default: MediaTek requested, fell back to hardware"
+                    else -> "hardware"
+                }
+                Log.i(TAG, "Encoder: $encoderName ($reason)")
+                val accepts = probeAccepts(created)
+                val defaultQp = defaultQpIMin(created)
+                val relaxedQp = TransitionPolicy.relaxedQp(defaultQp)
+                val applyFloor = TransitionPolicy.containment(openingKind, accepts) == Containment.HARD_CAP
+                if (applyFloor) {
+                    TransitionPolicy.floorFormatKeys().forEach { (k, v) -> fmt.setInteger(k, v) }
+                }
                 created.setCallback(callback, handler)
-                created.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                var floorActive = applyFloor
+                try {
+                    created.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                } catch (e: RuntimeException) {
+                    if (!floorActive) throw e
+                    // Retry without QP floor when a codec advertises qp-bounds but rejects the key.
+                    Log.w(TAG, "Codec $encoderName rejected QP floor: ${e.message}. Retrying without it...")
+                    fmt.removeKey(TransitionPolicy.KEY_QP_I_MIN)
+                    floorActive = false
+                    created.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }
                 surface = created.createInputSurface()
                 created.start()
+                val floorEchoed = if (floorActive) {
+                    runCatching { created.inputFormat.containsKey(TransitionPolicy.KEY_QP_I_MIN) }.getOrNull()
+                } else {
+                    null
+                }
+                val appliedContainment = if (floorActive) Containment.HARD_CAP else Containment.NONE
+                guardToken = transitions.opened(openingKind, appliedContainment, accepts, relaxedQp)
+                Log.i(TAG, TransitionPolicy.sessionLine(encoderName, accepts, openingKind, floorEchoed))
                 inputSurface = surface
                 created
             } catch (t: Throwable) {
@@ -168,9 +238,16 @@ class DashEncoder(
         callbackThread = null
         callbackHandler = null
         asyncError = null
+        activeIsSoftware = false
+        parameterSetBytes = 0
+        lastKeyframeOutMs = 0L
+        lastSyncRequestMs = 0L
         firstFramePtsUs = -1L
         lastPtsMs = 0L
-        currentBitrate = initialBitrate
+        synchronized(paramLock) {
+            baseBitrate = initialBitrate
+            currentAppliedBitrate = initialBitrate
+        }
     }
 
     override fun renderFrame(drawBlock: (Canvas) -> Unit) {
@@ -195,22 +272,139 @@ class DashEncoder(
     }
 
     override fun requestBitrate(bitrate: Int) {
-        val c = codec ?: return
-        if (bitrate == currentBitrate) return
-        currentBitrate = bitrate
-        bitrateBundle.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate)
-        runCatching {
-            c.setParameters(bitrateBundle)
-        }.onFailure { Log.w(TAG, "requestBitrate($bitrate) failed: ${it.message}") }
+        val target = synchronized(paramLock) {
+            baseBitrate = bitrate
+            val effective = keyframeCap.effective(bitrate)
+            if (effective == currentAppliedBitrate) return
+            currentAppliedBitrate = effective
+            effective
+        }
+        applyBitrateBundle(target)
     }
 
     override fun requestSyncFrame() {
+        sendSyncFrame(force = false)
+    }
+
+    override fun beginTransition(kind: TransitionKind, ramp: Boolean): Containment {
+        val now = clockMs()
+        if (ramp) {
+            if (transitions.rampWanted(now)) {
+                transitions.rampStarted(now)
+                keyframeCap.startRamp()?.let { applyEffectiveBitrate(it) }
+            } else {
+                Log.d(TAG, "transition ${kind.label}: ramp skipped (started ${transitions.sinceRampMs(now)} ms ago)")
+            }
+        }
+        var begun = transitions.begin(kind, now)
+        Log.i(TAG, begun.line)
+        var attempts = 0
+        while (begun.acts.isNotEmpty() && !applyTransitionActs(begun.acts)) {
+            if (++attempts > MAX_TRANSITION_FALLBACKS) break
+            begun = transitions.fallback(now)
+            Log.i(TAG, begun.line)
+        }
+        if (begun.askSync) {
+            sendSyncFrame(force = true)
+        }
+        return begun.containment
+    }
+
+    override fun startRamp() {
+        transitions.rampStarted(clockMs())
+        keyframeCap.startRamp()?.let { applyEffectiveBitrate(it) }
+    }
+
+    override fun tickTransitions() {
+        val tick = transitions.tick(clockMs())
+        tick.line?.let { Log.i(TAG, it) }
+        if (tick.acts.isNotEmpty()) {
+            val applied = applyTransitionActs(tick.acts)
+            if (!applied) {
+                val nonSync = tick.acts.filter { it != TransitionAct.SYNC_FRAME }
+                if (nonSync.isNotEmpty()) applyTransitionActs(nonSync)
+                if (TransitionAct.SYNC_FRAME in tick.acts) sendSyncFrame(force = true)
+            }
+        }
+        if (tick.safetyKeyframe) {
+            sendSyncFrame(force = true)
+        }
+    }
+
+    private fun applyEffectiveBitrate(change: KeyframeCap.Change) {
+        val target = synchronized(paramLock) {
+            val effective = keyframeCap.effective(baseBitrate)
+            if (effective == currentAppliedBitrate) return
+            currentAppliedBitrate = effective
+            effective
+        }
+        Log.i(TAG, KeyframeCap.changeLine(change, target))
+        applyBitrateBundle(target)
+    }
+
+    private fun applyBitrateBundle(bps: Int) {
         val c = codec ?: return
+        synchronized(paramLock) {
+            bitrateBundle.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps)
+            runCatching {
+                c.setParameters(bitrateBundle)
+            }.onFailure { Log.w(TAG, "requestBitrate($bps) failed: ${it.message}") }
+        }
+    }
+
+    private fun sendSyncFrame(force: Boolean) {
+        val c = codec ?: return
+        val now = clockMs()
+        if (!force) {
+            if (transitions.gradualOn) {
+                Log.d(TAG, "sync frame skipped: gradual refresh active")
+                return
+            }
+            if ((lastKeyframeOutMs > 0L && now - lastKeyframeOutMs < SYNC_COALESCE_MS) ||
+                (lastSyncRequestMs > 0L && now - lastSyncRequestMs < SYNC_COALESCE_MS)
+            ) {
+                Log.d(TAG, "sync frame coalesced with recent IDR")
+                return
+            }
+        }
+        lastSyncRequestMs = now
         runCatching {
             c.setParameters(syncBundle)
-            Log.d(TAG, "IDR sync frame requested")
+            Log.d(TAG, if (force) "IDR sync frame requested (forced)" else "IDR sync frame requested")
         }.onFailure { Log.w(TAG, "requestSyncFrame failed: ${it.message}") }
     }
+
+    private fun applyTransitionActs(acts: List<TransitionAct>): Boolean {
+        val c = codec ?: return false
+        val (keys, sync) = TransitionPolicy.parameters(acts, refreshPeriodFrames, transitions.relaxedQp)
+        if (keys.isNotEmpty()) {
+            val bundle = Bundle(keys.size)
+            keys.forEach { (k, v) -> bundle.putInt(k, v) }
+            val ok = runCatching { c.setParameters(bundle) }
+                .onFailure { Log.w(TAG, "transition parameters ${keys.keys} failed: ${it.message}") }
+                .isSuccess
+            if (!ok) return false
+        }
+        if (sync) sendSyncFrame(force = true)
+        return true
+    }
+
+    private fun probeAccepts(c: MediaCodec): CodecAccepts = runCatching {
+        val caps = c.codecInfo.getCapabilitiesForType(MIME)
+        val qpBounds = runCatching { caps.isFeatureSupported(FEATURE_QP_BOUNDS) }.getOrNull()
+        val intraRefresh = runCatching { caps.isFeatureSupported(FEATURE_INTRA_REFRESH) }.getOrNull()
+        TransitionPolicy.acceptsFrom(Build.VERSION.SDK_INT, qpBounds, intraRefresh)
+    }.getOrDefault(CodecAccepts.NONE)
+
+    private fun defaultQpIMin(c: MediaCodec): Int? = runCatching {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val fmt = c.codecInfo.getCapabilitiesForType(MIME).defaultFormat
+        if (fmt.containsKey(TransitionPolicy.KEY_QP_I_MIN)) {
+            fmt.getInteger(TransitionPolicy.KEY_QP_I_MIN)
+        } else {
+            null
+        }
+    }.getOrNull()
 
     private fun buildFormat(includeLevel: Boolean, includeLowLatency: Boolean): MediaFormat =
         MediaFormat.createVideoFormat(MIME, width, height).apply {
@@ -218,7 +412,8 @@ class DashEncoder(
                 MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
             )
-            setInteger(MediaFormat.KEY_BIT_RATE, initialBitrate)
+            val initialAsk = synchronized(paramLock) { keyframeCap.effective(baseBitrate) }
+            setInteger(MediaFormat.KEY_BIT_RATE, initialAsk)
             setInteger(
                 MediaFormat.KEY_BITRATE_MODE,
                 MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
@@ -267,13 +462,15 @@ class DashEncoder(
 
     private fun selectSoftwareEncoder(format: MediaFormat): String? {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        for (info in list.codecInfos) {
-            if (!info.isEncoder) continue
-            if (!info.supportedTypes.any { it.equals(MIME, true) }) continue
-            if (info.isSoftwareOnly || info.name.contains("google", ignoreCase = true) || info.name.contains("android", ignoreCase = true)) {
-                return info.name
-            }
+        val candidates = list.codecInfos.map { info ->
+            MediaTekPhone.EncoderCandidate(
+                name = info.name,
+                isEncoder = info.isEncoder,
+                types = info.supportedTypes.toList(),
+                isSoftwareOnly = info.isSoftwareOnly,
+            )
         }
-        return runCatching { list.findEncoderForFormat(format) }.getOrNull()
+        return MediaTekPhone.pickSoftwareEncoder(candidates)
+            ?: runCatching { list.findEncoderForFormat(format) }.getOrNull()
     }
 }

@@ -51,4 +51,12 @@ interface EncoderWrapper {
     fun requestBitrate(bitrate: Int)
     fun requestSyncFrame()
     fun release()
+    /** Returns true when the prepared codec is a software encoder. */
+    fun isSoftware(): Boolean = false
+    /** Begins a transition containment window on the running encoder. */
+    fun beginTransition(kind: TransitionKind, ramp: Boolean = true): Containment = Containment.NONE
+    /** Drops the bitrate factor to ramp back up after a stream restart or reconnect. */
+    fun startRamp() {}
+    /** Advances active transition windows (1 s gradual-refresh safety keyframe and window end). */
+    fun tickTransitions() {}
 }

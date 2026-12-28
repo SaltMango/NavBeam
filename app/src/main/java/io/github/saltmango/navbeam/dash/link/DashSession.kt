@@ -376,6 +376,23 @@ class DashSession(
 
     fun isSocketSilenced(): Boolean = socket?.isSilenced() == true
 
+    /** Milliseconds since the last dash packet arrived, or null when never heard or socket is silenced. */
+    fun heardAgoMs(): Long? {
+        val last = lastRxMs
+        if (last <= 0L || isSocketSilenced()) return null
+        return (timeSource.wallTimeMs() - last).coerceAtLeast(0L)
+    }
+
+    /** Tears down an active stream whose outbound video stalled while the dash stayed alive so it can reconnect. */
+    fun reportOutputStall(stalledMs: Long) {
+        val current = _state.value
+        if (current != DashState.STREAMING && current != DashState.PROJECTING) return
+        val secs = String.format(java.util.Locale.US, "%.1f", stalledMs / 1000.0)
+        AppLog.w(TAG, "Output watchdog: no video left phone for ${secs}s with dash alive — link lost")
+        AppLog.diag("error", "output watchdog: stalled ${secs}s -> link lost")
+        fail("Video stopped leaving the phone — reconnecting")
+    }
+
     fun setReceiveTimeout(ms: Int) {
         socket?.setReceiveTimeout(ms)
     }
