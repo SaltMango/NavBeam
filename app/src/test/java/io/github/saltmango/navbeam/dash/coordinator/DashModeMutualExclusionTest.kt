@@ -73,6 +73,8 @@ class DashModeMutualExclusionTest {
         override val state: StateFlow<WifiState> = _state.asStateFlow()
         override var network: Network? = null
         override var onSsidResolved: ((String) -> Unit)? = null
+        override var onNetworkLost: ((Network) -> Unit)? = null
+        override var onNetworkAvailable: (() -> Unit)? = null
         var connectCalls = 0
         var disconnectCalls = 0
 
@@ -81,6 +83,7 @@ class DashModeMutualExclusionTest {
         override fun connect(ssid: String, password: String, prefixMatch: Boolean) {
             connectCalls++
             _state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = ssid.ifBlank { "TEST_BIKE" })
+            onNetworkAvailable?.invoke()
         }
 
         override fun findDashSsid(prefix: String): String? = null
@@ -93,11 +96,17 @@ class DashModeMutualExclusionTest {
 
     private class FakeDashTransport : DashTransport {
         val incoming = Channel<ByteArray?>(Channel.UNLIMITED)
+        var silenced = false
         override fun send(data: ByteArray) = Unit
         override fun sendRtp(data: ByteArray, length: Int) = Unit
         override fun getAndResetMetrics(): Triple<Int, Int, Int> = Triple(0, 0, 0)
         override fun setReceiveTimeout(ms: Int) = Unit
         override suspend fun receive(): ByteArray? = incoming.receive()
+        override fun boundTo(lost: Any?): Boolean = false
+        override fun networkLost() {
+            silenced = true
+        }
+        override fun isSilenced(): Boolean = silenced
         override fun close() {
             incoming.close()
         }
@@ -190,6 +199,8 @@ class DashModeMutualExclusionTest {
         onTeardown: () -> Unit = {},
         startKeepAlive: () -> Unit = {},
         stopKeepAlive: () -> Unit = {},
+        onVoiceAlert: (String) -> Unit = {},
+        socketFactory: () -> DashTransport = { FakeDashTransport() },
     ): Pair<DashConnectionCoordinator, DashSession> {
         val ctx = FakeContext()
         val dispatchers = testDispatchers(dispatcher)
@@ -199,7 +210,7 @@ class DashModeMutualExclusionTest {
             profileProvider = { DashProfileRepository.activeProfile.value },
             dispatchers = dispatchers,
             timeSource = timeSource,
-            socketFactory = { _, _, _ -> FakeDashTransport() },
+            socketFactory = { _, _, _ -> socketFactory() },
         )
         val noOpLocationProvider = object : LocationProvider {
             override val locations: Flow<Location> = kotlinx.coroutines.flow.emptyFlow()
@@ -235,6 +246,7 @@ class DashModeMutualExclusionTest {
             aaActiveProvider = aaActive,
             debugPreviewEnabled = debugPreviewEnabled,
             onSetPreviewMode = onSetPreviewMode,
+            onVoiceAlert = onVoiceAlert,
         )
         coordinator.bind()
         return coordinator to session
@@ -490,6 +502,92 @@ class DashModeMutualExclusionTest {
         assertEquals(listOf(true, false, true, false), previewEvents)
         assertEquals(1, wifi.connectCalls)
         assertEquals(1, keepAliveStarts)
+
+        coordinator.disconnect()
+    }
+
+    @Test
+    fun wifiOffMidSession_delaysVoiceAlertFiveSecondsAndSuppressesTransientDrop() = runTest {
+        seedTestProfile()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val wifi = FakeDashWifiPort()
+        val alerts = mutableListOf<String>()
+
+        val (coordinator, _) = createCoordinator(
+            scope = this,
+            dispatcher = dispatcher,
+            wifi = wifi,
+            aaActive = { false },
+            onVoiceAlert = { alerts += it },
+        )
+
+        coordinator.connect(autoStartProj = false)
+        advanceTimeBy(1_500.milliseconds)
+        runCurrent()
+
+        // Transient drop (< 5 s) must not trigger a Wi-Fi-off voice alert.
+        wifi.wifiEnabled = false
+        wifi.wifiEnabledFlow.value = false
+        advanceTimeBy(4_900.milliseconds)
+        runCurrent()
+        assertTrue(alerts.isEmpty())
+
+        wifi.wifiEnabled = true
+        wifi.wifiEnabledFlow.value = true
+        advanceTimeBy(2_000.milliseconds)
+        runCurrent()
+        assertTrue(alerts.isEmpty())
+
+        // Sustained drop (>= 5 s) fires the voice alert.
+        wifi.wifiEnabled = false
+        wifi.wifiEnabledFlow.value = false
+        advanceTimeBy(4_900.milliseconds)
+        runCurrent()
+        assertTrue(alerts.isEmpty())
+
+        advanceTimeBy(200.milliseconds)
+        runCurrent()
+        assertEquals(listOf("Phone Wi-Fi is off. Turn on Wi-Fi to reconnect."), alerts)
+
+        coordinator.disconnect()
+    }
+
+    @Test
+    fun silencedSessionReconnectsImmediatelyWhenDashNetworkReturns() = runTest {
+        seedTestProfile()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val wifi = FakeDashWifiPort()
+        val transports = mutableListOf<FakeDashTransport>()
+
+        val (coordinator, session) = createCoordinator(
+            scope = this,
+            dispatcher = dispatcher,
+            wifi = wifi,
+            aaActive = { false },
+            socketFactory = { FakeDashTransport().also { transports += it } },
+        )
+
+        coordinator.connect(autoStartProj = false)
+        advanceTimeBy(1_500.milliseconds)
+        runCurrent()
+        assertEquals(DashState.CONNECTED, session.state.value)
+        assertEquals(1, transports.size)
+
+        // Simulate the active socket having been silenced by a network loss.
+        transports.last().networkLost()
+        assertTrue(session.isSocketSilenced())
+
+        // Handing the dash network back must immediately replace the silenced session without waiting 1.2 s.
+        wifi._state.value = WifiState(status = WifiConnStatus.REQUESTING, ssid = "TEST_BIKE")
+        runCurrent()
+        wifi._state.value = WifiState(status = WifiConnStatus.CONNECTED, ssid = "TEST_BIKE")
+        wifi.onNetworkAvailable?.invoke()
+        advanceTimeBy(200.milliseconds)
+        runCurrent()
+
+        assertEquals(2, transports.size)
+        assertFalse(session.isSocketSilenced())
+        assertEquals(DashState.CONNECTED, session.state.value)
 
         coordinator.disconnect()
     }

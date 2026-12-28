@@ -109,4 +109,71 @@ class DashSocketTest {
         assertEquals(listOf(0, 1), transmitted)
         assertEquals(1, second!![seqIdx].toInt() and 0xFF)
     }
+
+    @Test
+    fun sendSequenced_silencedBeforeLockSkipsTransmitAndSequence() {
+        val protocol = DashTestProfiles.testProfile().protocol
+        val payload = DashPacket.build(protocol, DashPacket.tlv(0x01, 0x02, 0x03))
+        val lock = Any()
+        val seq = AtomicInteger(7)
+        var transmitCalls = 0
+        var silencedCalls = 0
+
+        val result = DashSocket.sendSequenced(
+            lock = lock,
+            seq = seq,
+            data = payload,
+            protocolConfig = protocol,
+            isSilenced = { true },
+            onSilenced = { silencedCalls++ },
+            transmit = { transmitCalls++ },
+            onFailure = { error("unexpected failure: ${it.message}") },
+        )
+
+        assertNull(result)
+        assertEquals(0, transmitCalls)
+        assertEquals(1, silencedCalls)
+        assertEquals(7, seq.get())
+    }
+
+    @Test
+    fun sendSequenced_silencedWhileWaitingOnLockSkipsTransmit() {
+        val protocol = DashTestProfiles.testProfile().protocol
+        val payload = DashPacket.build(protocol, DashPacket.tlv(0x01, 0x02, 0x03))
+        val lock = Any()
+        val seq = AtomicInteger(3)
+        var silenced = false
+        var transmitCalls = 0
+        var silencedCalls = 0
+        val workerStarted = CountDownLatch(1)
+        val workerDone = CountDownLatch(1)
+        var result: ByteArray? = payload
+
+        val worker = Thread {
+            workerStarted.countDown()
+            result = DashSocket.sendSequenced(
+                lock = lock,
+                seq = seq,
+                data = payload,
+                protocolConfig = protocol,
+                isSilenced = { silenced },
+                onSilenced = { silencedCalls++ },
+                transmit = { transmitCalls++ },
+                onFailure = { error("unexpected failure: ${it.message}") },
+            )
+            workerDone.countDown()
+        }
+
+        synchronized(lock) {
+            worker.start()
+            assertTrue(workerStarted.await(5, TimeUnit.SECONDS))
+            silenced = true
+        }
+        assertTrue(workerDone.await(5, TimeUnit.SECONDS))
+
+        assertNull(result)
+        assertEquals(0, transmitCalls)
+        assertEquals(1, silencedCalls)
+        assertEquals(3, seq.get())
+    }
 }

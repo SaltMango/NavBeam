@@ -85,7 +85,7 @@ class DashSession(
         return s == DashState.PROJECTING || s == DashState.STREAMING
     }
 
-    private var socket: DashTransport? = null
+    @Volatile private var socket: DashTransport? = null
     private var auth: DashAuth? = null
     private val navEntryPace = NavEntryPace { timeSource.monotonicNanos() / 1_000_000L }
     @Volatile private var authConfirmed = false
@@ -361,6 +361,20 @@ class DashSession(
     fun sendRtp(data: ByteArray, length: Int) {
         socket?.sendRtp(data, length)
     }
+
+    /** Immediately mutes the active socket if it was opened on [network], so sends cannot leak onto another Wi-Fi. */
+    fun onNetworkLost(network: Network?) {
+        silenceIfBoundTo(network)
+    }
+
+    internal fun silenceIfBoundTo(lost: Any?) {
+        val sock = socket ?: return
+        if (lost == null || sock.boundTo(lost)) {
+            sock.networkLost()
+        }
+    }
+
+    fun isSocketSilenced(): Boolean = socket?.isSilenced() == true
 
     fun setReceiveTimeout(ms: Int) {
         socket?.setReceiveTimeout(ms)

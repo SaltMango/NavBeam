@@ -12,6 +12,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -22,6 +23,12 @@ interface DashTransport : AutoCloseable {
     fun getAndResetMetrics(): Triple<Int, Int, Int>
     fun setReceiveTimeout(ms: Int)
     suspend fun receive(): ByteArray?
+    /** Returns true when this transport was opened on [lost] (matching network token). */
+    fun boundTo(lost: Any?): Boolean = false
+    /** Permanently silences outgoing control and RTP sends after the bound dash network is lost. */
+    fun networkLost() = Unit
+    /** Returns true after [networkLost] has muted this transport. */
+    fun isSilenced(): Boolean = false
 }
 
 /**
@@ -58,24 +65,42 @@ class DashSocket(
          * Assigns the rolling sequence number, patches [data], and invokes [transmit] atomically
          * under [lock] so control packets leave in sequence order (out-of-order packets are dropped
          * by the dash). Failure handling runs outside [lock] so logging never blocks other senders.
+         * Checks [isSilenced] both before and inside [lock] so packets queued during a Wi-Fi loss
+         * never leave over another network.
          */
         internal inline fun sendSequenced(
             lock: Any,
             seq: AtomicInteger,
             data: ByteArray,
             protocolConfig: ProtocolConfig,
+            isSilenced: () -> Boolean = { false },
+            onSilenced: () -> Unit = {},
             transmit: (ByteArray) -> Unit,
             onFailure: (Exception) -> Unit,
         ): ByteArray? {
+            if (isSilenced()) {
+                onSilenced()
+                return null
+            }
             var failure: Exception? = null
+            var silenced = false
             val pkt = synchronized(lock) {
-                val numbered = DashPacket.patchSeq(data, seq.getAndIncrement(), protocolConfig)
-                try {
-                    transmit(numbered)
-                } catch (e: Exception) {
-                    failure = e
+                if (isSilenced()) {
+                    silenced = true
+                    null
+                } else {
+                    val numbered = DashPacket.patchSeq(data, seq.getAndIncrement(), protocolConfig)
+                    try {
+                        transmit(numbered)
+                    } catch (e: Exception) {
+                        failure = e
+                    }
+                    numbered
                 }
-                numbered
+            }
+            if (silenced) {
+                onSilenced()
+                return null
             }
             if (failure != null) {
                 onFailure(failure)
@@ -98,6 +123,13 @@ class DashSocket(
     private val rtpSocket: DatagramSocket
 
     private val seq = AtomicInteger(0)
+
+    // Broadcast control packets can leak onto another Wi-Fi network after the dash link drops.
+    @Volatile private var openedOn: Any? = network
+    @Volatile private var networkGone = false
+    private val closed = AtomicBoolean(false)
+    private val droppedControl = AtomicInteger(0)
+    private val droppedVideo = AtomicInteger(0)
 
     // Reused on every RTP packet, control TX send, and control RX read to keep hot paths allocation-free.
     private val rtpSendPacket = DatagramPacket(ByteArray(0), 0, dashAddr, rtpPort)
@@ -147,6 +179,17 @@ class DashSocket(
         }
     }
 
+    override fun boundTo(lost: Any?): Boolean = lost != null && openedOn == lost
+
+    override fun networkLost() {
+        if (networkGone) return
+        networkGone = true
+        AppLog.w(TAG, "Dash Wi-Fi network lost — silencing outgoing control and RTP sends")
+        AppLog.diag("dash", "network lost: socket silenced")
+    }
+
+    override fun isSilenced(): Boolean = networkGone
+
     /** Send a control packet with the rolling sequence byte patched under [txLock]. */
     override fun send(data: ByteArray) {
         val pkt = sendSequenced(
@@ -154,6 +197,8 @@ class DashSocket(
             seq = seq,
             data = data,
             protocolConfig = protocolConfig,
+            isSilenced = { networkGone },
+            onSilenced = { droppedControl.incrementAndGet() },
             transmit = { numbered ->
                 txSendPacket.setData(numbered, 0, numbered.size)
                 txSocket.send(txSendPacket)
@@ -171,8 +216,18 @@ class DashSocket(
 
     /** Send an RTP packet using the pre-allocated [rtpSendPacket] with zero array copy. */
     override fun sendRtp(data: ByteArray, length: Int) {
+        if (networkGone) {
+            droppedVideo.incrementAndGet()
+            rtpDropped.incrementAndGet()
+            return
+        }
         try {
             rtpSendPacket.setData(data, 0, length)
+            if (networkGone) {
+                droppedVideo.incrementAndGet()
+                rtpDropped.incrementAndGet()
+                return
+            }
             rtpSocket.send(rtpSendPacket)
             rtpSent.incrementAndGet()
             rtpBytes.addAndGet(length.toLong())
@@ -219,6 +274,12 @@ class DashSocket(
     }
 
     override fun close() {
+        if (closed.compareAndSet(false, true) && networkGone) {
+            AppLog.diag(
+                "dash",
+                "socket closed after network loss: dropped ${droppedControl.get()} ctrl and ${droppedVideo.get()} rtp packets",
+            )
+        }
         AppLog.w(TAG, "Sockets closed")
         runCatching { txSocket.close() }
         runCatching { rxSocket.close() }

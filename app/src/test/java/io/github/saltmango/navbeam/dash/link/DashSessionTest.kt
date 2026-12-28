@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -29,12 +30,14 @@ class DashSessionTest {
         override fun monotonicNanos(): Long = nowMs * 1_000_000L
     }
 
-    private class FakeDashTransport : DashTransport {
+    private class FakeDashTransport(private val networkToken: Any? = null) : DashTransport {
         val sentPackets = mutableListOf<ByteArray>()
         val incoming = Channel<ByteArray?>(Channel.UNLIMITED)
         var closed = false
+        var silenced = false
 
         override fun send(data: ByteArray) {
+            if (silenced) return
             sentPackets += data
         }
 
@@ -45,6 +48,14 @@ class DashSessionTest {
         override fun setReceiveTimeout(ms: Int) = Unit
 
         override suspend fun receive(): ByteArray? = incoming.receive()
+
+        override fun boundTo(lost: Any?): Boolean = lost != null && networkToken == lost
+
+        override fun networkLost() {
+            silenced = true
+        }
+
+        override fun isSilenced(): Boolean = silenced
 
         override fun close() {
             closed = true
@@ -300,6 +311,36 @@ class DashSessionTest {
         advanceTimeBy(550.milliseconds)
         runCurrent()
         assertEquals(DashState.PROJECTING, session.state.value)
+
+        session.disconnect()
+    }
+
+    @Test
+    fun silenceIfBoundTo_onlyMutesMatchingNetwork() = runTest {
+        val base = DashTestProfiles.testProfile()
+        val profile = base.copy(protocol = base.protocol.copy(authType = "NONE"))
+
+        val netA = Any()
+        val netB = Any()
+        val transport = FakeDashTransport(networkToken = netA)
+        val session = DashSession(
+            scope = backgroundScope,
+            profileProvider = { profile },
+            dispatchers = testDispatchers(StandardTestDispatcher(testScheduler)),
+            timeSource = FakeTimeSource(),
+            socketFactory = { _, _, _ -> transport },
+        )
+
+        session.connect("TEST_BIKE")
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertEquals(DashState.CONNECTED, session.state.value)
+
+        session.silenceIfBoundTo(netB)
+        assertFalse(session.isSocketSilenced())
+
+        session.silenceIfBoundTo(netA)
+        assertTrue(session.isSocketSilenced())
 
         session.disconnect()
     }

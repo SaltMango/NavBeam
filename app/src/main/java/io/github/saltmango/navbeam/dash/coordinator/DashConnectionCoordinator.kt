@@ -97,11 +97,14 @@ class DashConnectionCoordinator(
     private val routeColorProvider: () -> Int = { io.github.saltmango.navbeam.maps.JourneyMap.DEFAULT_ROUTE_COLOR_ARGB },
     private val mapStyleProvider: () -> DashMapStyle = { DashMapStyle.Night },
     private val onJourneyMapResult: (JourneyMapSaveResult) -> Unit = {},
+    private val onVoiceAlert: (String) -> Unit = voiceManager::alert,
 ) {
     companion object {
         private const val TAG = "DashConnCoordinator"
         private const val RECONNECT_GIVEUP_MS = 120_000L
         private const val CONN_LOST_ALERT_MS = 12_000L
+        private const val WIFI_SETTLE_DELAY_MS = 1_200L
+        internal const val WIFI_OFF_ALERT_DELAY_MS = 5_000L
         private const val MISSING_PROFILE_ERROR =
             "No hardware profile loaded. Upload a dash profile JSON in Settings first."
         internal const val AA_ACTIVE_ERROR =
@@ -134,6 +137,9 @@ class DashConnectionCoordinator(
     private var giveupJob: Job? = null
     private var connLostAlertJob: Job? = null
     private var connLostAlerted = false
+    private var wifiOffAlertJob: Job? = null
+    private var wifiConnectJob: Job? = null
+    @Volatile private var networkLostSinceConnect = false
     private var recordJob: Job? = null
     private var jobsStarted = false
 
@@ -145,6 +151,19 @@ class DashConnectionCoordinator(
             dashConfig.ssid = learned
             _state.update { it.copy(ssid = learned) }
             syncWifiSuggestion()
+        }
+        wifiManager.onNetworkLost = { lost ->
+            networkLostSinceConnect = true
+            session.onNetworkLost(lost)
+        }
+        wifiManager.onNetworkAvailable = {
+            scope.launch(dispatchers.main) {
+                if (userWantsConnection &&
+                    wifiManager.state.value.status == WifiConnStatus.CONNECTED
+                ) {
+                    connectSessionAfterWifiReady(immediate = networkLostSinceConnect || session.isSocketSilenced())
+                }
+            }
         }
         syncWifiSuggestion()
 
@@ -183,9 +202,14 @@ class DashConnectionCoordinator(
 
         scope.launch(dispatchers.main) {
             wifiManager.isWifiEnabledFlow.collect { enabled ->
-                if (enabled && _state.value.needsWifiOn) {
-                    _state.update { it.copy(needsWifiOn = false) }
-                    if (userWantsConnection) connect()
+                if (enabled) {
+                    cancelWifiOffAlert()
+                    if (_state.value.needsWifiOn) {
+                        _state.update { it.copy(needsWifiOn = false) }
+                        if (userWantsConnection) connect()
+                    }
+                } else if (userWantsConnection && !_state.value.needsWifiOn) {
+                    armWifiOffAlert()
                 }
             }
         }
@@ -201,22 +225,16 @@ class DashConnectionCoordinator(
                 when (ws.status) {
                     WifiConnStatus.CONNECTED -> {
                         refreshStage()
-                        if (userWantsConnection &&
-                            session.state.value in listOf(DashState.IDLE, DashState.ERROR)
-                        ) {
-                            delay(1_200L)
-                            if (userWantsConnection &&
-                                wifiManager.state.value.status == WifiConnStatus.CONNECTED
-                            ) {
-                                session.connect(
-                                    _state.value.ssid,
-                                    wifiManager.network,
-                                    DeviceIdentity.getDeviceLabel(appContext),
-                                )
-                            }
+                        if (userWantsConnection) {
+                            connectSessionAfterWifiReady(
+                                immediate = networkLostSinceConnect || session.isSocketSilenced(),
+                            )
                         }
                     }
                     WifiConnStatus.ERROR -> {
+                        cancelWifiConnect()
+                        cancelWifiOffAlert()
+                        networkLostSinceConnect = false
                         stopRecording()
                         stopJourneyRecording()
                         userWantsConnection = false
@@ -444,6 +462,9 @@ class DashConnectionCoordinator(
         }
         cancelReconnectGiveup()
         cancelConnLostAlert()
+        cancelWifiOffAlert()
+        cancelWifiConnect()
+        networkLostSinceConnect = false
         stopRecording()
         stopJourneyRecording()
         session.disconnect()
@@ -562,6 +583,9 @@ class DashConnectionCoordinator(
     fun disconnect() {
         userWantsConnection = false
         cancelReconnectGiveup()
+        cancelWifiOffAlert()
+        cancelWifiConnect()
+        networkLostSinceConnect = false
         AppLog.diag("connect", "user disconnect")
         stopProjection()
         session.disconnect()
@@ -573,6 +597,8 @@ class DashConnectionCoordinator(
     }
 
     fun shutdown() {
+        cancelWifiOffAlert()
+        cancelWifiConnect()
         stopRecording()
         stopJourneyRecording()
         session.disconnect()
@@ -655,6 +681,9 @@ class DashConnectionCoordinator(
 
     private fun giveUp(reason: String) {
         cancelReconnectGiveup()
+        cancelWifiOffAlert()
+        cancelWifiConnect()
+        networkLostSinceConnect = false
         userWantsConnection = false
         session.disconnect()
         wifiManager.disconnect()
@@ -662,6 +691,58 @@ class DashConnectionCoordinator(
         refreshStage()
         AppLog.diag("error", "gave up: $reason — background released")
         onDiagLifecycle("stop", reason)
+    }
+
+    private fun connectSessionAfterWifiReady(immediate: Boolean) {
+        if (session.isSocketSilenced()) {
+            session.disconnect()
+        }
+        if (session.state.value !in listOf(DashState.IDLE, DashState.ERROR)) return
+        if (immediate) {
+            cancelWifiConnect()
+            networkLostSinceConnect = false
+            session.connect(
+                _state.value.ssid,
+                wifiManager.network,
+                DeviceIdentity.getDeviceLabel(appContext),
+            )
+            return
+        }
+        if (wifiConnectJob?.isActive == true) return
+        wifiConnectJob = scope.launch(dispatchers.main) {
+            delay(WIFI_SETTLE_DELAY_MS)
+            if (userWantsConnection &&
+                wifiManager.state.value.status == WifiConnStatus.CONNECTED &&
+                session.state.value in listOf(DashState.IDLE, DashState.ERROR)
+            ) {
+                session.connect(
+                    _state.value.ssid,
+                    wifiManager.network,
+                    DeviceIdentity.getDeviceLabel(appContext),
+                )
+            }
+        }
+    }
+
+    private fun cancelWifiConnect() {
+        wifiConnectJob?.cancel()
+        wifiConnectJob = null
+    }
+
+    private fun armWifiOffAlert() {
+        if (wifiOffAlertJob?.isActive == true) return
+        wifiOffAlertJob = scope.launch(dispatchers.main) {
+            delay(WIFI_OFF_ALERT_DELAY_MS)
+            if (userWantsConnection && !wifiManager.isWifiEnabled()) {
+                AppLog.diag("wifi", "phone Wi-Fi off for ${WIFI_OFF_ALERT_DELAY_MS / 1000}s -> voice alert")
+                onVoiceAlert("Phone Wi-Fi is off. Turn on Wi-Fi to reconnect.")
+            }
+        }
+    }
+
+    private fun cancelWifiOffAlert() {
+        wifiOffAlertJob?.cancel()
+        wifiOffAlertJob = null
     }
 
     private fun armReconnectGiveup() {
