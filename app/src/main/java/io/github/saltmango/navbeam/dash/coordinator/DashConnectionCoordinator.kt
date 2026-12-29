@@ -113,6 +113,7 @@ class DashConnectionCoordinator(
 
     private val appContext = context.applicationContext
     private val recorder = RideRecorder()
+    private val batteryLowWatch = BatteryLowWatch()
     private val journeyRecorder = JourneyMapRecorder(timeSource)
     @Volatile private var requestedTrackJourney = false
     private var journeyRecordJob: Job? = null
@@ -138,6 +139,7 @@ class DashConnectionCoordinator(
     private var connLostAlertJob: Job? = null
     private var connLostAlerted = false
     private var wifiOffAlertJob: Job? = null
+    private var batteryWatchJob: Job? = null
     private var wifiConnectJob: Job? = null
     @Volatile private var networkLostSinceConnect = false
     private var recordJob: Job? = null
@@ -256,9 +258,13 @@ class DashConnectionCoordinator(
                 if (sessionState == DashState.STREAMING || sessionState == DashState.CONNECTED) {
                     cancelReconnectGiveup()
                     cancelConnLostAlert()
-                } else if (userWantsConnection) {
-                    armReconnectGiveup()
-                    armConnLostAlert()
+                    startBatteryWatch()
+                } else {
+                    stopBatteryWatch()
+                    if (userWantsConnection) {
+                        armReconnectGiveup()
+                        armConnLostAlert()
+                    }
                 }
                 when (sessionState) {
                     DashState.CONNECTED -> {
@@ -584,6 +590,7 @@ class DashConnectionCoordinator(
         userWantsConnection = false
         cancelReconnectGiveup()
         cancelWifiOffAlert()
+        stopBatteryWatch()
         cancelWifiConnect()
         networkLostSinceConnect = false
         AppLog.diag("connect", "user disconnect")
@@ -598,6 +605,7 @@ class DashConnectionCoordinator(
 
     fun shutdown() {
         cancelWifiOffAlert()
+        stopBatteryWatch()
         cancelWifiConnect()
         stopRecording()
         stopJourneyRecording()
@@ -743,6 +751,31 @@ class DashConnectionCoordinator(
     private fun cancelWifiOffAlert() {
         wifiOffAlertJob?.cancel()
         wifiOffAlertJob = null
+    }
+
+    private fun startBatteryWatch() {
+        if (batteryWatchJob?.isActive == true) return
+        batteryWatchJob = scope.launch(dispatchers.default) {
+            while (true) {
+                val bState = getBatteryState()
+                val pct = bState.level.takeIf { it >= 0 }
+                if (batteryLowWatch.offer(pct, bState.charging)) {
+                    val msg = if (bState.charging == true) {
+                        "Phone battery low ($pct%). Still dropping on charger."
+                    } else {
+                        "Phone battery low ($pct%). Plug in soon."
+                    }
+                    AppLog.diag("battery", "low alert: pct=$pct charging=${bState.charging} draining=${batteryLowWatch.drainingOnCharger}")
+                    onVoiceAlert(msg)
+                }
+                delay(BatteryLowWatch.CHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopBatteryWatch() {
+        batteryWatchJob?.cancel()
+        batteryWatchJob = null
     }
 
     private fun armReconnectGiveup() {
@@ -928,7 +961,7 @@ class DashConnectionCoordinator(
         AppLog.i(TAG) { "Journey map queued: ${"%.2f".format(recorded.distanceKm)} km, ${recorded.pointCount} pts" }
     }
 
-    private data class BatteryState(val level: Int, val temp: Double)
+    private data class BatteryState(val level: Int, val temp: Double, val charging: Boolean?)
 
     private fun getBatteryState(): BatteryState {
         val intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -937,8 +970,14 @@ class DashConnectionCoordinator(
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val pct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
             val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
-            return BatteryState(pct, tempTenths / 10.0)
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+            val charging = when (status) {
+                BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> true
+                BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+                else -> null
+            }
+            return BatteryState(pct, tempTenths / 10.0, charging)
         }
-        return BatteryState(-1, 0.0)
+        return BatteryState(-1, 0.0, null)
     }
 }
